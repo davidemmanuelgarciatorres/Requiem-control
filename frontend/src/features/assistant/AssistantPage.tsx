@@ -32,6 +32,12 @@ function Answer({ m }: { m: AssistantMessage }) {
         {m.meta.simulated ? a.simulatedNote : a.aiNote}
         {m.meta.provider_error ? ` · ${a.fallbackNote}` : ''}
       </p>
+      {m.meta.simulation && (
+        <Link className="rc-btn rc-btn--glass rc-btn--sm rc-sim-link"
+          to={`/simulations?template=${m.meta.simulation.template}&o=${encodeURIComponent(JSON.stringify(m.meta.simulation.overrides))}`}>
+          {t.reality.simulateThis}
+        </Link>
+      )}
       {m.meta.tier === 'basic' && (
         <p className="rc-list__meta rc-tier-note">
           {t.plans.basicAnswerNote} <Link className="rc-link" to="/settings#plan">{t.plans.seePlans}</Link>

@@ -23,6 +23,9 @@ import { FinancePage } from './features/finance/FinancePage';
 import { AutomationsPage } from './features/ops/AutomationsPage';
 import { CustomersPage, EmailPage, InventoryPage } from './features/ops/OpsPages';
 import { SettingsPage } from './features/settings/SettingsPage';
+import { RealityPage } from './features/reality/RealityPage';
+import { SimulationPage, SimulationsPage } from './features/reality/SimulationPages';
+import { PlanPage, PlansPage } from './features/reality/PlanPages';
 
 export function AppRoutes() {
   return (
@@ -43,6 +46,11 @@ export function AppRoutes() {
         <Route path="data/import/:uploadId" element={<ImportReviewPage />} />
         <Route path="data/:datasetId" element={<DatasetPage />} />
         <Route path="assistant" element={<AssistantPage />} />
+        <Route path="reality" element={<RealityPage />} />
+        <Route path="simulations" element={<SimulationsPage />} />
+        <Route path="simulations/:simulationId" element={<SimulationPage />} />
+        <Route path="plans" element={<PlansPage />} />
+        <Route path="plans/:planId" element={<PlanPage />} />
         <Route path="finance" element={<FinancePage />} />
         <Route path="inventory" element={<InventoryPage />} />
         <Route path="customers" element={<CustomersPage />} />

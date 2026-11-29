@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
 
-const ROUTES = ['/', '/assistant', '/agents', '/automations', '/finance', '/data', '/inventory', '/customers', '/email', '/reports',
+const ROUTES = ['/', '/assistant', '/reality', '/simulations', '/plans', '/agents', '/automations', '/finance', '/data', '/inventory', '/customers', '/email', '/reports',
   '/integrations', '/settings'];
 
 test.describe('design audit: every screen', () => {

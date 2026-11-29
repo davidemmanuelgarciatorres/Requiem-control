@@ -451,6 +451,9 @@ export async function handleDemo(method: string, path: string, body: unknown): P
       m!.role = role;
       return memberOut(s, m!);
     }
+    if (/^\w+ \/(reality|simulations|decision-plans|plan-actions)/.test(key)) {
+      return fail(503, 'demo.server_only', 'Disponible en la versión con servidor.');
+    }
     return fail(404, 'http.error', 'Not Found');
   } finally {
     save(s);

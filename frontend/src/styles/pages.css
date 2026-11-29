@@ -312,3 +312,43 @@ textarea.rc-input { font: inherit; line-height: 1.4; }
 .rc-ai-costs { display: grid; gap: 4px; }
 .rc-ai-costs p { margin: 0; }
 .rc-ai-costs__list { margin: 0; padding-left: 1.1em; display: grid; gap: 2px; }
+
+/* ── Business Reality Engine ────────────────────────────────────── */
+.rc-graph { display: grid; gap: var(--rc-space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+.rc-graph__col { display: grid; gap: var(--rc-space-2); align-content: start; }
+.rc-graph__node { display: flex; justify-content: space-between; gap: var(--rc-space-2); align-items: baseline; text-align: left; padding: 8px 10px; border-radius: var(--rc-radius-md); border: 1px solid var(--rc-glass-border); background: var(--rc-glass-bg-subtle); color: var(--rc-text); font: inherit; font-size: var(--rc-fs-sm); cursor: pointer; min-height: 40px; }
+.rc-graph__node:hover { background: var(--rc-glass-bg-hover); }
+.rc-graph__node.is-selected { border-color: var(--rc-accent); box-shadow: 0 0 0 1px var(--rc-accent) inset; }
+.rc-graph__node.is-linked { border-color: rgba(125, 211, 252, 0.7); }
+.rc-graph__node.is-missing .rc-graph__value { color: var(--rc-warning); }
+.rc-graph__value { color: var(--rc-text-secondary); font-size: var(--rc-fs-xs); white-space: nowrap; }
+.rc-graph__detail { margin-top: var(--rc-space-3); display: grid; gap: 4px; }
+.rc-graph__detail p { margin: 0; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rc-profile-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); align-items: end; }
+.rc-chips { display: flex; flex-wrap: wrap; gap: var(--rc-space-2); margin-bottom: var(--rc-space-3); }
+.rc-chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--rc-glass-border); background: var(--rc-glass-bg-subtle); color: var(--rc-text-secondary); font: inherit; font-size: var(--rc-fs-sm); cursor: pointer; min-height: 36px; }
+.rc-chip[aria-pressed='true'] { background: var(--rc-accent-soft); color: var(--rc-text); border-color: var(--rc-accent); }
+.rc-assumptions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--rc-space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.rc-assumption { display: grid; gap: 6px; padding: var(--rc-space-3); border-radius: var(--rc-radius-md); border: 1px solid var(--rc-glass-border); background: var(--rc-glass-bg-subtle); }
+.rc-assumption.is-missing { border-color: rgba(251, 191, 36, 0.6); }
+.rc-assumption__head { display: flex; justify-content: space-between; gap: var(--rc-space-2); align-items: flex-start; }
+.rc-assumption__label { font-size: var(--rc-fs-sm); }
+.rc-assumption__inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.rc-assumption__input { display: grid; gap: 2px; }
+.rc-input--sm { min-height: 36px; padding: 4px 8px; width: 100%; min-width: 0; }
+.rc-calibration { display: block; }
+.rc-sens { list-style: none; margin: 0 0 var(--rc-space-3); padding: 0; display: grid; gap: 8px; }
+.rc-sens li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) auto; gap: var(--rc-space-2); align-items: center; font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); }
+.rc-sens__bar { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.rc-sens__bar > span { display: block; height: 100%; background: var(--rc-accent); border-radius: inherit; }
+.rc-linechart { margin: 0; }
+.rc-linechart svg { width: 100%; height: auto; display: block; }
+.rc-linechart__grid { stroke: var(--rc-chart-grid); }
+.rc-linechart__zero { stroke: var(--rc-danger); stroke-dasharray: 3 3; opacity: 0.6; }
+.rc-linechart__axis { fill: var(--rc-text-muted); font-size: 11px; }
+.rc-linechart__legend { list-style: none; margin: var(--rc-space-2) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--rc-space-3); font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); }
+.rc-linechart__legend li { display: inline-flex; align-items: center; gap: 6px; }
+.rc-linechart__swatch { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.rc-action { flex-wrap: wrap; }
+.rc-draft { white-space: pre-wrap; font: inherit; font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); margin: 4px 0 0; }
+.rc-sim-link { text-decoration: none; margin-top: var(--rc-space-2); justify-self: start; }

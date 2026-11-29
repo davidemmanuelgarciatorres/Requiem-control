@@ -254,7 +254,8 @@ export type FinanceOverview = {
 export type AssistantPart = { kind: 'verified' | 'estimate' | 'suggestion'; text: string };
 export type AssistantMessage = {
   id: string; conversation_id: string; role: 'user' | 'assistant'; content: string; parts: AssistantPart[] | null;
-  meta: { provider?: string; model?: string; simulated?: boolean; provider_error?: string; cost_usd?: number; tier?: 'basic' | 'advanced' };
+  meta: { provider?: string; model?: string; simulated?: boolean; provider_error?: string; cost_usd?: number; tier?: 'basic' | 'advanced';
+    simulation?: { template: string; overrides: Record<string, number> } };
   created_at: string;
 };
 export type AssistantConversation = { id: string; title: string; updated_at: string; messages: number };
