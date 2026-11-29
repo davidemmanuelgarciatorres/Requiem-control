@@ -1,8 +1,13 @@
 """Autenticación: registro, inicio/cierre de sesión, sesión actual y organización activa."""
 
+import hashlib
+import secrets
+from datetime import timedelta
 from typing import cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,7 +17,7 @@ from app.api.serializers import org_out, user_out
 from app.config import get_settings
 from app.db import get_db, set_tenant_context
 from app.errors import ApiError, conflict, forbidden
-from app.models import Organization, OrganizationMember, User
+from app.models import MfaChallenge, Organization, OrganizationMember, User
 from app.schemas import (
     LoginIn,
     MembershipOut,
@@ -147,6 +152,24 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
 
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
+    login_limiter.reset(f"login:{ip}:{email}")
+    if user.totp_enabled_at:
+        # Segundo paso: aún NO hay sesión; se entrega un token de un solo uso válido 5 minutos.
+        raw = secrets.token_urlsafe(32)
+        db.add(
+            MfaChallenge(
+                token_hash=hashlib.sha256(raw.encode()).digest(),
+                user_id=user.id,
+                expires_at=now() + timedelta(minutes=5),
+            )
+        )
+        audit.record(db, "auth.mfa_challenge", user_id=user.id, ip=ip)
+        db.flush()
+        return JSONResponse({"mfa_required": True, "mfa_token": raw}, status_code=202)  # type: ignore[return-value]
+    return _complete_login(db, user, request, response, ip)
+
+
+def _complete_login(db: Session, user: User, request: Request, response: Response, ip: str | None) -> SessionOut:
     set_tenant_context(db, user_id=user.id, org_id=None)
     members = memberships_of(db, user.id)
     active_org_id = members[0].organization_id if members else None
@@ -154,7 +177,6 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     _set_session_cookie(response, token)
     set_tenant_context(db, user_id=user.id, org_id=active_org_id)
     audit.record(db, "auth.login", organization_id=active_org_id, user_id=user.id, ip=ip)
-    login_limiter.reset(f"login:{ip}:{email}")
 
     ctx = AuthContext(user=user, session=session)
     if members:
@@ -163,6 +185,33 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         ctx.organization = organizations_by_id(db, [m.organization_id])[m.organization_id]
         ctx.permissions = frozenset(p.code for p in m.role.permissions)
     return build_session_out(db, ctx)
+
+
+class MfaLoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mfa_token: str = Field(min_length=20, max_length=200)
+    code: str = Field(min_length=6, max_length=12)
+
+
+@router.post("/login/mfa", response_model=SessionOut)
+def login_mfa(body: MfaLoginIn, request: Request, response: Response, db: Session = Depends(get_db)) -> SessionOut:
+    from app.api.account import check_second_factor
+
+    ip = client_ip(request)
+    ch = db.execute(
+        select(MfaChallenge)
+        .where(MfaChallenge.token_hash == hashlib.sha256(body.mfa_token.encode()).digest())
+        .with_for_update()
+    ).scalar_one_or_none()
+    if ch is None or ch.expires_at < now() or ch.attempts >= 5:
+        raise ApiError(401, "auth.mfa_expired", "El inicio de sesión caducó. Vuelve a escribir tu contraseña.")
+    ch.attempts += 1
+    user = db.get(User, ch.user_id)
+    if user is None or not user.is_active or not check_second_factor(user, body.code):
+        audit.record_and_commit(db, "auth.mfa_failed", user_id=ch.user_id, ip=ip)
+        raise ApiError(401, "mfa.invalid_code", "El código no es correcto.")
+    db.delete(ch)
+    return _complete_login(db, user, request, response, ip)
 
 
 @router.post("/logout", status_code=204)

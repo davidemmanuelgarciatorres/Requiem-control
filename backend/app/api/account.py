@@ -14,8 +14,10 @@ from app.api.deps import AuthContext, client_ip, get_auth, require_permission
 from app.config import get_settings
 from app.db import get_db, set_tenant_context
 from app.errors import ApiError, conflict, not_found
+from app.integrations import crypto
 from app.models import Invitation, OrganizationMember, Role, User, UserSession
 from app.schemas import RoleCode
+from app.security import totp
 from app.security.passwords import hash_password, verify_password
 from app.security.rate_limit import RateLimiter
 from app.services import count_members, system_role
@@ -319,3 +321,197 @@ def accept(body: TokenIn, ctx: AuthContext = Depends(get_auth), db: Session = De
     set_tenant_context(db, user_id=ctx.user.id, org_id=org_id)
     audit.record(db, "members.invite_accepted", organization_id=org_id, user_id=ctx.user.id)
     return {"organization_id": str(org_id)}
+
+
+# --- Sesiones activas ---------------------------------------------------------------------------------
+@router.get("/api/auth/sessions")
+def list_sessions(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(UserSession)
+        .where(UserSession.user_id == ctx.user.id, UserSession.expires_at > datetime.now(UTC))
+        .order_by(UserSession.last_seen_at.desc())
+    ).scalars()
+    return [
+        {
+            "id": str(s.id),
+            "current": s.id == ctx.session.id,
+            "created_at": s.created_at.isoformat(),
+            "last_seen_at": s.last_seen_at.isoformat(),
+            "ip": str(s.ip) if s.ip else None,
+            "user_agent": s.user_agent,
+        }
+        for s in rows
+    ]
+
+
+@router.delete("/api/auth/sessions/{session_id}", status_code=204)
+def revoke_session(
+    session_id: UUID, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+) -> Response:
+    if session_id == ctx.session.id:
+        raise ApiError(409, "auth.current_session", "Para cerrar esta sesión usa «Cerrar sesión».")
+    gone = db.execute(
+        delete(UserSession)
+        .where(UserSession.id == session_id, UserSession.user_id == ctx.user.id)
+        .returning(UserSession.id)
+    ).first()
+    if gone is None:
+        raise not_found("session")
+    audit.record(
+        db,
+        "auth.session_revoked",
+        user_id=ctx.user.id,
+        ip=client_ip(request),
+        organization_id=ctx.organization.id if ctx.organization else None,
+    )
+    return Response(status_code=204)
+
+
+@router.post("/api/auth/sessions/revoke-others")
+def revoke_others(
+    request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+) -> dict[str, int]:
+    n = db.execute(
+        delete(UserSession)
+        .where(UserSession.user_id == ctx.user.id, UserSession.id != ctx.session.id)
+        .returning(UserSession.id)
+    ).all()
+    audit.record(
+        db,
+        "auth.sessions_revoked",
+        user_id=ctx.user.id,
+        ip=client_ip(request),
+        organization_id=ctx.organization.id if ctx.organization else None,
+        details={"count": len(n)},
+    )
+    return {"revoked": len(n)}
+
+
+# --- Transferir el rango de Líder ---------------------------------------------------------------------
+class TransferIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    member_id: UUID
+
+
+@router.post("/api/organizations/current/transfer-leadership")
+def transfer_leadership(
+    body: TransferIn,
+    request: Request,
+    ctx: AuthContext = Depends(require_permission("org.delete")),  # solo el Líder
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    org = ctx.require_org()
+    target = db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.id == body.member_id, OrganizationMember.organization_id == org.id
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise not_found("member")
+    assert ctx.membership is not None
+    if target.id == ctx.membership.id:
+        raise ApiError(409, "members.already_leader", "Ya eres el Líder.")
+    target.role_id = system_role(db, "owner").id
+    ctx.membership.role_id = system_role(db, "admin").id  # quien entrega queda como Colíder
+    db.flush()
+    audit.record(
+        db,
+        "members.leadership_transferred",
+        organization_id=org.id,
+        user_id=ctx.user.id,
+        target_type="member",
+        target_id=target.id,
+        ip=client_ip(request),
+    )
+    return {"leader_member_id": str(target.id)}
+
+
+# --- Verificación en dos pasos (TOTP) ------------------------------------------------------------------
+class MfaCodeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=6, max_length=12)
+
+
+class MfaDisableIn(MfaCodeIn):
+    password: str = Field(min_length=1, max_length=128)
+
+
+def _require_crypto() -> None:
+    if not crypto.available():
+        raise ApiError(503, "mfa.not_configured", "La verificación en dos pasos no está disponible en este servidor.")
+
+
+@router.post("/api/auth/mfa/setup")
+def mfa_setup(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> dict[str, str]:
+    _require_crypto()
+    if ctx.user.totp_enabled_at:
+        raise ApiError(409, "mfa.already_enabled", "La verificación en dos pasos ya está activa.")
+    secret = totp.new_secret()
+    ctx.user.totp_pending_enc = crypto.encrypt(secret)  # se activa solo al confirmar un código
+    db.flush()
+    return {"secret": secret, "otpauth_uri": totp.otpauth_uri(secret, ctx.user.email)}
+
+
+@router.post("/api/auth/mfa/enable")
+def mfa_enable(
+    body: MfaCodeIn, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+) -> dict[str, list[str]]:
+    _require_crypto()
+    user = ctx.user
+    if user.totp_enabled_at or not user.totp_pending_enc:
+        raise ApiError(409, "mfa.no_setup", "Primero inicia la configuración.")
+    secret = crypto.decrypt(user.totp_pending_enc)
+    step = totp.verify(secret, body.code, None)
+    if step is None:
+        raise ApiError(400, "mfa.invalid_code", "El código no es correcto.")
+    codes = totp.recovery_codes()
+    user.totp_secret_enc, user.totp_pending_enc = user.totp_pending_enc, None
+    user.totp_enabled_at, user.totp_last_step = datetime.now(UTC), step
+    user.totp_recovery = [totp.hash_code(c) for c in codes]
+    audit.record(
+        db,
+        "auth.mfa_enabled",
+        user_id=user.id,
+        ip=client_ip(request),
+        organization_id=ctx.organization.id if ctx.organization else None,
+    )
+    return {"recovery_codes": codes}  # se muestran UNA sola vez
+
+
+@router.post("/api/auth/mfa/disable")
+def mfa_disable(
+    body: MfaDisableIn, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+) -> dict[str, bool]:
+    user = ctx.user
+    if not user.totp_enabled_at:
+        raise ApiError(409, "mfa.not_enabled", "La verificación en dos pasos no está activa.")
+    if not verify_password(user.password_hash, body.password):
+        raise ApiError(400, "auth.wrong_password", "La contraseña actual no es correcta.")
+    if not check_second_factor(user, body.code):
+        raise ApiError(400, "mfa.invalid_code", "El código no es correcto.")
+    user.totp_secret_enc = user.totp_pending_enc = None
+    user.totp_enabled_at = user.totp_last_step = None
+    user.totp_recovery = []
+    audit.record(
+        db,
+        "auth.mfa_disabled",
+        user_id=user.id,
+        ip=client_ip(request),
+        organization_id=ctx.organization.id if ctx.organization else None,
+    )
+    return {"ok": True}
+
+
+def check_second_factor(user: User, code: str) -> bool:
+    """Código de la app (no reutilizable) o código de recuperación (de un solo uso)."""
+    if not user.totp_secret_enc:
+        return False
+    step = totp.verify(crypto.decrypt(user.totp_secret_enc), code, user.totp_last_step)
+    if step is not None:
+        user.totp_last_step = step
+        return True
+    h = totp.hash_code(code)
+    if h in (user.totp_recovery or []):
+        user.totp_recovery = [x for x in user.totp_recovery if x != h]
+        return True
+    return False

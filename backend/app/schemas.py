@@ -77,6 +77,7 @@ class UserOut(BaseModel):
     full_name: str
     preferred_language: Language
     email_verified: bool = False
+    mfa_enabled: bool = False
 
 
 class OrganizationOut(BaseModel):

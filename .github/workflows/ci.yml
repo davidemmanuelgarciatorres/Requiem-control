@@ -1,0 +1,82 @@
+# Pruebas automáticas en cada cambio (GitHub Actions). No despliega nada ni usa servicios de pago:
+# corre en los minutos gratuitos de GitHub. Las pruebas de navegador (e2e) se corren aparte, a mano.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Roles y base de pruebas (mismos roles separados que producción)
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE requiem_owner LOGIN PASSWORD 'requiem_owner_dev';
+          CREATE ROLE requiem_app LOGIN PASSWORD 'requiem_app_dev' NOSUPERUSER NOBYPASSRLS;
+          CREATE DATABASE requiem_control_test OWNER requiem_owner;
+          SQL
+          psql -h localhost -U postgres -d requiem_control_test -v ON_ERROR_STOP=1 <<'SQL'
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT ALL ON SCHEMA public TO requiem_owner;
+          GRANT USAGE ON SCHEMA public TO requiem_app;
+          CREATE EXTENSION IF NOT EXISTS citext;
+          SQL
+      - name: Dependencias
+        working-directory: backend
+        run: pip install -r requirements-dev.txt
+      - name: Lint y tipos
+        working-directory: backend
+        run: |
+          ruff check .
+          ruff format --check .
+          mypy app
+      - name: Pruebas (PostgreSQL real, proveedores simulados)
+        working-directory: backend
+        run: pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx eslint src e2e --max-warnings 0
+      - run: npx tsc -b --noEmit
+      - run: npx vitest run
+      - run: npm run build

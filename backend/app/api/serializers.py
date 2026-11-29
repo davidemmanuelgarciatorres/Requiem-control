@@ -11,6 +11,7 @@ def user_out(u: User) -> UserOut:
         full_name=u.full_name,
         preferred_language=cast(Language, u.preferred_language),
         email_verified=u.email_verified_at is not None,
+        mfa_enabled=u.totp_enabled_at is not None,
     )
 
 

@@ -10,6 +10,7 @@ PUBLIC = {
     ("GET", "/api/legal"),
     ("POST", "/api/auth/register"),
     ("POST", "/api/auth/login"),
+    ("POST", "/api/auth/login/mfa"),  # segundo paso: lo autentica el token del primer paso
     ("POST", "/api/billing/webhook/stripe"),
     # Autenticadas por un token de un solo uso enviado por correo (no por la sesión):
     ("POST", "/api/auth/password/forgot"),

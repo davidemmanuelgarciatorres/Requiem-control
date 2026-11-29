@@ -169,3 +169,134 @@ def test_invitation_rules(client, make_client):
     other.register("other@example.com", org="Ajena")
     assert other.get("/api/organizations/current/invitations").json() == []
     assert other.send("DELETE", f"/api/organizations/current/invitations/{inv['id']}").status_code == 404
+
+
+def test_list_and_revoke_sessions(client, make_client):
+    client.register("ana@example.com")
+    phone = make_client()
+    phone.login("ana@example.com")
+    sessions = client.get("/api/auth/sessions").json()
+    assert len(sessions) == 2 and sum(s["current"] for s in sessions) == 1
+    current = next(s for s in sessions if s["current"])
+    other = next(s for s in sessions if not s["current"])
+    assert client.send("DELETE", f"/api/auth/sessions/{current['id']}").status_code == 409
+    assert client.send("DELETE", f"/api/auth/sessions/{other['id']}").status_code == 204
+    assert phone.get("/api/auth/me").status_code == 401
+    intruder = make_client()
+    intruder.register("x@example.com")
+    assert intruder.send("DELETE", f"/api/auth/sessions/{current['id']}").status_code == 404  # no es suya
+    third = make_client()
+    third.login("ana@example.com")
+    assert client.send("POST", "/api/auth/sessions/revoke-others").json() == {"revoked": 1}
+    assert third.get("/api/auth/me").status_code == 401 and client.get("/api/auth/me").status_code == 200
+
+
+def test_leader_transfers_leadership(client, make_client):
+    client.register("lider@example.com")
+    co = make_client()
+    co.register("co@example.com")
+    m = client.send(
+        "POST", "/api/organizations/current/members", json={"email": "co@example.com", "role": "admin"}
+    ).json()
+    org = client.get("/api/auth/me").json()["active_organization"]["id"]
+    co.send("POST", "/api/auth/switch-organization", json={"organization_id": org})
+    assert (
+        co.send("POST", "/api/organizations/current/transfer-leadership", json={"member_id": m["id"]}).status_code
+        == 403
+    )
+    r = client.send("POST", "/api/organizations/current/transfer-leadership", json={"member_id": m["id"]})
+    assert r.status_code == 200
+    assert client.get("/api/auth/me").json()["role"] == "admin" and co.get("/api/auth/me").json()["role"] == "owner"
+    assert (
+        co.send("POST", "/api/organizations/current/transfer-leadership", json={"member_id": m["id"]}).status_code
+        == 409
+    )
+
+
+@pytest.fixture
+def crypto_key(monkeypatch):
+    from cryptography.fernet import Fernet
+    from pydantic import SecretStr
+
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "integrations_encryption_key", SecretStr(Fernet.generate_key().decode()))
+
+
+def test_two_factor_setup_login_replay_and_recovery(client, make_client, crypto_key, owner_engine):
+    import time
+
+    from app.security import totp
+
+    client.register("ana@example.com")
+    setup = client.send("POST", "/api/auth/mfa/setup").json()
+    secret = setup["secret"]
+    assert setup["otpauth_uri"].startswith("otpauth://totp/") and secret in setup["otpauth_uri"]
+    with owner_engine.begin() as c:  # el secreto se guarda cifrado
+        stored = c.execute(text("SELECT totp_pending_enc FROM users")).scalar_one()
+    assert secret.encode() not in bytes(stored)
+    assert client.send("POST", "/api/auth/mfa/enable", json={"code": "000000"}).status_code == 400
+    t0 = time.time() - 30  # código del paso anterior (dentro de la tolerancia)
+    codes = client.send("POST", "/api/auth/mfa/enable", json={"code": totp.code_at(secret, t0)}).json()[
+        "recovery_codes"
+    ]
+    assert len(codes) == 8 and client.get("/api/auth/me").json()["user"]["mfa_enabled"] is True
+
+    other = make_client()
+    r = other.http.post("/api/auth/login", json={"email": "ana@example.com", "password": PASSWORD})
+    assert r.status_code == 202 and r.json()["mfa_required"] is True
+    assert other.get("/api/auth/me").status_code == 401  # sin sesión todavía
+    token = r.json()["mfa_token"]
+    assert other.http.post("/api/auth/login/mfa", json={"mfa_token": token, "code": "123456"}).status_code == 401
+    ok = other._remember(
+        other.http.post("/api/auth/login/mfa", json={"mfa_token": token, "code": totp.code_at(secret)})
+    )
+    assert ok.status_code == 200 and other.get("/api/auth/me").status_code == 200
+    # El mismo token no sirve dos veces y el mismo código tampoco (anti-repetición).
+    assert (
+        other.http.post("/api/auth/login/mfa", json={"mfa_token": token, "code": totp.code_at(secret)}).status_code
+        == 401
+    )
+    third = make_client()
+    t3 = third.http.post("/api/auth/login", json={"email": "ana@example.com", "password": PASSWORD}).json()["mfa_token"]
+    assert (
+        third.http.post("/api/auth/login/mfa", json={"mfa_token": t3, "code": totp.code_at(secret)}).status_code == 401
+    )
+    # Código de recuperación: de un solo uso.
+    assert third.http.post("/api/auth/login/mfa", json={"mfa_token": t3, "code": codes[0]}).status_code == 200
+    fourth = make_client()
+    t4 = fourth.http.post("/api/auth/login", json={"email": "ana@example.com", "password": PASSWORD}).json()[
+        "mfa_token"
+    ]
+    assert fourth.http.post("/api/auth/login/mfa", json={"mfa_token": t4, "code": codes[0]}).status_code == 401
+    # Desactivar pide contraseña y un código.
+    assert client.send("POST", "/api/auth/mfa/disable", json={"password": "mala", "code": codes[1]}).status_code == 400
+    assert (
+        client.send("POST", "/api/auth/mfa/disable", json={"password": PASSWORD, "code": codes[1]}).status_code == 200
+    )
+    assert make_client().login("ana@example.com").status_code == 200
+
+
+def test_two_factor_attempts_are_limited(client, make_client, crypto_key):
+    from app.security import totp
+
+    client.register("ana@example.com")
+    secret = client.send("POST", "/api/auth/mfa/setup").json()["secret"]
+    client.send("POST", "/api/auth/mfa/enable", json={"code": totp.code_at(secret)})
+    other = make_client()
+    token = other.http.post("/api/auth/login", json={"email": "ana@example.com", "password": PASSWORD}).json()[
+        "mfa_token"
+    ]
+    for _ in range(5):
+        other.http.post("/api/auth/login/mfa", json={"mfa_token": token, "code": "000000"})
+    r = other.http.post("/api/auth/login/mfa", json={"mfa_token": token, "code": "111111"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "auth.mfa_expired"
+
+
+def test_two_factor_requires_server_encryption_key(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "integrations_encryption_key", None)
+    client.register("ana@example.com")
+    r = client.send("POST", "/api/auth/mfa/setup")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "mfa.not_configured"

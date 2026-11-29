@@ -46,6 +46,11 @@ class User(Base):
     preferred_language: Mapped[str] = mapped_column(String(5), nullable=False, default="es")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    totp_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    totp_pending_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    totp_recovery: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     ui_preferences: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = mapped_column(
@@ -61,6 +66,7 @@ class Organization(Base):
     country: Mapped[str] = mapped_column(String(2), nullable=False, default="MX")
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="MXN")
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    trial_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -131,6 +137,7 @@ class Subscription(Base):
     provider: Mapped[str | None] = mapped_column(String(32))
     provider_ref: Mapped[str | None] = mapped_column(String(128))
     current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     provider_customer_id: Mapped[str | None] = mapped_column(String(128))
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = _created_at()
@@ -409,6 +416,7 @@ class Automation(Base):
     day_of_month: Mapped[int | None] = mapped_column(Integer)
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="America/Mexico_City")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_report: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_execution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_executions.id", ondelete="SET NULL"))
@@ -566,4 +574,13 @@ class ModelCalibration(Base):
     assumption: Mapped[str] = mapped_column(String(48), nullable=False)
     ratio: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False)
     plan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("decision_plans.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class MfaChallenge(Base):
+    __tablename__ = "mfa_challenges"
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = _created_at()
