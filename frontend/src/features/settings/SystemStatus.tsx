@@ -12,6 +12,7 @@ type SystemStatusInfo = {
   ai: { provider: string; model: string; simulated: boolean; configured: boolean; requested: string; note: string | null };
   google: { missing: string[]; plan_allows: boolean; dev_override: boolean };
   billing: { missing: string[]; test_mode: boolean };
+  invoicing?: { configured: boolean; mode: 'test' | 'live' | null };
   worker: 'inline' | 'worker';
   email?: { provider: 'console' | 'smtp' | 'none'; configured: boolean };
   security: { cookie_secure: boolean };
@@ -69,6 +70,17 @@ export function SystemStatus() {
               {d.billing.missing.length > 0 && <p className="rc-list__meta">{s.missingVars}: <code>{d.billing.missing.join(', ')}</code></p>}
             </dd>
           </div>
+          {d.invoicing && (
+            <div className="rc-status-list__row">
+              <dt>{s.invoicing}</dt>
+              <dd>
+                <Badge tone={d.invoicing.mode === 'live' ? 'success' : 'warning'}>
+                  {!d.invoicing.configured ? s.invoicingOff : d.invoicing.mode === 'live' ? s.invoicingLive : s.invoicingTest}
+                </Badge>
+                {!d.invoicing.configured && <p className="rc-list__meta">{s.missingVars}: <code>FACTURAPI_KEY</code></p>}
+              </dd>
+            </div>
+          )}
           <div className="rc-status-list__row">
             <dt>{s.worker}</dt>
             <dd><Badge tone="outline">{d.worker === 'worker' ? s.workerSeparate : s.workerInline}</Badge></dd>

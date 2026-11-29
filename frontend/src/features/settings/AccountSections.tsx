@@ -13,6 +13,7 @@ import { formatCurrency, formatDate, formatNumber, formatUsdApprox, interpolate 
 import { useApiResource } from '../../lib/useApi';
 import { errorMessage, PASSWORD_MIN_LENGTH } from '../auth/errors';
 import { aiTierOf, meters, UsageMeters } from './PlanWidgets';
+import { InvoicingSection } from './Invoicing';
 import { TransferPay } from './TransferPay';
 import { Field } from '../auth/Field';
 
@@ -310,6 +311,7 @@ export function PlanSection() {
           <p className="rc-list__meta">{t.account.limitStorage}: {formatNumber(sub.data.usage.storage_mb ?? 0, lang)} / {formatNumber(p.max_storage_mb, lang)} MB · {t.plans.resets}</p>
           <BillingActions />
           <TransferPay />
+          <InvoicingSection />
         </>
       )}
     </Card>

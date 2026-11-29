@@ -98,13 +98,33 @@ export function HelpPage() {
 type OrgRow = { id: string; name: string; created_at: string; plan: string | null; status: string | null; members: number; ai_spend_month: number };
 
 /** Panel interno (solo quienes operan la plataforma; el servidor lo verifica en cada petición). */
-type PayRow = { id: string; organization: string; months: number; amount_cents: number; currency: string; reference: string; status: 'pending' | 'confirmed' | 'cancelled'; created_at: string };
+type PayRow = {
+  id: string; organization: string; months: number; amount_cents: number; currency: string; reference: string; status: 'pending' | 'confirmed' | 'cancelled'; created_at: string;
+  has_fiscal_profile?: boolean; invoice?: { status: 'pending' | 'issued' | 'failed'; sat_uuid: string | null; error_message: string | null } | null;
+};
 
 function PlatformPayments({ onChange }: { onChange: () => void }) {
   const { t, lang } = usePreferences();
   const p = t.pay;
   const res = useApiResource<PayRow[]>('/platform/payments');
+  const billing = useApiResource<{ configured: boolean; mode: 'test' | 'live' | null }>('/platform/invoicing');
   const [busy, setBusy] = useState<string | null>(null);
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
+  const live = billing.data?.mode === 'live';
+  const issue = async (row: PayRow) => {
+    const amount = formatCurrency(row.amount_cents / 100, lang, row.currency);
+    if (!window.confirm(interpolate(live ? p.invoicePromptLive : p.invoicePromptTest, { amount, org: row.organization }))) return;
+    setBusy(row.id);
+    setInvoiceError(null);
+    try {
+      await api(`/platform/payments/${row.id}/invoice`, { method: 'POST' });
+    } catch (e) {
+      setInvoiceError(errorMessage(t, e));
+    } finally {
+      setBusy(null);
+      res.reload();
+    }
+  };
   const decide = async (row: PayRow, confirm: boolean) => {
     const amount = formatCurrency(row.amount_cents / 100, lang, row.currency);
     if (confirm && !window.confirm(interpolate(p.confirmPrompt, { amount, reference: row.reference }))) return;
@@ -120,6 +140,7 @@ function PlatformPayments({ onChange }: { onChange: () => void }) {
   return (
     <Card title={p.platformTitle}>
       {res.data?.length === 0 && <p className="rc-list__meta">{p.none}</p>}
+      {invoiceError && <p className="rc-form__error" role="alert">{invoiceError}</p>}
       <ul className="rc-list">
         {res.data?.map((r) => (
           <li key={r.id} className="rc-list__item rc-action">
@@ -133,6 +154,20 @@ function PlatformPayments({ onChange }: { onChange: () => void }) {
                 <Button size="sm" variant="primary" loading={busy === r.id} onClick={() => void decide(r, true)}>{p.confirm}</Button>
                 <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void decide(r, false)}>{p.cancel}</Button>
               </>
+            )}
+            {r.status === 'confirmed' && billing.data?.configured && (
+              r.invoice?.status === 'issued' ? (
+                <Badge tone={live ? 'success' : 'warning'}>{live ? p.invoiceIssued : p.invoiceIssuedTest}</Badge>
+              ) : !r.has_fiscal_profile ? (
+                <span className="rc-list__meta">{p.noFiscalData}</span>
+              ) : (
+                <>
+                  {r.invoice?.status === 'failed' && <span className="rc-form__error">{r.invoice.error_message ?? p.invoiceFailed}</span>}
+                  <Button size="sm" variant="glass" loading={busy === r.id} disabled={busy !== null && busy !== r.id} onClick={() => void issue(r)}>
+                    {r.invoice ? p.invoiceRetry : p.invoiceIssue}
+                  </Button>
+                </>
+              )
             )}
           </li>
         ))}

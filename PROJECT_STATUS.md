@@ -1,6 +1,6 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-11-27 · Estado: **código listo para lanzamiento; falta contratar hosting, correo SMTP, Stripe y revisión legal**
+Última actualización: 2026-11-29 · Estado: **código listo para lanzamiento; revisión de seguridad y prueba de carga hechas; falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
 
@@ -20,6 +20,10 @@
 | Prueba Premium de 14 días (una vez, sin tarjeta, vuelve sola a Gratis); avisos por correo al 80 % de un límite; reportes programados por correo; selector de hoja de Excel; panel interno de la plataforma | pytest |
 | Ayuda: primeros pasos (también en la primera página) y preguntas frecuentes | e2e con axe |
 | CI en GitHub Actions (lint, tipos, pruebas del servidor y de la interfaz, compilación) | archivo listo; se ejecuta en GitHub al subir cambios |
+| Actualizar desde Google Sheets (bajo demanda y antes de cada automatización); si cambian los encabezados o se acabó el cupo de importaciones, avisa y no analiza datos viejos | pytest (Google simulado) + unitarias |
+| Conteo anónimo de visitas (sin cookies, IP ni identificadores; respeta «No rastrear») y métricas de 30 días en el panel interno | pytest + unitarias + e2e (escritorio y móvil, con axe) |
+| Facturas CFDI con Facturapi: datos fiscales del cliente, emisión por el operador con confirmación, sin duplicados (idempotencia y recuperación si se corta la red), descargas PDF/XML; **apagada sin `FACTURAPI_KEY`** | pytest con Facturapi simulado según su SDK oficial (incluye aislamiento en la base) + unitarias |
+| Revisión de seguridad final: análisis estático, dependencias, secretos, RLS; corregidos: panel interno con correo verificado, topes por cuenta (contraseña) y por persona (2FA), IP real detrás de proxies, bloqueo por ráfagas, `cryptography` actualizada | pytest (incluye regresión del bloqueo) + prueba real con nginx + prueba de carga (`scripts/load_test.py`, resultados en SECURITY.md) |
 
 ### IA: enrutamiento y control de costos
 | Funcionalidad | Cómo se verificó |
@@ -192,14 +196,16 @@ Shell responsivo, búsqueda de módulos, idiomas es/en, panel con onboarding y d
 - Contratar hosting + dominio, proveedor SMTP con dominio verificado y activar Stripe (primero en modo de prueba).
 - Completar `LEGAL_*` y revisar con un abogado el aviso de privacidad y los términos.
 - Verificación de la app por Google para ofrecer Gmail a usuarios externos.
-- Pendiente: sincronización automática con Google Sheets (requiere credenciales reales de Google para probarla).
+- Sincronización con Google Sheets: hecha y probada con Google simulado; falta probarla con tus credenciales reales.
+- Facturas CFDI: abrir cuenta en Facturapi, subir tu CSD, ensayar con la llave de prueba y confirmar con tu contador la clave de producto y el IVA (ver DEPLOYMENT.md §4.a).
 
 ## Resultados de la última ejecución
 ```
-backend:  ruff + mypy (strict)  → sin problemas
-          pytest                → 215 aprobadas (PostgreSQL 16 real; correo, Google, Stripe e IA simulados)
-frontend: lint + typecheck      → 0 problemas
-          npm run test          → 108 aprobadas
-          npm run e2e           → 109 aprobadas, 1 omitida a propósito (escritorio y Pixel 7, incluye auditoría axe)
-docker:   docker-compose.prod.yml probado de punta a punta; respaldo y restauración probados
+backend:  ruff + mypy (strict)  → sin problemas · bandit: 0 medios/altos · pip-audit: 0 vulnerabilidades
+          pytest                → 240 aprobadas (PostgreSQL 16 real; correo, Google, Stripe, Facturapi e IA simulados)
+frontend: lint + typecheck      → 0 problemas · npm audit: 0 vulnerabilidades
+          npm run test          → 120 aprobadas
+          npm run e2e           → 117 aprobadas, 1 omitida a propósito (escritorio y Pixel 7, incluye auditoría axe)
+carga:    2 procesos, 50 personas sin pausa → 133 peticiones/s, 0 errores (detalle en SECURITY.md)
+docker:   docker-compose.prod.yml probado de punta a punta; respaldo y restauración probados; nginx validado
 ```

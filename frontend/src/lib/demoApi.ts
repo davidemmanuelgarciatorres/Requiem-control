@@ -451,7 +451,7 @@ export async function handleDemo(method: string, path: string, body: unknown): P
       m!.role = role;
       return memberOut(s, m!);
     }
-    if (/^\w+ \/(contact|reality|simulations|decision-plans|plan-actions|auth\/sessions|auth\/mfa|platform|billing\/transfer)/.test(key)) {
+    if (/^\w+ \/(contact|reality|simulations|decision-plans|plan-actions|auth\/sessions|auth\/mfa|platform|billing\/transfer|billing\/fiscal-profile|billing\/invoices)/.test(key)) {
       return fail(503, 'demo.server_only', 'Disponible en la versión con servidor.');
     }
     return fail(404, 'http.error', 'Not Found');

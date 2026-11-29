@@ -123,6 +123,12 @@ class Settings(BaseSettings):
     payment_transfer_holder: str | None = None
     payment_transfer_clabe: str | None = None
 
+    # Facturación CFDI con Facturapi. Vacío = apagada (no se ofrece ni se llama al proveedor).
+    # sk_test_… ensaya sin timbrar ante el SAT; sk_live_… emite facturas reales (requiere tu CSD en Facturapi).
+    facturapi_key: SecretStr | None = None
+    # Clave de producto/servicio del SAT para la suscripción (confírmala con tu contador).
+    invoice_product_key: str = "81112106"
+
     # Mensajes del formulario de contacto por IP y hora (protección contra spam).
     contact_rate_limit: int = Field(default=5, ge=1)
 

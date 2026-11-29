@@ -397,3 +397,7 @@ textarea.rc-input { font: inherit; line-height: 1.4; }
 .rc-metrics .rc-stat { background: var(--rc-glass-bg-subtle); border: 1px solid var(--rc-glass-border); }
 .rc-metrics__charts { display: grid; gap: var(--rc-space-5); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: var(--rc-space-4); }
 @media (forced-colors: active) { .rc-columns__bar { fill: CanvasText; opacity: 1; } .rc-columns__bar.is-active { fill: Highlight; } }
+
+/* Datos fiscales (CFDI) */
+.rc-fiscal-form { display: grid; gap: var(--rc-space-3); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: start; }
+.rc-fiscal-form > div:not(.rc-field), .rc-fiscal-form > p { grid-column: 1 / -1; }

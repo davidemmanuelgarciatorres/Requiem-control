@@ -77,6 +77,8 @@ BILLING_PROVIDER=none
 # PAYMENT_TRANSFER_BANK=
 # PAYMENT_TRANSFER_HOLDER=
 # PAYMENT_TRANSFER_CLABE=
+# Facturas CFDI con Facturapi (opcional): sk_test_… para ensayar, sk_live_… para facturas reales.
+# FACTURAPI_KEY=
 USD_MXN_RATE=18.0
 
 # Datos legales (aviso de privacidad y términos)

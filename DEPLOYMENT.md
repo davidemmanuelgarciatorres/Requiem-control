@@ -66,7 +66,24 @@ Probado de punta a punta (instalación, HTTPS con Caddy, modo producción, respa
 3. Cuando veas el depósito en tu banco con esa referencia, entra a **Configuración → Panel de la plataforma** y
    pulsa **Confirmar depósito**. Premium se activa hasta la fecha pagada (se suman meses si ya tenía) y se le
    avisa por correo. Al vencer, vuelve sola a Gratis. Nunca se cobra nada automáticamente.
-4. Si emites factura, hazlo desde tu proveedor de facturación con el monto confirmado.
+4. Si emites factura, actívala con Facturapi (sección 4.a) o hazla desde tu proveedor con el monto confirmado.
+
+## 4.a Facturas CFDI con Facturapi (opcional, apagado hasta que pongas tu llave)
+La app ya está lista para facturar los pagos confirmados; mientras no exista `FACTURAPI_KEY` no se ofrece factura y
+no se llama a ningún servicio. Para activarla:
+1. Crea tu cuenta en Facturapi (revisa sus precios al contratar). En su panel captura tus datos fiscales de emisor y
+   sube tu **CSD** (certificado de sello digital del SAT, archivos `.cer` y `.key` con su contraseña). Eso se hace en
+   Facturapi, nunca en esta app.
+2. Copia la llave **de prueba** (`sk_test_…`) a `/opt/requiem/.env.production` como `FACTURAPI_KEY=` y actualiza.
+   En **Estado del sistema** verás «Facturación: modo de prueba».
+3. Ensaya: un cliente captura sus datos en **Configuración → Plan y uso → Datos para tu factura**; confirmas su pago
+   en el panel y pulsas **Emitir factura** (siempre pide confirmación). En modo de prueba no se timbra ante el SAT.
+4. Con tu contador confirma la clave de producto (`INVOICE_PRODUCT_KEY`, por omisión 81112106), que el precio de
+   $400 incluye IVA (así se factura) y si te toca alguna retención según tu régimen. Después cambia a la llave real
+   (`sk_live_…`): las facturas se timbran ante el SAT y Facturapi envía el PDF y el XML al correo del cliente.
+- Nunca se emite una factura sola: es un botón tuyo por cada pago confirmado. Pulsarlo dos veces no la duplica, y si
+  Facturapi la rechaza (p. ej. RFC o código postal que no coinciden con el SAT) verás el motivo para corregir y
+  reintentar.
 
 ## 4.b Cobros con Stripe (Premium MXN $400/mes)
 1. Crea tu cuenta en stripe.com (México). Trabaja primero en **modo de prueba**: no mueve dinero.

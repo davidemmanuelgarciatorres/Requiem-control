@@ -22,6 +22,7 @@ from app.api import (
     datasets,
     finance,
     integrations,
+    invoices,
     me,
     metrics,
     organizations,
@@ -167,6 +168,7 @@ def create_app() -> FastAPI:
     app.include_router(system.router)
     app.include_router(automations.router)
     app.include_router(billing.router)
+    app.include_router(invoices.router)
     app.include_router(account.router)
     return app
 

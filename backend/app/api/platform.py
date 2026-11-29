@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app import audit, transfers
+from app import audit, invoicing, transfers
 from app.api.deps import AuthContext, client_ip, get_auth
 from app.config import get_settings
 from app.db import get_db
@@ -93,7 +93,33 @@ def set_plan(
 
 @router.get("/payments")
 def payments(_: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    return transfers.platform_list(db)
+    rows = transfers.platform_list(db)
+    # Estado de la factura de cada pago confirmado (sin datos fiscales; solo si los capturó o no).
+    inv = {
+        str(r["payment_id"]): r for r in db.execute(text("SELECT * FROM platform_payment_invoices()")).mappings().all()
+    }
+    for row in rows:
+        i = inv.get(row["id"])
+        row["has_fiscal_profile"] = bool(i and i["has_fiscal_profile"])
+        row["invoice"] = (
+            {"status": i["status"], "sat_uuid": i["sat_uuid"], "error_message": i["error_message"]}
+            if i and i["status"]
+            else None
+        )
+    return rows
+
+
+@router.get("/invoicing")
+def invoicing_status(_: AuthContext = Depends(require_platform_admin)) -> dict[str, Any]:
+    return invoicing.status()
+
+
+@router.post("/payments/{payment_id}/invoice")
+def issue_invoice(
+    payment_id: UUID, ctx: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Emite el CFDI de un pago ya confirmado (decisión de quien opera; nunca automática). Idempotente."""
+    return invoicing.invoice_out(invoicing.issue(db, payment_id, ctx.user.id))
 
 
 class DecideIn(BaseModel):

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app import ai_gateway, billing, entitlements, mailer
+from app import ai_gateway, billing, entitlements, invoicing, mailer
 from app.agents.providers import provider_configured, provider_status
 from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
@@ -95,6 +95,7 @@ def system_status(
             "dev_override": s.allow_integrations_on_free,
         },
         "billing": {"missing": billing.missing_configuration(), "test_mode": billing.test_mode()},
+        "invoicing": invoicing.status(),
         "worker": s.execution_mode,
         "email": {"provider": s.email_provider, "configured": mailer.configured()},
         "security": {"cookie_secure": s.cookie_secure},

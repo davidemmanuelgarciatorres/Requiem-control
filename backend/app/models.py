@@ -602,3 +602,47 @@ class PaymentRequest(Base):
     confirmed_by: Mapped[uuid.UUID | None] = _user_fk()
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
+
+
+class FiscalProfile(Base):
+    """Datos fiscales del cliente para su CFDI (uno por organización, con RLS)."""
+
+    __tablename__ = "fiscal_profiles"
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    rfc: Mapped[str] = mapped_column(String(13), nullable=False)
+    legal_name: Mapped[str] = mapped_column(String(254), nullable=False)
+    tax_system: Mapped[str] = mapped_column(String(3), nullable=False)
+    zip: Mapped[str] = mapped_column(String(5), nullable=False)
+    cfdi_use: Mapped[str] = mapped_column(String(4), nullable=False, default="G03")
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    updated_by: Mapped[uuid.UUID | None] = _user_fk()
+    updated_at: Mapped[datetime] = _created_at()
+
+
+class Invoice(Base):
+    """CFDI emitido por un pago confirmado (uno por pago)."""
+
+    __tablename__ = "invoices"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    payment_request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("payment_requests.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider_id: Mapped[str | None] = mapped_column(String(64))
+    sat_uuid: Mapped[str | None] = mapped_column(String(40))
+    series: Mapped[str | None] = mapped_column(String(25))
+    folio: Mapped[str | None] = mapped_column(String(40))
+    total_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    livemode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

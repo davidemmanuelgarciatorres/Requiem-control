@@ -39,6 +39,7 @@
 
 | Panel de la plataforma | Solo para correos en `PLATFORM_ADMIN_EMAILS` **verificados** (si no, cualquiera que registrara ese correo antes que el operador entraría). Sin correo configurado, el operador verifica el suyo desde el servidor: `python -m app.admin_cli verify-email` (pide confirmación y queda en la auditoría). |
 | IP real | nginx (`set_real_ip_from` redes internas + `real_ip_recursive`) entrega a la API solo la IP real del visitante; lo que el visitante escriba en `X-Forwarded-For` no sirve para hacerse pasar por otra IP y saltarse los límites. |
+| Facturas CFDI (Facturapi) | Apagada sin `FACTURAPI_KEY` (sin llamadas al proveedor); la llave solo en el servidor; emisión solo por quien opera la plataforma, con confirmación, por pago confirmado; idempotente (bloqueo de fila + clave de idempotencia + búsqueda por identificador externo para no duplicar si se cortó la red); datos fiscales y facturas con RLS (solo el Líder los cambia); descargas PDF/XML solo de facturas propias. |
 | Métricas de visitas | Anónimas: sin cookies, sin IP, sin identificadores; del origen solo el dominio validado; respeta «No rastrear» y GPC; límite por IP. |
 
 ### Revisión final antes del lanzamiento (29 de noviembre de 2026)
