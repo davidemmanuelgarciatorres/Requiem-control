@@ -7,7 +7,7 @@ import hashlib
 
 from sqlalchemy import text
 
-from app.db import _session_factory
+from app.db import side_session_factory
 
 
 class RateLimiter:
@@ -21,7 +21,7 @@ class RateLimiter:
 
     def hit(self, key: str) -> bool:
         """Registra un intento. Devuelve False si se superó el límite."""
-        db = _session_factory()()
+        db = side_session_factory()()
         try:
             ok = bool(
                 db.execute(
@@ -35,7 +35,7 @@ class RateLimiter:
             db.close()
 
     def reset(self, key: str | None = None) -> None:
-        db = _session_factory()()
+        db = side_session_factory()()
         try:
             db.execute(text("SELECT rate_limit_reset(:b)"), {"b": self._bucket(key) if key else None})
             db.commit()

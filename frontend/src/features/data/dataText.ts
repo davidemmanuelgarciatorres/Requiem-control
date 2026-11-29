@@ -18,6 +18,20 @@ export function dataErrorMessage(t: Dictionary, e: unknown): string {
   return errorMessage(t, e);
 }
 
+/** Mensaje al actualizar desde Google Sheets (también para el último error de una automatización). */
+export function syncErrorMessage(t: Dictionary, e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === 'dataset.columns_changed') {
+      const missing = Array.isArray(e.extra.missing) ? e.extra.missing.map(String) : [];
+      return missing.length ? interpolate(t.data.sync.columnsChanged, { columns: missing.join(', ') }) : t.data.sync.columnsChangedShort;
+    }
+    if (e.code === 'dataset.no_source') return t.data.sync.noSource;
+    const integration = (t.integrations.errors as Record<string, string>)[e.code];
+    if (integration) return integration;
+  }
+  return dataErrorMessage(t, e);
+}
+
 /** Textos explicables de un hallazgo: qué, evidencia, por qué importa y qué hacer. */
 export function issueText(t: Dictionary, lang: Language, issue: QualityIssue) {
   const copy = t.data.issue[issue.code];

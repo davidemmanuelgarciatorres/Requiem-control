@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from app import entitlements
 from app.agents import runner
 from app.config import get_settings
 from app.db import _session_factory, set_tenant_context
@@ -80,6 +81,14 @@ def fire(automation_id: uuid.UUID, org_id: uuid.UUID, user_id: uuid.UUID | None)
         try:
             if user_id is None:
                 raise ApiError(409, "automation.owner_missing", "La persona que creó la automatización ya no existe.")
+            if a.refresh_source and a.dataset_id:
+                # Primero trae la versión más reciente de Google Sheets; si falla, NO analiza datos viejos en silencio.
+                from app.api.datasets import refresh_from_source
+                from app.models import Dataset
+
+                ds = db.get(Dataset, a.dataset_id)
+                if ds is not None:
+                    refresh_from_source(db, ds, user_id)
             params = {"dataset_id": str(a.dataset_id)} if a.dataset_id else {}
             ex, _ = runner.create_execution(
                 db,
@@ -93,8 +102,14 @@ def fire(automation_id: uuid.UUID, org_id: uuid.UUID, user_id: uuid.UUID | None)
             a.last_error = None
             execution_id = ex.id
         except ApiError as e:
-            a.last_error = {"code": e.code, "at": now.isoformat()}
+            # Solo detalles pequeños y sin datos de negocio (p. ej. qué encabezados faltan en la hoja).
+            keep = {k: v for k, v in e.extra.items() if k in ("missing", "limit", "service")}
+            a.last_error = {"code": e.code, "at": now.isoformat(), **keep}
             log.warning("Automatización %s no se pudo disparar: %s", a.id, e.code)
+        except entitlements.EntitlementError as e:
+            # Límite del plan (p. ej. importaciones del mes al actualizar desde Sheets): se avisa y no se analiza.
+            a.last_error = {"code": e.code, "at": now.isoformat(), "tool": e.tool, "limit": e.limit}
+            log.warning("Automatización %s sin cupo: %s %s", a.id, e.code, e.tool)
         db.commit()
     finally:
         db.close()

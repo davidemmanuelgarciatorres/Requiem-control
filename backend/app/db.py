@@ -27,6 +27,17 @@ def _session_factory() -> sessionmaker[Session]:
     return sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
 
 
+@lru_cache
+def side_session_factory() -> sessionmaker[Session]:
+    """Sesiones con su PROPIO grupo de conexiones, para escrituras cortas que deben quedar guardadas aunque la
+    petición falle (límites de intentos). Si usaran el mismo grupo que las peticiones, una ráfaga de peticiones
+    que ya tienen su conexión podría agotarlo esperando una segunda, y todas se bloquearían entre sí."""
+    engine = create_engine(
+        get_settings().database_url, pool_pre_ping=True, future=True, pool_size=2, max_overflow=8, pool_timeout=10
+    )
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
 def get_db() -> Iterator[Session]:
     """Dependencia de FastAPI: una sesión/transacción por petición."""
     db = _session_factory()()

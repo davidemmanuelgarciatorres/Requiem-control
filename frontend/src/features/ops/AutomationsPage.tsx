@@ -7,18 +7,19 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
-import { api, type AgentsInfo, type DatasetSummary } from '../../lib/api';
+import { api, ApiError, type AgentsInfo, type DatasetSummary } from '../../lib/api';
 import { formatDate, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
 import { agentName, DATASET_AGENTS } from '../agents/AgentsPage';
 import { aiErrorMessage } from '../agents/aiText';
+import { syncErrorMessage } from '../data/dataText';
 import { PageHeader } from '../modules/PageHeader';
 
 type Frequency = 'daily' | 'weekly' | 'monthly';
 type Automation = {
   id: string; name: string; agent_id: string; dataset_id: string | null; frequency: Frequency; hour: number;
-  weekday: number | null; day_of_month: number | null; timezone: string; active: boolean; email_report?: boolean;
-  next_run_at: string | null; last_run_at: string | null; last_execution_id: string | null; last_error: { code: string } | null;
+  weekday: number | null; day_of_month: number | null; timezone: string; active: boolean; email_report?: boolean; refresh_source?: boolean;
+  next_run_at: string | null; last_run_at: string | null; last_execution_id: string | null; last_error: ({ code: string } & Record<string, unknown>) | null;
 };
 
 export function AutomationsPage() {
@@ -30,19 +31,22 @@ export function AutomationsPage() {
   const agents = useApiResource<AgentsInfo>('/agents', orgKey);
   const datasets = useApiResource<DatasetSummary[]>(can('data.read') ? '/datasets' : null, orgKey);
   const available = (agents.data?.agents ?? []).filter((x) => x.status === 'available');
-  const [form, setForm] = useState({ name: '', agent_id: '', dataset_id: '', frequency: 'weekly' as Frequency, hour: 8, weekday: 0, day_of_month: 1, email_report: false });
+  const [form, setForm] = useState({ name: '', agent_id: '', dataset_id: '', frequency: 'weekly' as Frequency, hour: 8, weekday: 0, day_of_month: 1, email_report: false, refresh_source: false });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const agentId = form.agent_id || available[0]?.id || '';
   const needsDataset = DATASET_AGENTS.has(agentId);
   const datasetId = form.dataset_id || datasets.data?.[0]?.id || '';
+  // Solo los conjuntos importados desde Google Sheets se pueden actualizar antes de cada ejecución.
+  const canRefresh = needsDataset && Boolean(datasets.data?.find((d) => d.id === datasetId)?.refreshable);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const manage = can('agents.manage');
 
-  const payload = (x: { name: string; agent_id: string; dataset_id: string | null; frequency: Frequency; hour: number; weekday: number | null; day_of_month: number | null; active: boolean; email_report?: boolean }) => ({
+  const payload = (x: { name: string; agent_id: string; dataset_id: string | null; frequency: Frequency; hour: number; weekday: number | null; day_of_month: number | null; active: boolean; email_report?: boolean; refresh_source?: boolean }) => ({
     name: x.name, agent_id: x.agent_id, dataset_id: x.dataset_id, frequency: x.frequency, hour: x.hour,
     weekday: x.frequency === 'weekly' ? x.weekday : null, day_of_month: x.frequency === 'monthly' ? x.day_of_month : null,
     timezone: 'America/Mexico_City', active: x.active, email_report: x.email_report ?? false,
+    refresh_source: Boolean(x.dataset_id) && (x.refresh_source ?? false),
   });
 
   const create = async (e: FormEvent) => {
@@ -53,7 +57,8 @@ export function AutomationsPage() {
       await api('/automations', { method: 'POST', body: payload({
         name: form.name.trim() || `${agentName(t, agentId)} · ${a.freq[form.frequency]}`, agent_id: agentId,
         dataset_id: needsDataset ? datasetId : null, frequency: form.frequency, hour: form.hour, weekday: form.weekday,
-        day_of_month: form.day_of_month, active: true, email_report: form.email_report }) });
+        day_of_month: form.day_of_month, active: true, email_report: form.email_report,
+        refresh_source: canRefresh && form.refresh_source }) });
       set({ name: '' });
       list.reload();
     } catch (err) {
@@ -82,6 +87,11 @@ export function AutomationsPage() {
       setBusy(null);
     }
   };
+  // El último error puede venir del análisis o de actualizar la hoja antes de analizar.
+  const lastError = ({ code, ...extra }: { code: string } & Record<string, unknown>) => {
+    const e = new ApiError(0, code, '', extra);
+    return code.startsWith('dataset.') || code.startsWith('integration.') ? syncErrorMessage(t, e) : aiErrorMessage(t, lang, e);
+  };
   const when = (x: Automation) => interpolate(a.when[x.frequency], {
     hour: `${String(x.hour).padStart(2, '0')}:00`,
     day: x.frequency === 'weekly' ? (a.weekdays[x.weekday ?? 0] ?? '') : String(x.day_of_month ?? 1),
@@ -100,12 +110,12 @@ export function AutomationsPage() {
                 <li key={x.id} className="rc-list__item">
                   <div className="rc-list__main">
                     <span className="rc-list__title">{x.name}</span>
-                    <span className="rc-list__meta">{agentName(t, x.agent_id)} · {when(x)}</span>
+                    <span className="rc-list__meta">{agentName(t, x.agent_id)} · {when(x)}{x.refresh_source ? ` · ${a.refreshes}` : ''}</span>
                     <span className="rc-list__meta">
                       {x.active && x.next_run_at ? `${a.next}: ${formatDate(new Date(x.next_run_at), lang, { dateStyle: 'medium', timeStyle: 'short' })}` : a.paused}
                       {x.last_execution_id && <> · <Link className="rc-link" to={`/agents/runs/${x.last_execution_id}`}>{a.lastRun}</Link></>}
                     </span>
-                    {x.last_error && <span className="rc-form__error">{aiErrorMessage(t, lang, { code: x.last_error.code })}</span>}
+                    {x.last_error && <span className="rc-form__error">{lastError(x.last_error)}</span>}
                   </div>
                   <Badge tone={x.active ? 'success' : 'outline'} dot={x.active}>{x.active ? a.active : a.pausedShort}</Badge>
                   {manage && (
@@ -171,6 +181,12 @@ export function AutomationsPage() {
                   {Array.from({ length: 24 }, (_, h) => h).map((h) => <option key={h} value={h}>{`${String(h).padStart(2, '0')}:00`}</option>)}
                 </select>
               </label>
+              {canRefresh && (
+                <label className="rc-service">
+                  <input type="checkbox" checked={form.refresh_source} onChange={(e) => set({ refresh_source: e.target.checked })} />
+                  {a.refreshSource}
+                </label>
+              )}
               <label className="rc-service">
                 <input type="checkbox" checked={form.email_report} onChange={(e) => set({ email_report: e.target.checked })} />
                 {t.growth.emailReport}

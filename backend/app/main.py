@@ -23,6 +23,7 @@ from app.api import (
     finance,
     integrations,
     me,
+    metrics,
     organizations,
     platform,
     reality,
@@ -154,6 +155,7 @@ def create_app() -> FastAPI:
     app.include_router(reality.router)
     app.include_router(platform.router)
     app.include_router(contact.router)
+    app.include_router(metrics.router)
     app.include_router(datasets.router)
     app.include_router(agents.router)
     app.include_router(agents.approvals_router)

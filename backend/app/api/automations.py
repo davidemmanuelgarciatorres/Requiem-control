@@ -33,6 +33,7 @@ class AutomationIn(BaseModel):
     timezone: str = Field(default="America/Mexico_City", max_length=64)
     active: bool = True
     email_report: bool = False
+    refresh_source: bool = False
 
 
 def _out(a: Automation) -> dict[str, Any]:
@@ -50,6 +51,7 @@ def _out(a: Automation) -> dict[str, Any]:
             "timezone",
             "active",
             "email_report",
+            "refresh_source",
             "next_run_at",
             "last_run_at",
             "last_execution_id",

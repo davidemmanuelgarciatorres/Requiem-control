@@ -196,6 +196,7 @@ class DatasetSummaryOut(BaseModel):
     completeness: float
     issue_count: int
     source_filename: str | None
+    refreshable: bool = False
     created_at: datetime
 
 

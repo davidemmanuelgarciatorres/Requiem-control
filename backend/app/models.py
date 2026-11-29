@@ -225,6 +225,7 @@ class UploadedFile(Base):
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="validated")
     parse_options: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    source: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # p. ej. {"type": "google_sheet", "id", "tab"}
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -417,6 +418,7 @@ class Automation(Base):
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="America/Mexico_City")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     email_report: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    refresh_source: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_execution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_executions.id", ondelete="SET NULL"))

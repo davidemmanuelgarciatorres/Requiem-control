@@ -104,8 +104,19 @@ Stripe permite agregar a tu precio una opción en USD (`currency_options`).
 ## 4.2 Seguridad y operación
 - `INTEGRATIONS_ENCRYPTION_KEY` (clave Fernet) es necesaria para la verificación en dos pasos y para Google.
   Guárdala en un lugar seguro: si se pierde, quien tenga 2FA tendrá que entrar con un código de recuperación.
-- `PLATFORM_ADMIN_EMAILS`: correos que verán el panel interno (`/platform`) para revisar organizaciones y asignar
-  planes a mano (p. ej. pagos por transferencia).
+- `PLATFORM_ADMIN_EMAILS`: correos que verán el panel interno (`/platform`) para revisar organizaciones, confirmar
+  depósitos, asignar planes a mano y ver las métricas (visitas anónimas, cuentas nuevas, Premium activo).
+  **El correo debe estar verificado.** Regístrate primero en tu página con ese correo y confírmalo con el enlace que
+  te llega; si aún no configuraste el correo saliente, verifícalo desde el servidor:
+  ```
+  cd /opt/requiem && docker compose -f docker-compose.prod.yml exec api python -m app.admin_cli verify-email tu@correo.com
+  ```
+  Solo verifica una cuenta que tú creaste: si al registrarte te dijo «correo ya usado», alguien se adelantó; no la
+  verifiques y escríbeme. Recomendado: activa la verificación en dos pasos en esa cuenta (Configuración → Seguridad).
+- Si pones Cloudflare con proxy (nube naranja) delante, agrega sus rangos en `trusted_proxies` de Caddy para que
+  la app vea la IP real de cada visitante (los límites de intentos dependen de ella).
+- Prueba de carga (solo contra una copia de prueba; crea cuentas): `backend/.venv/bin/python scripts/load_test.py`.
+  Resultados de la última corrida en `SECURITY.md`.
 - El `worker` además termina las pruebas Premium vencidas y envía avisos al 80 % de uso (requiere correo SMTP).
 - CI: `.github/workflows/ci.yml` corre lint, tipos y pruebas en cada cambio (minutos gratuitos de GitHub).
 
@@ -143,6 +154,7 @@ La app publica `/privacy` y `/terms` con plantillas. Completa `LEGAL_ENTITY_NAME
 - [ ] Stripe en modo real solo después de probar el flujo completo en modo de prueba.
 - [ ] Respaldos nocturnos funcionando y una restauración ensayada.
 - [ ] Monitor de `/api/health` y correo de alerta.
+- [ ] Tu correo de `PLATFORM_ADMIN_EMAILS` registrado y verificado; 2FA activada en esa cuenta.
 - [ ] Revisión de Estado del sistema (IA, Google, cobros, worker, correo, textos legales).
 - [ ] Correo SMTP con dominio verificado; recuperación de contraseña probada.
 - [ ] Datos `LEGAL_*` completos y plantillas de aviso de privacidad y términos revisadas por un abogado.

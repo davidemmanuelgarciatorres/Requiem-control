@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { LANGUAGES, usePreferences } from '../../app/preferences';
 import { AmbientBackground } from '../../components/layout/AmbientBackground';
 import { Brand } from '../../components/layout/Brand';
+import { useVisitBeacon } from './visits';
 
 /** Marco de las páginas públicas (inicio, privacidad, términos). */
 export function PublicLayout({ children }: { children: ReactNode }) {
   const { t, lang, setLang } = usePreferences();
   const l = t.landing;
+  useVisitBeacon();
   return (
     <>
       <a className="rc-skip-link" href="#main">{t.common.skipToContent}</a>

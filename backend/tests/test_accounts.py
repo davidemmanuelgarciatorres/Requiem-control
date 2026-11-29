@@ -1,6 +1,7 @@
 """Cuentas: recuperar/cambiar contraseña, verificar correo e invitaciones por correo."""
 
 import re
+import time
 
 import pytest
 from sqlalchemy import text
@@ -293,6 +294,47 @@ def test_two_factor_attempts_are_limited(client, make_client, crypto_key):
     assert r.status_code == 401 and r.json()["error"]["code"] == "auth.mfa_expired"
 
 
+def test_password_guessing_is_capped_per_account_across_ips(client, make_client, monkeypatch):
+    from app.api import auth as auth_api
+
+    monkeypatch.setattr(auth_api.login_limiter, "limit", 1000)  # como si cada intento viniera de otra IP
+    monkeypatch.setattr(auth_api.login_account_limiter, "limit", 3)
+    client.register("ana@example.com")
+    make_client().register("beto@example.com")
+    attacker = make_client()
+    wrong = {"email": "ana@example.com", "password": "no-es-la-clave"}
+    for _ in range(2):
+        assert attacker.http.post("/api/auth/login", json=wrong).status_code == 401
+    assert make_client().login("ana@example.com").status_code == 200  # entrar bien reinicia el tope
+    for _ in range(3):
+        assert attacker.http.post("/api/auth/login", json=wrong).status_code == 401
+    r = attacker.http.post("/api/auth/login", json={**wrong, "password": PASSWORD})
+    assert r.status_code == 429 and r.json()["error"]["code"] == "auth.rate_limited"  # ni con la correcta, por ahora
+    assert make_client().login("beto@example.com").status_code == 200  # las demás cuentas no se afectan
+
+
+def test_two_factor_guessing_is_capped_per_person_across_challenges(client, make_client, crypto_key, monkeypatch):
+    from app.api import auth as auth_api
+    from app.security import totp
+
+    monkeypatch.setattr(auth_api.mfa_limiter, "limit", 6)
+    client.register("ana@example.com")
+    secret = client.send("POST", "/api/auth/mfa/setup").json()["secret"]
+    client.send("POST", "/api/auth/mfa/enable", json={"code": totp.code_at(secret)})
+    attacker = make_client()  # ya sabe la contraseña y pide desafíos nuevos para seguir probando códigos
+    creds = {"email": "ana@example.com", "password": PASSWORD}
+    for _ in range(2):
+        token = attacker.http.post("/api/auth/login", json=creds).json()["mfa_token"]
+        for _ in range(3):
+            r = attacker.http.post("/api/auth/login/mfa", json={"mfa_token": token, "code": "000000"})
+            assert r.status_code == 401
+    token = attacker.http.post("/api/auth/login", json=creds).json()["mfa_token"]
+    r = attacker.http.post(
+        "/api/auth/login/mfa", json={"mfa_token": token, "code": totp.code_at(secret, time.time() + 30)}
+    )
+    assert r.status_code == 429 and r.json()["error"]["code"] == "auth.rate_limited"
+
+
 def test_two_factor_requires_server_encryption_key(client, monkeypatch):
     from app.config import get_settings
 
@@ -300,3 +342,22 @@ def test_two_factor_requires_server_encryption_key(client, monkeypatch):
     client.register("ana@example.com")
     r = client.send("POST", "/api/auth/mfa/setup")
     assert r.status_code == 503 and r.json()["error"]["code"] == "mfa.not_configured"
+
+
+def test_rate_limiter_has_its_own_connections_so_bursts_cannot_deadlock():
+    """Con el grupo principal agotado (todas las peticiones con su conexión), el límite debe seguir respondiendo
+    al instante. Antes compartían grupo y una ráfaga de inicios de sesión se bloqueaba 30 s y fallaba con 500."""
+    from app.db import get_engine
+    from app.security.rate_limit import RateLimiter
+
+    engine = get_engine()
+    held = []
+    try:
+        for _ in range(engine.pool.size() + getattr(engine.pool, "_max_overflow", 10)):
+            held.append(engine.connect())
+        started = time.monotonic()
+        assert RateLimiter(5, 60).hit("regresion-grupo") is True
+        assert time.monotonic() - started < 5
+    finally:
+        for c in held:
+            c.close()

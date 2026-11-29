@@ -79,7 +79,7 @@ export type UploadPreview = UploadSummary & {
   duplicate_of: { dataset_id: string; name: string } | null;
 };
 export type DatasetColumn = { key: string; name: string; source: string; type: ColumnType; role: ColumnRole; conversion_failures?: number };
-export type DatasetSummary = { id: string; name: string; row_count: number; column_count: number; completeness: number; issue_count: number; source_filename: string | null; created_at: string };
+export type DatasetSummary = { id: string; name: string; row_count: number; column_count: number; completeness: number; issue_count: number; source_filename: string | null; created_at: string; refreshable?: boolean };
 export type Dataset = DatasetSummary & { columns: DatasetColumn[]; report: QualityReport };
 export type DatasetRows = { total: number; offset: number; limit: number; rows: { row_number: number; data: Record<string, string | number | boolean | null> }[] };
 export type AgentInfo = {

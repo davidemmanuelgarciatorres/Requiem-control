@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Circle, LifeBuoy } from 'lucide-react';
+import { BarChart3, CheckCircle2, Circle, LifeBuoy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
 import { usePreferences } from '../../app/preferences';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { DailyColumns } from '../../components/charts/DailyColumns';
 import { Card } from '../../components/ui/Card';
 import { ErrorState, Skeleton } from '../../components/ui/States';
 import { api } from '../../lib/api';
-import { formatCurrency, formatDate, interpolate } from '../../lib/format';
+import { formatCurrency, formatDate, formatNumber, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
 import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
@@ -140,6 +141,67 @@ function PlatformPayments({ onChange }: { onChange: () => void }) {
   );
 }
 
+type Metrics = {
+  visits: { day: string; count: number }[]; referrers: { host: string; count: number }[]; signups: { day: string; count: number }[];
+  organizations: number; paying: number; trialing: number;
+};
+
+/** Los últimos `n` días (UTC, como los cuenta el servidor), del más antiguo al de hoy. */
+export function lastDays(n: number, today = new Date()): string[] {
+  return Array.from({ length: n }, (_, i) =>
+    new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - (n - 1 - i))).toISOString().slice(0, 10));
+}
+
+function PlatformMetrics() {
+  const { t, lang } = usePreferences();
+  const g = t.growth;
+  const res = useApiResource<Metrics>('/platform/metrics');
+  const days = lastDays(30);
+  const byDay = (rows: { day: string; count: number }[]) => {
+    const m = new Map(rows.map((r) => [r.day, r.count]));
+    return days.map((d) => m.get(d) ?? 0);
+  };
+  const labels = days.map((d) => formatDate(new Date(`${d}T00:00:00Z`), lang, { day: 'numeric', month: 'short', timeZone: 'UTC' }));
+  const num = (v: number) => formatNumber(v, lang);
+  const m = res.data;
+  const visits = m ? byDay(m.visits) : [];
+  const signups = m ? byDay(m.signups) : [];
+  const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  return (
+    <Card title={<span className="rc-inline-icon"><BarChart3 size={16} aria-hidden="true" />{g.metricsTitle}</span>} subtitle={g.metricsHint}>
+      {res.loading && <Skeleton height={160} />}
+      {res.error != null && <ErrorState title={errorMessage(t, res.error)} onRetry={res.reload} />}
+      {m && (
+        <>
+          <ul className="rc-metrics" aria-label={g.metricsTitle}>
+            {([[g.visits, total(visits)], [g.signups, total(signups)], [g.orgs, m.organizations], [g.premiumActive, m.paying], [g.trialing, m.trialing]] as const).map(([label, value]) => (
+              <li key={label} className="rc-stat">
+                <span className="rc-stat__value rc-tabular">{num(value)}</span>
+                <span className="rc-stat__label">{label}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="rc-metrics__charts">
+            <DailyColumns title={g.visitsPerDay} labels={labels} values={visits} formatValue={num} dayLabel={g.day} keyHint={g.keyHint} />
+            <DailyColumns title={g.signupsPerDay} labels={labels} values={signups} formatValue={num} dayLabel={g.day} keyHint={g.keyHint} />
+          </div>
+          <h3 className="rc-field__label">{g.referrers}</h3>
+          {m.referrers.length === 0 ? <p className="rc-list__meta">{g.noReferrers}</p> : (
+            <ul className="rc-list" aria-label={g.referrers}>
+              {m.referrers.map((r) => (
+                <li key={r.host} className="rc-list__item">
+                  <span className="rc-list__title">{r.host}</span>
+                  <span className="rc-tabular">{num(r.count)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function PlatformPage() {
   const { t, lang } = usePreferences();
   const g = t.growth;
@@ -157,6 +219,7 @@ export function PlatformPage() {
   return (
     <>
       <PageHeader eyebrow={t.nav.sectionPlatform} title={g.platformTitle} lead={g.platformLead} />
+      <PlatformMetrics />
       <PlatformPayments onChange={res.reload} />
       <Card title={g.orgs}>
         {res.loading && <Skeleton height={120} />}

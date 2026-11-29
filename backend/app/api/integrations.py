@@ -136,6 +136,7 @@ def import_sheet(
     up, table = ingestion.create_upload(
         db, org_id=org.id, user_id=ctx.user.id, filename=filename, content=content, sheet=None, ip=client_ip(request)
     )
+    up.source = {"type": "google_sheet", "id": body.spreadsheet_id, "tab": body.tab}
     audit.record(
         db,
         "integration.sheet_import",

@@ -36,6 +36,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 _settings = get_settings()
 login_limiter = RateLimiter(_settings.login_rate_limit, _settings.login_rate_window_seconds)
 register_limiter = RateLimiter(_settings.login_rate_limit, _settings.login_rate_window_seconds)
+login_account_limiter = RateLimiter(_settings.login_account_rate_limit, _settings.login_account_rate_window_seconds)
+mfa_limiter = RateLimiter(_settings.mfa_rate_limit, _settings.mfa_rate_window_seconds)
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -140,7 +142,7 @@ def register(
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)) -> SessionOut:
     ip = client_ip(request)
     email = str(body.email).lower()
-    if not login_limiter.hit(f"login:{ip}:{email}"):
+    if not login_limiter.hit(f"login:{ip}:{email}") or not login_account_limiter.hit(f"login-account:{email}"):
         audit.record_and_commit(db, "auth.login_rate_limited", ip=ip, details={"email_domain": email.split("@")[-1]})
         raise ApiError(429, "auth.rate_limited", "Demasiados intentos. Espera un momento.")
 
@@ -153,6 +155,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
     login_limiter.reset(f"login:{ip}:{email}")
+    login_account_limiter.reset(f"login-account:{email}")
     if user.totp_enabled_at:
         # Segundo paso: aún NO hay sesión; se entrega un token de un solo uso válido 5 minutos.
         raw = secrets.token_urlsafe(32)
@@ -205,12 +208,17 @@ def login_mfa(body: MfaLoginIn, request: Request, response: Response, db: Sessio
     ).scalar_one_or_none()
     if ch is None or ch.expires_at < now() or ch.attempts >= 5:
         raise ApiError(401, "auth.mfa_expired", "El inicio de sesión caducó. Vuelve a escribir tu contraseña.")
+    # Tope por persona: pedir desafíos nuevos no da más oportunidades de adivinar el código.
+    if not mfa_limiter.hit(f"mfa:{ch.user_id}"):
+        audit.record_and_commit(db, "auth.mfa_rate_limited", user_id=ch.user_id, ip=ip)
+        raise ApiError(429, "auth.rate_limited", "Demasiados intentos. Espera un momento.")
     ch.attempts += 1
     user = db.get(User, ch.user_id)
     if user is None or not user.is_active or not check_second_factor(user, body.code):
         audit.record_and_commit(db, "auth.mfa_failed", user_id=ch.user_id, ip=ip)
         raise ApiError(401, "mfa.invalid_code", "El código no es correcto.")
     db.delete(ch)
+    mfa_limiter.reset(f"mfa:{ch.user_id}")
     return _complete_login(db, user, request, response, ip)
 
 

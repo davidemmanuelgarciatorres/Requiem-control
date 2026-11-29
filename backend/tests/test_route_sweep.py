@@ -9,6 +9,7 @@ PUBLIC = {
     ("GET", "/api/plans"),
     ("GET", "/api/legal"),
     ("POST", "/api/contact"),
+    ("POST", "/api/metrics/visit"),
     ("POST", "/api/auth/register"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/login/mfa"),  # segundo paso: lo autentica el token del primer paso

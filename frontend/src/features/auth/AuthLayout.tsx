@@ -3,9 +3,11 @@ import { LANGUAGES, usePreferences } from '../../app/preferences';
 import { AmbientBackground } from '../../components/layout/AmbientBackground';
 import { Brand } from '../../components/layout/Brand';
 import { DemoBanner } from '../../components/layout/DemoBanner';
+import { useVisitBeacon } from '../public/visits';
 
 export function AuthLayout({ title, subtitle, children, footer }: { title: string; subtitle: string; children: ReactNode; footer: ReactNode }) {
   const { lang, setLang, t } = usePreferences();
+  useVisitBeacon();
   return (
     <>
       <AmbientBackground />

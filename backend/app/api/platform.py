@@ -17,24 +17,27 @@ from app.api.deps import AuthContext, client_ip, get_auth
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError, not_found
+from app.models import User
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
 
 
-def is_platform_admin(email: str) -> bool:
+def is_platform_admin(user: User) -> bool:
+    """El correo debe estar en PLATFORM_ADMIN_EMAILS **y verificado**. Sin la verificación, cualquiera que
+    registrara ese correo antes que el operador entraría al panel (confirmar pagos, cambiar planes)."""
     allowed = {e.strip().lower() for e in get_settings().platform_admin_emails.split(",") if e.strip()}
-    return email.lower() in allowed
+    return user.email_verified_at is not None and str(user.email).lower() in allowed
 
 
 def require_platform_admin(ctx: AuthContext = Depends(get_auth)) -> AuthContext:
-    if not is_platform_admin(str(ctx.user.email)):
+    if not is_platform_admin(ctx.user):
         raise ApiError(403, "auth.forbidden", "No tienes permiso.")
     return ctx
 
 
 @router.get("/me")
 def me(ctx: AuthContext = Depends(get_auth)) -> dict[str, bool]:
-    return {"admin": is_platform_admin(str(ctx.user.email))}
+    return {"admin": is_platform_admin(ctx.user)}
 
 
 @router.get("/organizations")
@@ -107,3 +110,27 @@ def decide_payment(
     if body.confirm and out["paid_until"]:
         transfers.notify_confirmed(db, UUID(out["organization_id"]), out["paid_until"])
     return out
+
+
+@router.get("/metrics")
+def metrics(_: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Últimos 30 días: visitas a páginas públicas, sitios de origen, registros y organizaciones que pagan."""
+    visits = db.execute(
+        text("SELECT day, sum(count) FROM page_visits WHERE day >= current_date - 29 GROUP BY day ORDER BY day")
+    ).all()
+    refs = db.execute(
+        text(
+            "SELECT referrer, sum(count) AS n FROM page_visits WHERE day >= current_date - 29 AND referrer <> '' "
+            "GROUP BY referrer ORDER BY n DESC LIMIT 8"
+        )
+    ).all()
+    signups = db.execute(text("SELECT * FROM platform_signups(30)")).all()
+    overview = db.execute(text("SELECT plan, status FROM platform_overview()")).all()
+    return {
+        "visits": [{"day": d.isoformat(), "count": int(n)} for d, n in visits],
+        "referrers": [{"host": h, "count": int(n)} for h, n in refs],
+        "signups": [{"day": d.isoformat(), "count": int(n)} for d, n in signups],
+        "organizations": len(overview),
+        "paying": sum(1 for p, s in overview if p == "premium" and s == "active"),
+        "trialing": sum(1 for p, s in overview if s == "trialing"),
+    }

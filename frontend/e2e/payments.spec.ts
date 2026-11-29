@@ -1,4 +1,4 @@
-import { expect, PASSWORD, test } from './fixtures';
+import { expect, PASSWORD, test, verifyEmailOnServer } from './fixtures';
 
 const OPS = 'ops-e2e@example.com';
 
@@ -17,6 +17,7 @@ test('bank transfer: the customer gets payment details and the operator confirms
     data: { email: OPS, password: PASSWORD, full_name: 'Operación', organization_name: 'Operación', preferred_language: 'es' },
   });
   if (reg.status() === 409) await anonPage.request.post('/api/auth/login', { data: { email: OPS, password: PASSWORD } });
+  verifyEmailOnServer(OPS); // el panel exige el correo verificado
   await anonPage.goto('/platform');
   const row = anonPage.locator('li', { hasText: reference });
   anonPage.once('dialog', (d) => void d.accept());

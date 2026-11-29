@@ -31,6 +31,12 @@ class Settings(BaseSettings):
 
     login_rate_limit: int = Field(default=5, ge=1)
     login_rate_window_seconds: int = Field(default=60, ge=1)
+    # Tope por cuenta sin importar la IP (frena a quien prueba contraseñas desde muchas IPs); se reinicia al entrar.
+    login_account_rate_limit: int = Field(default=20, ge=1)
+    login_account_rate_window_seconds: int = Field(default=900, ge=1)
+    # Códigos del segundo paso por persona, sumando todos sus intentos (no solo los de un desafío).
+    mfa_rate_limit: int = Field(default=10, ge=1)
+    mfa_rate_window_seconds: int = Field(default=900, ge=1)
 
     password_min_length: int = Field(default=10, ge=8)
 

@@ -236,7 +236,7 @@ def confirm(
     return dataset
 
 
-def dataset_summary(d: Dataset, filename: str | None) -> dict[str, Any]:
+def dataset_summary(d: Dataset, filename: str | None, source: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "id": d.id,
         "name": d.name,
@@ -245,18 +245,19 @@ def dataset_summary(d: Dataset, filename: str | None) -> dict[str, Any]:
         "completeness": d.report.get("completeness", 1.0),
         "issue_count": len(d.report.get("issues", [])),
         "source_filename": filename,
+        "refreshable": bool(source and source.get("type") == "google_sheet"),
         "created_at": d.created_at,
     }
 
 
 def list_datasets(db: Session, org_id: uuid.UUID) -> list[dict[str, Any]]:
     rows = db.execute(
-        select(Dataset, UploadedFile.original_filename)
+        select(Dataset, UploadedFile.original_filename, UploadedFile.source)
         .outerjoin(UploadedFile, UploadedFile.id == Dataset.uploaded_file_id)
         .where(Dataset.organization_id == org_id)
         .order_by(Dataset.created_at.desc())
     ).all()
-    return [dataset_summary(d, fn) for d, fn in rows]
+    return [dataset_summary(d, fn, src) for d, fn, src in rows]
 
 
 def get_dataset(db: Session, org_id: uuid.UUID, dataset_id: uuid.UUID) -> tuple[Dataset, str | None]:
@@ -268,3 +269,67 @@ def get_dataset(db: Session, org_id: uuid.UUID, dataset_id: uuid.UUID) -> tuple[
     if row is None:
         raise not_found("dataset")
     return row[0], row[1]
+
+
+def refresh_rows(db: Session, dataset: Dataset, content: bytes, filename: str, user_id: uuid.UUID | None) -> Dataset:
+    """Vuelve a leer el origen y reemplaza las filas, conservando nombres, tipos y roles de las columnas.
+    Las columnas se emparejan por su encabezado original; si alguno ya no existe, no se toca nada."""
+    s = get_settings()
+    try:
+        detected = detect(content, filename, max_bytes=s.max_upload_bytes, max_uncompressed=s.max_uncompressed_bytes)
+    except UploadRejected as e:
+        raise _reject(e) from e
+    table = _parse(content, detected.format, {})
+    positions = {h: i for i, h in enumerate(table.headers)}
+    missing = [c["source"] for c in dataset.columns if c.get("source") not in positions]
+    if missing:
+        raise ApiError(409, "dataset.columns_changed", "El origen ya no tiene algunas columnas.", {"missing": missing})
+    idx = [positions[c["source"]] for c in dataset.columns]
+    types: list[ColumnType] = [c["type"] for c in dataset.columns]
+    names = [c["name"] for c in dataset.columns]
+    sub_rows = [[r[i] for i in idx] for r in table.rows]
+    report = analyze(
+        names, sub_rows, types=types, ragged_rows=table.ragged_rows, skipped_empty_rows=table.skipped_empty_rows
+    )
+    db.query(DatasetRow).filter(DatasetRow.dataset_id == dataset.id).delete(synchronize_session=False)
+    failures = [0] * len(types)
+    batch: list[dict[str, Any]] = []
+    for row_index, row in enumerate(sub_rows):
+        data: dict[str, Any] = {}
+        for n, cell in enumerate(row):
+            value, ok = convert(cell, types[n])
+            failures[n] += 0 if ok else 1
+            data[dataset.columns[n]["key"]] = value
+        batch.append(
+            {
+                "dataset_id": dataset.id,
+                "organization_id": dataset.organization_id,
+                "row_number": row_index + 2,
+                "data": data,
+            }
+        )
+        if len(batch) >= INSERT_BATCH:
+            db.execute(insert(DatasetRow), batch)
+            batch = []
+    if batch:
+        db.execute(insert(DatasetRow), batch)
+    dataset.columns = [{**c, "conversion_failures": failures[n]} for n, c in enumerate(dataset.columns)]
+    dataset.row_count = len(sub_rows)
+    dataset.report = report
+    audit.record(
+        db,
+        "data.refresh",
+        organization_id=dataset.organization_id,
+        user_id=user_id,
+        target_type="dataset",
+        target_id=dataset.id,
+        details={"rows": len(sub_rows)},
+    )
+    db.flush()
+    return dataset
+
+
+def sheet_source(db: Session, dataset: Dataset) -> dict[str, Any] | None:
+    up = db.get(UploadedFile, dataset.uploaded_file_id) if dataset.uploaded_file_id else None
+    src = up.source if up is not None else None
+    return src if src and src.get("type") == "google_sheet" else None

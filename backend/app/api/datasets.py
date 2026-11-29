@@ -84,6 +84,30 @@ def get_upload(
     return service.preview(db, up, service.load_table(up))
 
 
+def refresh_from_source(db: Session, ds: Any, user_id: Any) -> Any:
+    """Vuelve a traer la pestaña de Google Sheets de este conjunto y reemplaza sus filas (cuenta como importación)."""
+    from app.integrations import google
+
+    src = service.sheet_source(db, ds)
+    if src is None:
+        raise ApiError(409, "dataset.no_source", "Este conjunto no viene de Google Sheets.")
+    entitlements.ensure_tool_available(db, ds.organization_id, "imports")
+    filename, content = google.sheet_as_csv(db, ds.organization_id, src["id"], src.get("tab"))
+    service.refresh_rows(db, ds, content, filename, user_id)
+    entitlements.record_use(db, ds.organization_id, "imports")
+    return ds
+
+
+@router.post("/{dataset_id}/refresh")
+def refresh_dataset(
+    dataset_id: UUID, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    org = ctx.require_org()
+    ds, _ = service.get_dataset(db, org.id, dataset_id)
+    refresh_from_source(db, ds, ctx.user.id)
+    return {"id": str(ds.id), "row_count": ds.row_count}
+
+
 class SamplesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: str = Field(min_length=1, max_length=20)

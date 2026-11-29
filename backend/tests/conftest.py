@@ -49,6 +49,7 @@ def clean_db(owner_engine) -> Iterator[None]:
         # DELETE (no TRUNCATE CASCADE) para conservar los roles del sistema y los planes sembrados.
         for table in (
             "rate_limit_hits",
+            "page_visits",
             "ai_provider_cooldowns",
             "ai_response_cache",
             "ai_usage_events",
@@ -156,3 +157,15 @@ def fake_ai(monkeypatch):
         monkeypatch.setattr("app.ai_gateway.provider_for_model", factory)
 
     return install
+
+
+def verify_email(client, email: str) -> None:
+    """Confirma el correo con el enlace que quedó en el buzón de pruebas (como lo haría la persona)."""
+    import re as _re
+
+    from app import mailer
+
+    msg = next(m for m in reversed(mailer.outbox) if m.to == email and "/verify-email?token=" in m.text)
+    found = _re.search(r"/verify-email\?token=([\w-]+)", msg.text)
+    assert found, msg.text
+    assert client.send("POST", "/api/auth/email/verify", json={"token": found.group(1)}).status_code == 200

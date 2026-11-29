@@ -6,7 +6,7 @@
 |---|---|
 | Contraseñas | Argon2id (argon2-cffi, parámetros OWASP), re-hash automático si cambian los parámetros, mínimo 10 caracteres, no igual al correo. Nunca se registran ni se devuelven. |
 | Enumeración de cuentas | Inicio de sesión con respuesta idéntica para correo inexistente y contraseña errónea; se verifica contra un hash ficticio para igualar tiempos. (El registro sí informa “correo ya usado”: compromiso habitual, documentado.) |
-| Fuerza bruta | 5 intentos por minuto por IP+correo en login y por IP en registro → 429. **Limitación:** en memoria por proceso. |
+| Fuerza bruta | 5 intentos por minuto por IP+correo en login y por IP en registro → 429; además un tope por cuenta sin importar la IP (20 intentos cada 15 min; se reinicia al entrar bien). Compartido entre procesos (PostgreSQL), con su propio grupo de conexiones. |
 | Sesiones | Token aleatorio de 256 bits en cookie `HttpOnly`, `SameSite=Lax`, `Secure` en producción (`COOKIE_SECURE=true`); en BD solo `sha256(token)`; token nuevo en cada inicio de sesión (anti-fijación); expiración (7 días por defecto); cierre de sesión borra la sesión en el servidor; limpieza de sesiones caducadas. |
 | CSRF | Token por sesión exigido en todo POST/PATCH/DELETE autenticado (comparación en tiempo constante), guardado solo en memoria del frontend; además: verificación de `Origin`, solo `application/json`, cookies `SameSite=Lax`. |
 | Autorización | Roles `owner > admin > member > viewer` y 14 permisos en BD; `require_permission` en cada endpoint; nadie puede gestionar a un miembro de rango superior; la organización conserva al menos un propietario; el rol de propietario no se asigna al agregar. |
@@ -33,13 +33,33 @@
 | Recuperación y verificación | Tokens aleatorios de 256 bits enviados por correo; en la BD solo su SHA-256; un solo uso (bloqueo de fila), caducidad 1 h (contraseña) / 48 h (correo); pedir uno nuevo invalida el anterior. «Olvidé mi contraseña» responde igual exista o no la cuenta y tiene límite por IP y por correo. Restablecer cierra todas las sesiones; cambiar la contraseña exige la actual y cierra las demás. Aviso por correo de cada cambio. |
 | Invitaciones | Token hasheado, 7 días, ligado al correo invitado (otra cuenta no puede usarlo), aceptación en una función SECURITY DEFINER acotada, cuentan para el límite de miembros del plan; tabla con RLS. Los encabezados de correo se limpian de saltos de línea. |
 | Costos de IA | Claves de proveedores solo en el servidor (nunca en el navegador ni en respuestas; verificado en el paquete compilado). Enrutador con techo por plan, presupuestos por organización y global, caché por organización, límite por minuto y pausa ante cuota agotada; registro `ai_usage_events` con RLS. |
-| Verificación en dos pasos | TOTP (RFC 6238) sin dependencias; secreto cifrado con Fernet; se activa solo tras confirmar un código; segundo paso con token de un solo uso (hash, 5 min, 5 intentos); un código no se acepta dos veces; 8 códigos de recuperación de un solo uso guardados como hash; desactivar exige contraseña + código. |
+| Verificación en dos pasos | TOTP (RFC 6238) sin dependencias; secreto cifrado con Fernet; se activa solo tras confirmar un código; segundo paso con token de un solo uso (hash, 5 min, 5 intentos) y además un tope por persona (10 códigos cada 15 min sumando todos sus desafíos); un código no se acepta dos veces; 8 códigos de recuperación de un solo uso guardados como hash; desactivar exige contraseña + código. |
 | Acciones del motor | Niveles 1–6 con permiso por nivel (Líder para alto impacto), transición atómica, idempotencia y auditoría; nada se ejecuta solo por estar en un plan. |
 | Caracteres nulos | Rechazados en URL; errores de datos de PostgreSQL → 422 (nunca 500). |
 
+| Panel de la plataforma | Solo para correos en `PLATFORM_ADMIN_EMAILS` **verificados** (si no, cualquiera que registrara ese correo antes que el operador entraría). Sin correo configurado, el operador verifica el suyo desde el servidor: `python -m app.admin_cli verify-email` (pide confirmación y queda en la auditoría). |
+| IP real | nginx (`set_real_ip_from` redes internas + `real_ip_recursive`) entrega a la API solo la IP real del visitante; lo que el visitante escriba en `X-Forwarded-For` no sirve para hacerse pasar por otra IP y saltarse los límites. |
+| Métricas de visitas | Anónimas: sin cookies, sin IP, sin identificadores; del origen solo el dominio validado; respeta «No rastrear» y GPC; límite por IP. |
+
+### Revisión final antes del lanzamiento (29 de noviembre de 2026)
+
+| Revisión | Resultado |
+|---|---|
+| Análisis estático del servidor (bandit) | 0 hallazgos de severidad media o alta; 3 bajos, falsos positivos (una URL pública y números aleatorios para simulaciones y datos de ejemplo). |
+| Dependencias del servidor (pip-audit) | `cryptography 46.0.7` tenía 7 avisos conocidos → actualizada a 50.0.2. Ahora: 0 vulnerabilidades conocidas. |
+| Dependencias de la interfaz (npm audit) | 0 vulnerabilidades. |
+| Secretos en el historial de Git | Ninguno (claves de Google, Stripe, GitHub, AWS, Anthropic, llaves privadas); ningún `.env` versionado. |
+| Aislamiento en la base de datos | RLS activo en todas las tablas con `organization_id` a las que la app tiene acceso; `billing_events` solo vía funciones acotadas; ninguna función `SECURITY DEFINER` sin `search_path` ni ejecutable por PUBLIC; el rol de la app no es superusuario ni salta RLS. (RLS no está «forzado» a propósito: las funciones acotadas corren como dueño y la app nunca es dueña de las tablas.) |
+| **Corregido:** panel con correo sin verificar | Ver «Panel de la plataforma». |
+| **Corregido:** IP falsificable detrás de proxies que agregan `X-Forwarded-For` (Cloudflare, Render, Fly) | Probado con la imagen real de nginx: antes la API tomaba la IP inventada; ahora la real. |
+| **Corregido:** adivinar contraseñas desde muchas IPs / códigos 2FA pidiendo desafíos nuevos | Topes por cuenta y por persona (ver arriba). |
+| **Corregido:** bloqueo con ráfagas (encontrado en la prueba de carga) | El limitador usaba el mismo grupo de conexiones que la petición; con más de 15 peticiones simultáneas por proceso se bloqueaban entre sí 30 s y fallaban con 500. Ahora tiene su propio grupo; prueba de regresión incluida. |
+| Prueba de carga (`scripts/load_test.py`, 2 procesos como en producción, 4 núcleos compartidos con el generador) | 25 personas sin pausa: 147 peticiones/s, 0 errores, mediana 11–39 ms. 50 personas sin pausa: 133 peticiones/s, 0 errores, mediana 126–299 ms, p95 ≈ 1 s. 40 inicios de sesión simultáneos: 0 errores, mediana 1.7 s (Argon2 es lento a propósito). Una persona real hace una petición cada varios segundos, así que esto equivale a cientos de personas activas a la vez. Es indicativo: en un servidor de 1–2 núcleos los números serán menores. |
+
 ### Riesgos conocidos / pendientes
 - (Resuelto) El limitador de intentos ahora es compartido en PostgreSQL.
-- Detrás de un proxy, configurar `uvicorn --proxy-headers --forwarded-allow-ips=…` para registrar la IP real.
+- (Resuelto) IP real detrás de Caddy/nginx. Si pones Cloudflare con proxy delante de Caddy, configura en Caddy `trusted_proxies` con los rangos de Cloudflare para que la IP real llegue.
+- Recomendado: activar la verificación en dos pasos en la cuenta que opera la plataforma.
 - El registro informa «correo ya usado» (compromiso habitual de usabilidad).
 - Producción debe servir frontend y `/api` desde el mismo dominio con HTTPS y `COOKIE_SECURE=true`.
 
@@ -47,7 +67,7 @@
 
 ### Cuentas
 - (Hecho) Verificación de correo y recuperación de contraseña con tokens de un solo uso y caducidad corta.
-- Próximo: 2FA (TOTP) y gestión de sesiones activas.
+- (Hecho) 2FA (TOTP) y gestión de sesiones activas.
 
 ### Toda tabla nueva de datos de negocio (Fases 3+)
 - `organization_id NOT NULL` + RLS con la misma política que las tablas actuales + prueba de aislamiento.

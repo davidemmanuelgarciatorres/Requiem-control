@@ -5,6 +5,7 @@ from sqlalchemy import text
 
 from app import mailer, transfers
 from app.config import get_settings
+from tests.conftest import verify_email
 from tests.test_ai_gateway import org_id
 
 
@@ -30,6 +31,7 @@ def bank(monkeypatch):
 def operator(make_client, monkeypatch):
     c = make_client()
     c.register("ops@example.com", org="Operación")
+    verify_email(c, "ops@example.com")
     monkeypatch.setattr(get_settings(), "platform_admin_emails", "ops@example.com")
     return c
 
