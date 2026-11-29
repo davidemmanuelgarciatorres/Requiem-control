@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { ApiError } from '../../lib/api';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
 import { usePreferences } from '../../app/preferences';
@@ -10,7 +11,8 @@ import { Field } from './Field';
 
 export function LoginPage() {
   const { t } = usePreferences();
-  const { login } = useAuth();
+  const { login, loginMfa } = useAuth();
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const [error, setError] = useState<string | null>(null);
@@ -20,10 +22,33 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password);
-      const next = (location.state as { from?: string } | null)?.from;
-      navigate(next && next.startsWith('/') && !next.startsWith('//') ? next : '/', { replace: true });
+      const res = await login(email, password);
+      if ('mfa_token' in res) {
+        setMfaToken(res.mfa_token);
+        setBusy(false);
+        return;
+      }
+      goNext();
     } catch (err) {
+      setError(errorMessage(t, err));
+      setBusy(false);
+    }
+  };
+
+  const goNext = () => {
+    const next = (location.state as { from?: string } | null)?.from;
+    navigate(next && next.startsWith('/') && !next.startsWith('//') ? next : '/', { replace: true });
+  };
+
+  const onMfa = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await loginMfa(mfaToken!, String(new FormData(e.currentTarget).get('code')));
+      goNext();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'auth.mfa_expired') setMfaToken(null);
       setError(errorMessage(t, err));
       setBusy(false);
     }
@@ -55,6 +80,14 @@ export function LoginPage() {
           <Button variant="primary" onClick={() => void signInWithDemo()} loading={busy}>{t.demo.useDemo}</Button>
         </div>
       )}
+      {mfaToken ? (
+        <form className="rc-form" onSubmit={(e) => void onMfa(e)}>
+          <p className="rc-list__meta">{t.security.mfaLoginHint}</p>
+          <Field label={t.security.code} name="code" inputMode="numeric" autoComplete="one-time-code" required maxLength={12} autoFocus />
+          {error && <p className="rc-form__error" role="alert">{error}</p>}
+          <Button type="submit" variant="primary" size="lg" loading={busy}>{t.security.verify}</Button>
+        </form>
+      ) : (
       <form className="rc-form" onSubmit={onSubmit} noValidate={false}>
         <Field label={t.auth.email} name="email" type="email" autoComplete="email" required maxLength={254} />
         <Field label={t.auth.password} name="password" type="password" autoComplete="current-password" required maxLength={128} />
@@ -62,6 +95,7 @@ export function LoginPage() {
         {error && <p className="rc-form__error" role="alert">{error}</p>}
         <Button type="submit" variant="primary" size="lg" loading={busy}>{t.auth.submitLogin}</Button>
       </form>
+      )}
     </AuthLayout>
   );
 }

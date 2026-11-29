@@ -352,3 +352,12 @@ textarea.rc-input { font: inherit; line-height: 1.4; }
 .rc-action { flex-wrap: wrap; }
 .rc-draft { white-space: pre-wrap; font: inherit; font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); margin: 4px 0 0; }
 .rc-sim-link { text-decoration: none; margin-top: var(--rc-space-2); justify-self: start; }
+.rc-secret { font-size: var(--rc-fs-sm); letter-spacing: 0.08em; word-break: break-all; }
+.rc-codes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px; }
+.rc-steps-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: var(--rc-fs-sm); }
+.rc-steps-list li { display: flex; gap: 8px; align-items: center; color: var(--rc-text-secondary); }
+.rc-steps-list li.is-done { color: var(--rc-text-muted); }
+.rc-steps-list li.is-done svg { color: var(--rc-success); }
+.rc-faq { border-bottom: 1px solid var(--rc-glass-border); padding: var(--rc-space-2) 0; }
+.rc-faq summary { cursor: pointer; font-size: var(--rc-fs-sm); }
+.rc-faq p { margin: 6px 0 0; }

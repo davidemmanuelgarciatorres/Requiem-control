@@ -12,7 +12,9 @@ type AuthValue = {
   session: SessionInfo | null;
   can: (permission: string) => boolean;
   refresh: () => Promise<void>;
-  login: (email: string, password: string) => Promise<SessionInfo>;
+  /** Devuelve la sesión, o `{ mfa_token }` si la cuenta tiene verificación en dos pasos. */
+  login: (email: string, password: string) => Promise<SessionInfo | { mfa_token: string }>;
+  loginMfa: (mfaToken: string, code: string) => Promise<SessionInfo>;
   register: (input: { email: string; password: string; full_name: string; organization_name?: string; invite_token?: string; preferred_language: 'es' | 'en' }) => Promise<SessionInfo>;
   logout: () => Promise<void>;
   switchOrganization: (organizationId: string) => Promise<void>;
@@ -63,7 +65,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refresh,
       applySession,
       login: async (email, password) => {
-        const s = await api<SessionInfo>('/auth/login', { method: 'POST', body: { email, password } });
+        const s = await api<SessionInfo | { mfa_required: true; mfa_token: string }>('/auth/login', { method: 'POST', body: { email, password } });
+        if ('mfa_required' in s) return { mfa_token: s.mfa_token };
+        applySession(s);
+        return s;
+      },
+      loginMfa: async (mfaToken, code) => {
+        const s = await api<SessionInfo>('/auth/login/mfa', { method: 'POST', body: { mfa_token: mfaToken, code } });
         applySession(s);
         return s;
       },

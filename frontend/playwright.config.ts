@@ -24,7 +24,8 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       // Límite de intentos alto: las pruebas registran muchas cuentas desde la misma IP.
-      env: { DATABASE_URL: E2E_DB, ENVIRONMENT: 'test', LOGIN_RATE_LIMIT: '10000' },
+      // Clave de cifrado SOLO para pruebas (habilita 2FA en e2e); no es un secreto real.
+      env: { DATABASE_URL: E2E_DB, ENVIRONMENT: 'test', LOGIN_RATE_LIMIT: '10000', INTEGRATIONS_ENCRYPTION_KEY: 'T1GyC1Ohd2HcNI2tGWXXOJJ3LB6RfE7IuPkjlHvzFTI=' },
     },
     {
       command: 'npm run preview',

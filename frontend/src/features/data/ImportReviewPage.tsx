@@ -24,7 +24,8 @@ export function ImportReviewPage() {
   const location = useLocation();
   const initial = (location.state as { preview?: UploadPreview } | null)?.preview;
   const fetched = useApiResource<UploadPreview>(initial ? null : `/datasets/uploads/${uploadId}`);
-  const preview = initial ?? fetched.data;
+  const [chosen, setChosen] = useState<UploadPreview | null>(null);
+  const preview = chosen ?? initial ?? fetched.data;
   const { t } = usePreferences();
 
   if (!preview) {
@@ -37,10 +38,10 @@ export function ImportReviewPage() {
       </>
     );
   }
-  return <Review key={preview.id} preview={preview} />;
+  return <Review key={`${preview.id}:${preview.options.sheet ?? ''}`} preview={preview} onSheet={setChosen} />;
 }
 
-function Review({ preview }: { preview: UploadPreview }) {
+function Review({ preview, onSheet }: { preview: UploadPreview; onSheet: (p: UploadPreview) => void }) {
   const { t, lang } = usePreferences();
   const { can } = useAuth();
   const navigate = useNavigate();
@@ -104,6 +105,16 @@ function Review({ preview }: { preview: UploadPreview }) {
         lead={`${t.data.detected}: ${detected}`}
       />
       <div className="rc-grid rc-grid--2">
+        {preview.sheets.length > 1 && can('data.write') && (
+          <Card className="rc-span-2" title={t.growth.sheet} subtitle={t.growth.sheetHint}>
+            <label className="sr-only" htmlFor="sheet-pick">{t.growth.sheet}</label>
+            <select id="sheet-pick" className="rc-select" value={preview.options.sheet ?? ''} disabled={busy !== null}
+              onChange={(e) => void api<UploadPreview>(`/datasets/uploads/${preview.id}/sheet`, { method: 'POST', body: { sheet: e.target.value } })
+                .then(onSheet).catch((err: unknown) => setError(String(err instanceof Error ? err.message : err)))}>
+              {preview.sheets.map((sh) => <option key={sh} value={sh}>{sh}</option>)}
+            </select>
+          </Card>
+        )}
         <Card title={t.data.reviewEyebrow} className="rc-span-2">
           <dl className="rc-limits">
             <div><dt>{t.data.rows}</dt><dd className="rc-tabular">{formatNumber(report.row_count, lang)}</dd></div>

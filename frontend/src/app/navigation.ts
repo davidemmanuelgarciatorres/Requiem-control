@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Bot, Boxes, FileText, FlaskConical, LayoutDashboard, ListChecks, Mail, Network, Plug, Settings, Sparkles, Table2, Users, Wallet, Workflow,
+  Bot, Boxes, FileText, FlaskConical, LayoutDashboard, LifeBuoy, ListChecks, Mail, Network, Plug, Settings, Sparkles, Table2, Users, Wallet, Workflow,
 } from 'lucide-react';
 import type { Dictionary } from '../i18n/es';
 
@@ -55,6 +55,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { id: 'integrations', path: '/integrations', icon: Plug, status: 'live', phase: 6 },
       { id: 'settings', path: '/settings', icon: Settings, status: 'live' },
+      { id: 'help', path: '/help', icon: LifeBuoy, status: 'live' },
     ],
   },
 ];

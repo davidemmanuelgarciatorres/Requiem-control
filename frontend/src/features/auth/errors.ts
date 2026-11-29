@@ -21,6 +21,10 @@ export function errorMessage(t: Dictionary, e: unknown): string {
     case 'invitation.invalid': return t.recovery.errors.invitationInvalid;
     case 'email.not_configured': return t.recovery.errors.emailNotConfigured;
     case 'demo.server_only': return t.reality.demoOnly;
+    case 'mfa.invalid_code': return t.security.invalidCode;
+    case 'auth.mfa_expired': return t.security.expired;
+    case 'mfa.not_configured': return t.security.notConfigured;
+    case 'billing.trial_used': return t.growth.trialUsed;
     case 'plan.limit_reached': {
       const tool = (t.plans.tools as Record<string, string>)[String(e.extra.tool)];
       return tool ? interpolate(t.plans.limitReached, { tool, limit: Number(e.extra.limit) })

@@ -318,6 +318,7 @@ type BillingStatus = {
   configured: boolean; test_mode: boolean; can_manage: boolean; plan: string;
   status: 'active' | 'trialing' | 'past_due' | 'canceled'; current_period_end: string | null;
   cancel_at_period_end: boolean; has_customer: boolean;
+  trial?: { available: boolean; active: boolean; ends_at: string | null; days: number };
 };
 
 /** Suscribirse a Premium o administrar la suscripción. El pago ocurre en la página segura de Stripe. */
@@ -329,7 +330,7 @@ function BillingActions() {
   const returned = params.get('billing');
   const st = useApiResource<BillingStatus>('/billing/status', session?.active_organization?.id);
   const plans = useApiResource<Plan[]>('/plans');
-  const [busy, setBusy] = useState<'checkout' | 'portal' | null>(null);
+  const [busy, setBusy] = useState<'checkout' | 'portal' | 'trial' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { reload } = st;
   // Tras pagar, el cambio de plan llega por el webhook de Stripe: se consulta unas veces.
@@ -342,10 +343,15 @@ function BillingActions() {
   const d = st.data;
   if (!d) return null;
   const premium = plans.data?.find((p) => p.code === 'premium');
-  const go = async (kind: 'checkout' | 'portal') => {
+  const go = async (kind: 'checkout' | 'portal' | 'trial') => {
     setBusy(kind);
     setError(null);
     try {
+      if (kind === 'trial') {
+        await api('/billing/trial', { method: 'POST' });
+        window.location.reload(); // el plan cambió: se recargan límites y nivel de IA
+        return;
+      }
       const r = await api<{ url: string }>(`/billing/${kind}`, { method: 'POST' });
       window.location.assign(r.url);
     } catch (e) {
@@ -369,6 +375,16 @@ function BillingActions() {
         </div>
       )}
       {d.status === 'past_due' && <p className="rc-notice rc-notice--warning" role="alert">{b.pastDue}</p>}
+      {d.trial?.active && d.trial.ends_at && (
+        <p className="rc-notice" role="status"><span>{interpolate(t.growth.trialActive, { date: formatDate(new Date(d.trial.ends_at), lang, { dateStyle: 'long' }) })}</span></p>
+      )}
+      {d.trial?.available && d.can_manage && (
+        <div className="rc-notice" role="note">
+          <span><strong>{t.growth.trialTitle}.</strong> {interpolate(t.growth.trialBody, { days: d.trial.days })}</span>
+          <Button size="sm" variant="primary" loading={busy === 'trial'} disabled={busy !== null}
+            onClick={() => void go('trial')}>{t.growth.trialStart}</Button>
+        </div>
+      )}
       {!d.configured && <p className="rc-list__meta">{t.account.billingDisabled}</p>}
       {d.configured && d.can_manage && (
         <div className="rc-row rc-wrap">

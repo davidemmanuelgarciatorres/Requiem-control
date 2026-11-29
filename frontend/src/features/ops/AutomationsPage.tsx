@@ -17,7 +17,7 @@ import { PageHeader } from '../modules/PageHeader';
 type Frequency = 'daily' | 'weekly' | 'monthly';
 type Automation = {
   id: string; name: string; agent_id: string; dataset_id: string | null; frequency: Frequency; hour: number;
-  weekday: number | null; day_of_month: number | null; timezone: string; active: boolean;
+  weekday: number | null; day_of_month: number | null; timezone: string; active: boolean; email_report?: boolean;
   next_run_at: string | null; last_run_at: string | null; last_execution_id: string | null; last_error: { code: string } | null;
 };
 
@@ -30,7 +30,7 @@ export function AutomationsPage() {
   const agents = useApiResource<AgentsInfo>('/agents', orgKey);
   const datasets = useApiResource<DatasetSummary[]>(can('data.read') ? '/datasets' : null, orgKey);
   const available = (agents.data?.agents ?? []).filter((x) => x.status === 'available');
-  const [form, setForm] = useState({ name: '', agent_id: '', dataset_id: '', frequency: 'weekly' as Frequency, hour: 8, weekday: 0, day_of_month: 1 });
+  const [form, setForm] = useState({ name: '', agent_id: '', dataset_id: '', frequency: 'weekly' as Frequency, hour: 8, weekday: 0, day_of_month: 1, email_report: false });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const agentId = form.agent_id || available[0]?.id || '';
@@ -39,10 +39,10 @@ export function AutomationsPage() {
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const manage = can('agents.manage');
 
-  const payload = (x: { name: string; agent_id: string; dataset_id: string | null; frequency: Frequency; hour: number; weekday: number | null; day_of_month: number | null; active: boolean }) => ({
+  const payload = (x: { name: string; agent_id: string; dataset_id: string | null; frequency: Frequency; hour: number; weekday: number | null; day_of_month: number | null; active: boolean; email_report?: boolean }) => ({
     name: x.name, agent_id: x.agent_id, dataset_id: x.dataset_id, frequency: x.frequency, hour: x.hour,
     weekday: x.frequency === 'weekly' ? x.weekday : null, day_of_month: x.frequency === 'monthly' ? x.day_of_month : null,
-    timezone: 'America/Mexico_City', active: x.active,
+    timezone: 'America/Mexico_City', active: x.active, email_report: x.email_report ?? false,
   });
 
   const create = async (e: FormEvent) => {
@@ -53,7 +53,7 @@ export function AutomationsPage() {
       await api('/automations', { method: 'POST', body: payload({
         name: form.name.trim() || `${agentName(t, agentId)} · ${a.freq[form.frequency]}`, agent_id: agentId,
         dataset_id: needsDataset ? datasetId : null, frequency: form.frequency, hour: form.hour, weekday: form.weekday,
-        day_of_month: form.day_of_month, active: true }) });
+        day_of_month: form.day_of_month, active: true, email_report: form.email_report }) });
       set({ name: '' });
       list.reload();
     } catch (err) {
@@ -170,6 +170,10 @@ export function AutomationsPage() {
                 <select className="rc-select" value={form.hour} onChange={(e) => set({ hour: Number(e.target.value) })}>
                   {Array.from({ length: 24 }, (_, h) => h).map((h) => <option key={h} value={h}>{`${String(h).padStart(2, '0')}:00`}</option>)}
                 </select>
+              </label>
+              <label className="rc-service">
+                <input type="checkbox" checked={form.email_report} onChange={(e) => set({ email_report: e.target.checked })} />
+                {t.growth.emailReport}
               </label>
               {error && <p className="rc-form__error" role="alert">{error}</p>}
               <div>

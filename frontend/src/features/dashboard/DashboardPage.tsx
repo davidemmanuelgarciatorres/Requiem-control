@@ -13,6 +13,7 @@ import { EmptyDashboard } from './EmptyDashboard';
 import { useDashboardData, type DashboardLoader } from './useDashboardData';
 
 import { PlanCard } from '../settings/PlanWidgets';
+import { GettingStarted } from '../help/HelpPage';
 export function DashboardPage({ loader }: { loader?: DashboardLoader }) {
   const { t, lang } = usePreferences();
   const [params, setParams] = useSearchParams();
@@ -28,6 +29,7 @@ export function DashboardPage({ loader }: { loader?: DashboardLoader }) {
   return (
     <>
       <DashboardHero demo={demo} onToggleDemo={toggleDemo} hasData={hasLive} />
+      <GettingStarted compact />
       <PlanCard />
 
       {state.status === 'empty' && (hasLive ? <LiveDashboard data={live.data!} /> : <EmptyDashboard />)}

@@ -23,6 +23,7 @@ import { FinancePage } from './features/finance/FinancePage';
 import { AutomationsPage } from './features/ops/AutomationsPage';
 import { CustomersPage, EmailPage, InventoryPage } from './features/ops/OpsPages';
 import { SettingsPage } from './features/settings/SettingsPage';
+import { HelpPage, PlatformPage } from './features/help/HelpPage';
 import { RealityPage } from './features/reality/RealityPage';
 import { SimulationPage, SimulationsPage } from './features/reality/SimulationPages';
 import { PlanPage, PlansPage } from './features/reality/PlanPages';
@@ -60,6 +61,8 @@ export function AppRoutes() {
         <Route path="reports/:reportId" element={<ReportPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="help" element={<HelpPage />} />
+        <Route path="platform" element={<PlatformPage />} />
         {/* Catálogo interno de componentes: solo en desarrollo, nunca en la versión publicada. */}
         {import.meta.env.DEV && <Route path="design-system" element={<DesignSystemPage />} />}
         {NAV_ITEMS.filter((i) => i.module).map((i) => (

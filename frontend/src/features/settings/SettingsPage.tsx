@@ -1,11 +1,24 @@
 import { useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { useApiResource } from '../../lib/useApi';
 import { DICTIONARIES, LANGUAGES, usePreferences, type MotionPreference } from '../../app/preferences';
 import { Card } from '../../components/ui/Card';
+import { SecuritySection } from './SecuritySection';
 import { SystemStatus } from './SystemStatus';
 import { FloatersSettings } from '../floaters/FloatersSettings';
 import { PageHeader } from '../modules/PageHeader';
 import { AccountSection, AuditSection, PasswordSection, DataSection, MembersSection, OrganizationSection, PlanSection } from './AccountSections';
+
+function PlatformLink() {
+  const { t } = usePreferences();
+  const me = useApiResource<{ admin: boolean }>('/platform/me');
+  if (!me.data?.admin) return null;
+  return (
+    <Card title={t.growth.platformTitle} subtitle={t.growth.platformLead}>
+      <Link className="rc-btn rc-btn--glass" to="/platform">{t.growth.platformTitle}</Link>
+    </Card>
+  );
+}
 
 export function SettingsPage() {
   const { t, lang, setLang, motion, setMotion } = usePreferences();
@@ -33,6 +46,8 @@ export function SettingsPage() {
       <div className="rc-grid rc-grid--2">
         <AccountSection />
         <PasswordSection />
+        <SecuritySection />
+        <PlatformLink />
         <OrganizationSection />
         <MembersSection />
         <PlanSection />
