@@ -1,7 +1,8 @@
 # Despliegue de REQUIEM CONTROL con contenedores (un servidor/VPS o cualquier plataforma compatible).
 # Uso:  cp .env.production.example .env.production  (y completa los valores)
 #       docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
-# El HTTPS lo pone el proveedor o un proxy delante del puerto 8080.
+# HTTPS: con el perfil «https» Caddy obtiene y renueva certificados gratis para DOMAIN (ver deploy/install.sh).
+#        docker compose -f docker-compose.prod.yml --env-file .env.production --profile https up -d --build
 services:
   db:
     image: postgres:16-alpine
@@ -57,9 +58,27 @@ services:
     build: ./frontend
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"  # solo local; desde internet se entra por Caddy (HTTPS)
     depends_on:
       - api
 
+  caddy:
+    image: caddy:2.8-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Define DOMAIN (tu dominio, p. ej. app.tudominio.mx)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:

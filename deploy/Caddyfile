@@ -1,0 +1,9 @@
+# HTTPS automático (Let's Encrypt) para tu dominio. Caddy renueva los certificados solo.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:8080
+	log {
+		output stdout
+		format console
+	}
+}

@@ -28,13 +28,30 @@ respaldo y restauración.
 HTTPS es obligatorio: la app se niega a arrancar en producción sin `COOKIE_SECURE=true`, con orígenes `http://` o con
 contraseñas de desarrollo. En un VPS pon delante Caddy o Cloudflare (certificados gratis).
 
-## 3. Pasos (VPS con Docker)
-1. Instala Docker y clona el repositorio.
-2. `cp .env.production.example .env.production` y complétalo (contraseñas largas y únicas, tu dominio en
-   `PUBLIC_APP_URL` y `ALLOWED_ORIGINS`). **Nunca lo subas a Git.**
-3. `docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build`
-4. Apunta tu dominio al servidor y pon HTTPS delante del puerto 8080.
-5. Abre `https://tu-dominio/`, crea tu cuenta y revisa **Configuración → Estado del sistema**.
+## 3. Instalación en un paso (VPS con Docker) — recomendado
+
+**Antes:** contrata un VPS con Ubuntu 22.04/24.04 (2 GB de RAM bastan para empezar) y un dominio. En el panel de tu
+dominio crea un registro **A** que apunte (p. ej. `app.tudominio.mx`) a la IP del servidor.
+
+**Desde tu Codespace** (no necesitas computadora ni dar acceso de GitHub al servidor):
+```
+bash deploy/push-to-server.sh root@IP_DEL_SERVIDOR app.tudominio.mx tu-correo@ejemplo.com
+```
+Eso copia el proyecto a `/opt/requiem` y ejecuta `deploy/install.sh`, que:
+1. instala Docker si falta;
+2. crea `.env.production` con contraseñas y claves aleatorias (permisos 600; nunca lo sobrescribe);
+3. abre los puertos 22, 80 y 443;
+4. construye y arranca todo con **HTTPS automático** (Caddy + Let's Encrypt, renovación sola);
+5. programa un respaldo diario (14 días en `/var/backups/requiem`).
+
+Al terminar abre `https://app.tudominio.mx`, crea tu cuenta con el correo que diste: verás el **Panel de la
+plataforma** en Configuración.
+
+- **Actualizar** a una versión nueva: `bash deploy/push-to-server.sh root@IP_DEL_SERVIDOR` (respalda primero).
+- **Estado** (en el servidor): `sudo bash /opt/requiem/deploy/status.sh`.
+- Para activar IA, correo, transferencias o Stripe edita `/opt/requiem/.env.production` y vuelve a actualizar.
+
+Probado de punta a punta (instalación, HTTPS con Caddy, modo producción, respaldo y estado).
 
 ## 4. Cobros con Stripe (Premium MXN $400/mes)
 1. Crea tu cuenta en stripe.com (México). Trabaja primero en **modo de prueba**: no mueve dinero.
