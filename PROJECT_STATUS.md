@@ -8,7 +8,7 @@
 | Funcionalidad | Cómo se verificó |
 |---|---|
 | Gratis: Gemini 2.5 Flash-Lite; Premium: Flash-Lite (simple) / Flash (compleja); Claude Sonnet listo como proveedor adicional; Opus nunca por omisión; modelos por plan en la BD | pytest (enrutamiento, techo del plan, Sonnet sin/con credencial). **Sin claves reales: no se probó contra Gemini/Claude en vivo.** |
-| Registro de tokens y costo por organización y agente (RLS); presupuesto mensual por organización y global; caché; límite por minuto; pausa por cuota agotada sin cambiar a otro proveedor | pytest (13 pruebas nuevas, incluido aislamiento y que las claves no aparecen en respuestas) |
+| Registro de tokens y costo por organización y agente (RLS); presupuesto mensual por organización y global; caché; límite por minuto; pausa por cuota agotada sin cambiar a otro proveedor | pytest (14 pruebas nuevas, incluido aislamiento y que las claves no aparecen en respuestas) |
 | Límites: Gratis 50/10/15/2/50/3 · Premium 1000/200/300/15/1000/15 (consultas/importaciones/exportaciones/automatizaciones/ejecuciones/miembros) | pytest + e2e |
 
 ### Rangos, planes y límites
