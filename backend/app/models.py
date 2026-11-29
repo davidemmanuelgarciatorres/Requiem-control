@@ -439,3 +439,131 @@ class Invitation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
+
+
+# --- Business Reality Engine -------------------------------------------------------------------------
+
+
+def _org_fk() -> Mapped[uuid.UUID]:
+    return mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+
+def _user_fk() -> Mapped[uuid.UUID | None]:
+    return mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class BusinessProfile(Base):
+    """Hechos del negocio aportados por una persona (los datos importados no los contienen)."""
+
+    __tablename__ = "business_profiles"
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    updated_by: Mapped[uuid.UUID | None] = _user_fk()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class BusinessEntity(Base):
+    __tablename__ = "business_entities"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
+
+
+class BusinessSnapshot(Base):
+    __tablename__ = "business_snapshots"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
+
+
+class Simulation(Base):
+    __tablename__ = "simulations"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    template: Mapped[str] = mapped_column(String(48), nullable=False)
+    question: Mapped[str | None] = mapped_column(Text)
+    latest_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class SimulationVersion(Base):
+    __tablename__ = "simulation_versions"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    simulation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("simulations.id", ondelete="CASCADE"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("business_snapshots.id", ondelete="SET NULL"))
+    inputs: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    results: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
+
+
+class DecisionPlan(Base):
+    __tablename__ = "decision_plans"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    simulation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("simulations.id", ondelete="SET NULL"))
+    simulation_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("simulation_versions.id", ondelete="SET NULL")
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    content: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    approved_by: Mapped[uuid.UUID | None] = _user_fk()
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PlanAction(Base):
+    __tablename__ = "plan_actions"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("decision_plans.id", ondelete="CASCADE"), nullable=False)
+    action_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    requested_by: Mapped[uuid.UUID | None] = _user_fk()
+    decided_by: Mapped[uuid.UUID | None] = _user_fk()
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PlanOutcome(Base):
+    __tablename__ = "plan_outcomes"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("decision_plans.id", ondelete="CASCADE"), nullable=False)
+    month: Mapped[int] = mapped_column(Integer, nullable=False)
+    actual: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
+
+
+class ModelCalibration(Base):
+    __tablename__ = "model_calibrations"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    template: Mapped[str] = mapped_column(String(48), nullable=False)
+    assumption: Mapped[str] = mapped_column(String(48), nullable=False)
+    ratio: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False)
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("decision_plans.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _created_at()

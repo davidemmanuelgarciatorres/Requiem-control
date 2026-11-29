@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app import finance
 from app.agents.providers import ProviderError
 from app.ai_gateway import AIGateway, classify_question
+from app.reality import simulation
 from app.errors import ApiError
 from app.models import AgentDefinition, AgentExecution, Approval, AssistantMessage, Dataset, Report
 
@@ -570,6 +571,18 @@ def ask(
         )
     if basic:
         parts = basic_parts(parts, question)
+    # Puente con el motor de simulación: una pregunta de DECISIÓN se convierte en una simulación con datos.
+    decision = simulation.interpret(question)
+    if decision:
+        meta["simulation"] = decision
+        parts.append(
+            {
+                "kind": "suggestion",
+                "text": "Esto es una decisión: puedo simularla con los datos de tu negocio (escenarios, efectivo y riesgos)."
+                if language != "en"
+                else "This is a decision: I can simulate it with your business data (scenarios, cash and risks).",
+            }
+        )
     meta["parts"] = parts
     text = "\n\n".join(p["text"] for p in parts)[:8000] or "—"
     a = AssistantMessage(
