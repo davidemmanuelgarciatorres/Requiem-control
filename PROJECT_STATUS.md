@@ -4,6 +4,23 @@
 
 ## ✅ Implementado y probado
 
+### Business Reality Engine
+| Funcionalidad | Cómo se verificó |
+|---|---|
+| Modelo unificado: hechos con procedencia (datos / calculado / perfil), lo que falta, perfil del negocio, entidades, grafo de relaciones, instantáneas versionadas; aislamiento por organización | pytest + e2e |
+| Simulación determinista mensual con 12 tipos de decisión y palancas genéricas; escenarios conservador/esperado/optimista desde rangos explícitos; sensibilidad; Monte Carlo solo con ≥ 6 meses de historia (semilla fija, reproducible); confianza, datos usados, cálculos; pide datos faltantes en vez de inventarlos; versiones que nunca se reescriben | pytest (incluye cálculos exactos verificados a mano) + e2e |
+| Planes editables que se recalculan, aprobación humana, acciones por nivel (3 preparar · 4 interno · 6 alto impacto solo Líder) con idempotencia y auditoría | pytest + e2e |
+| Resultados reales vs. simulación original, desviaciones, supuestos probables y calibraciones sugeridas | pytest + e2e |
+| El asistente reconoce preguntas de decisión y lleva al simulador | pytest + e2e |
+
+### Seguridad y crecimiento
+| Funcionalidad | Cómo se verificó |
+|---|---|
+| Verificación en dos pasos (TOTP) con códigos de recuperación, anti-repetición e intentos limitados; sesiones abiertas; transferir el rango de Líder | pytest + e2e (código TOTP calculado en la prueba) |
+| Prueba Premium de 14 días (una vez, sin tarjeta, vuelve sola a Gratis); avisos por correo al 80 % de un límite; reportes programados por correo; selector de hoja de Excel; panel interno de la plataforma | pytest |
+| Ayuda: primeros pasos (también en la primera página) y preguntas frecuentes | e2e con axe |
+| CI en GitHub Actions (lint, tipos, pruebas del servidor y de la interfaz, compilación) | archivo listo; se ejecuta en GitHub al subir cambios |
+
 ### IA: enrutamiento y control de costos
 | Funcionalidad | Cómo se verificó |
 |---|---|
@@ -175,14 +192,14 @@ Shell responsivo, búsqueda de módulos, idiomas es/en, panel con onboarding y d
 - Contratar hosting + dominio, proveedor SMTP con dominio verificado y activar Stripe (primero en modo de prueba).
 - Completar `LEGAL_*` y revisar con un abogado el aviso de privacidad y los términos.
 - Verificación de la app por Google para ofrecer Gmail a usuarios externos.
-- Mejoras posteriores: 2FA, gestión de sesiones activas, selector de hoja de Excel, reportes por correo, CI (no activado sin autorización).
+- Pendiente: sincronización automática con Google Sheets (requiere credenciales reales de Google para probarla).
 
 ## Resultados de la última ejecución
 ```
 backend:  ruff + mypy (strict)  → sin problemas
-          pytest                → 189 aprobadas (PostgreSQL 16 real; correo, Google, Stripe e IA simulados)
+          pytest                → 215 aprobadas (PostgreSQL 16 real; correo, Google, Stripe e IA simulados)
 frontend: lint + typecheck      → 0 problemas
           npm run test          → 108 aprobadas
-          npm run e2e           → 101 aprobadas, 1 omitida a propósito (escritorio y Pixel 7, incluye auditoría axe)
+          npm run e2e           → 109 aprobadas, 1 omitida a propósito (escritorio y Pixel 7, incluye auditoría axe)
 docker:   docker-compose.prod.yml probado de punta a punta; respaldo y restauración probados
 ```

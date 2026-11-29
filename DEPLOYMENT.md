@@ -69,6 +69,14 @@ Stripe permite agregar a tu precio una opción en USD (`currency_options`).
   `max_assistant_questions`, `max_imports`, `max_exports`, `max_automations`. Se cambian con un `UPDATE`.
 - **Consulta del consumo**: Configuración → Estado del sistema (propietario/colíder).
 
+## 4.2 Seguridad y operación
+- `INTEGRATIONS_ENCRYPTION_KEY` (clave Fernet) es necesaria para la verificación en dos pasos y para Google.
+  Guárdala en un lugar seguro: si se pierde, quien tenga 2FA tendrá que entrar con un código de recuperación.
+- `PLATFORM_ADMIN_EMAILS`: correos que verán el panel interno (`/platform`) para revisar organizaciones y asignar
+  planes a mano (p. ej. pagos por transferencia).
+- El `worker` además termina las pruebas Premium vencidas y envía avisos al 80 % de uso (requiere correo SMTP).
+- CI: `.github/workflows/ci.yml` corre lint, tipos y pruebas en cada cambio (minutos gratuitos de GitHub).
+
 ## 5. Google en producción
 Agrega en tu cliente OAuth el origen `https://tu-dominio` y la redirección
 `https://tu-dominio/api/integrations/google/callback`. Para ofrecer Gmail a clientes externos, Google exige verificar la

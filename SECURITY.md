@@ -33,12 +33,13 @@
 | Recuperación y verificación | Tokens aleatorios de 256 bits enviados por correo; en la BD solo su SHA-256; un solo uso (bloqueo de fila), caducidad 1 h (contraseña) / 48 h (correo); pedir uno nuevo invalida el anterior. «Olvidé mi contraseña» responde igual exista o no la cuenta y tiene límite por IP y por correo. Restablecer cierra todas las sesiones; cambiar la contraseña exige la actual y cierra las demás. Aviso por correo de cada cambio. |
 | Invitaciones | Token hasheado, 7 días, ligado al correo invitado (otra cuenta no puede usarlo), aceptación en una función SECURITY DEFINER acotada, cuentan para el límite de miembros del plan; tabla con RLS. Los encabezados de correo se limpian de saltos de línea. |
 | Costos de IA | Claves de proveedores solo en el servidor (nunca en el navegador ni en respuestas; verificado en el paquete compilado). Enrutador con techo por plan, presupuestos por organización y global, caché por organización, límite por minuto y pausa ante cuota agotada; registro `ai_usage_events` con RLS. |
+| Verificación en dos pasos | TOTP (RFC 6238) sin dependencias; secreto cifrado con Fernet; se activa solo tras confirmar un código; segundo paso con token de un solo uso (hash, 5 min, 5 intentos); un código no se acepta dos veces; 8 códigos de recuperación de un solo uso guardados como hash; desactivar exige contraseña + código. |
+| Acciones del motor | Niveles 1–6 con permiso por nivel (Líder para alto impacto), transición atómica, idempotencia y auditoría; nada se ejecuta solo por estar en un plan. |
 | Caracteres nulos | Rechazados en URL; errores de datos de PostgreSQL → 422 (nunca 500). |
 
 ### Riesgos conocidos / pendientes
 - (Resuelto) El limitador de intentos ahora es compartido en PostgreSQL.
 - Detrás de un proxy, configurar `uvicorn --proxy-headers --forwarded-allow-ips=…` para registrar la IP real.
-- Sin 2FA ni lista de sesiones activas todavía.
 - El registro informa «correo ya usado» (compromiso habitual de usabilidad).
 - Producción debe servir frontend y `/api` desde el mismo dominio con HTTPS y `COOKIE_SECURE=true`.
 

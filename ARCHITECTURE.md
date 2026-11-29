@@ -203,6 +203,23 @@ estadísticas por columna) → vista previa. Al confirmar se vuelve a leer el ar
 que reenvía el cliente), se aplica el mapeo, se convierten los valores y se insertan las filas en lotes de 1,000.
 Cada fila guarda el número de fila del archivo original para trazar cualquier cifra a su origen.
 
+### Business Reality Engine (`app/reality/`)
+Un solo modelo del negocio compartido por el asistente, las simulaciones y los planes (no hay «agentes» con
+versiones distintas de la empresa):
+
+```
+OBSERVAR (importación, finanzas, inventario, clientes, perfil)
+   → MODELO UNIFICADO (model.py: hechos con procedencia, entidades, grafo de impulsores, instantáneas versionadas)
+   → SIMULAR (simulation.py: palancas genéricas + plantillas, escenarios por rangos explícitos, sensibilidad,
+              Monte Carlo solo con ≥ 6 meses de historia, versiones inmutables con semilla)
+   → DECIDIR (planning.py: plan editable, recomendación, recursos, tareas, riesgos, KPIs; aprobación humana)
+   → EJECUTAR (acciones por nivel 1–6 con permiso por nivel, idempotencia y auditoría)
+   → APRENDER (resultados reales vs. la simulación ORIGINAL; calibraciones que se sugieren, no se aplican solas)
+```
+- Todo en PostgreSQL con RLS (`business_*`, `simulation*`, `decision_plans`, `plan_*`, `model_calibrations`).
+  Sin base de grafos: las relaciones del modelo son pocas y estables; se representan en código (`RELATIONS`).
+- La IA interpreta y explica; las cifras siempre salen de cálculos deterministas.
+
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.
 En producción, el CDN/proxy debe enrutar `/api` al backend del mismo dominio. `AuthProvider` carga `/api/auth/me`
