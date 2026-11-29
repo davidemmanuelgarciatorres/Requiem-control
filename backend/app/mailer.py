@@ -79,6 +79,14 @@ TEMPLATES = {
             "Tu contraseña de REQUIEM CONTROL cambió",
             "Hola {name}:\n\nLa contraseña de tu cuenta se cambió. Si no fuiste tú, restablécela de inmediato desde la pantalla de acceso.\n\nREQUIEM CONTROL",
         ),
+        "usage": (
+            "{org}: llevas {used} de {limit} {tool} este mes",
+            "Hola:\n\n{org} ya usó {used} de {limit} {tool} de su plan este mes. Al llegar al límite esa herramienta se pausará hasta el próximo mes.\n\nPuedes revisar tu plan aquí: {link}\n\nREQUIEM CONTROL",
+        ),
+        "report": (
+            "Reporte programado: {name}",
+            "Hola:\n\nSe ejecutó la automatización «{name}» de {org}.\n\nResumen:\n{summary}\n\nVer el análisis completo: {link}\n\nREQUIEM CONTROL",
+        ),
     },
     "en": {
         "reset": (
@@ -97,10 +105,18 @@ TEMPLATES = {
             "Your REQUIEM CONTROL password changed",
             "Hi {name},\n\nYour account password was changed. If this wasn't you, reset it right away from the sign-in screen.\n\nREQUIEM CONTROL",
         ),
+        "usage": (
+            "{org}: {used} of {limit} {tool} used this month",
+            "Hi,\n\n{org} has used {used} of its plan's {limit} {tool} this month. When the limit is reached that tool pauses until next month.\n\nReview your plan here: {link}\n\nREQUIEM CONTROL",
+        ),
+        "report": (
+            "Scheduled report: {name}",
+            "Hi,\n\nThe automation “{name}” for {org} ran.\n\nSummary:\n{summary}\n\nSee the full analysis: {link}\n\nREQUIEM CONTROL",
+        ),
     },
 }
 
 
-def send_template(to: str, kind: str, language: str, **params: str) -> bool:
+def send_template(to: str, kind: str, language: str, **params: object) -> bool:
     subject, body = TEMPLATES["en" if language == "en" else "es"][kind]
     return send(to, subject.format(**params), body.format(**params))

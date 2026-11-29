@@ -223,6 +223,13 @@ def run_execution(execution_id: uuid.UUID, org_id: uuid.UUID, user_id: uuid.UUID
                 .where(Approval.execution_id == execution.id, Approval.status == "pending")
             ).scalar_one()
             execution.status = "awaiting_approval" if pending else "completed"
+            if execution.status == "completed":
+                try:
+                    from app import growth
+
+                    growth.notify_report(db, execution)
+                except Exception:  # el correo nunca debe romper la ejecución
+                    log.exception("No se pudo enviar el reporte por correo de %s", execution_id)
             if not pending:
                 execution.completed_at = now()
             audit.record(

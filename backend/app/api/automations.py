@@ -32,6 +32,7 @@ class AutomationIn(BaseModel):
     day_of_month: int | None = Field(default=None, ge=1, le=28)
     timezone: str = Field(default="America/Mexico_City", max_length=64)
     active: bool = True
+    email_report: bool = False
 
 
 def _out(a: Automation) -> dict[str, Any]:
@@ -48,6 +49,7 @@ def _out(a: Automation) -> dict[str, Any]:
             "day_of_month",
             "timezone",
             "active",
+            "email_report",
             "next_run_at",
             "last_run_at",
             "last_execution_id",

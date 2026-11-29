@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app import audit, billing
+from app import audit, billing, growth
 from app.api.deps import AuthContext, require_permission
 from app.db import get_db
 
@@ -27,7 +27,17 @@ def status(
         "cancel_at_period_end": sub.cancel_at_period_end,
         "has_customer": bool(sub.provider_customer_id),
         "price_cents": next((p for p in [sub.plan.price_cents] if sub.plan.code == "premium"), None),
+        "trial": growth.trial_info(db, ctx.require_org(), sub),
     }
+
+
+@router.post("/trial")
+def start_trial(
+    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    """Prueba gratis de Premium (14 días, una por organización, sin tarjeta y sin cobro al terminar)."""
+    ends = growth.start_trial(db, ctx.require_org(), ctx.user.id)
+    return {"ends_at": ends.isoformat()}
 
 
 @router.post("/checkout")

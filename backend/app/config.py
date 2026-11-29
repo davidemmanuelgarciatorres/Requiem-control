@@ -112,6 +112,9 @@ class Settings(BaseSettings):
     # Actualízalo periódicamente; vacío o 0 = no mostrar dólares.
     usd_mxn_rate: float | None = 18.0
 
+    # Correos con acceso al panel interno de la plataforma (separados por coma). Vacío = nadie.
+    platform_admin_emails: str = ""
+
     # Datos del responsable que aparecen en el aviso de privacidad y los términos (públicos).
     legal_entity_name: str | None = None
     legal_address: str | None = None

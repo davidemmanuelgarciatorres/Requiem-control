@@ -81,6 +81,12 @@ def main() -> None:
                     log.warning("%s ejecuciones interrumpidas marcadas como fallidas", n)
                 if k := tick_automations():
                     log.info("%s automatizaciones disparadas", k)
+                from app import growth
+
+                if t := growth.expire_trials():
+                    log.info("%s pruebas de Premium terminadas", t)
+                if a := growth.scan_usage_alerts():
+                    log.info("%s avisos de uso enviados", a)
             except Exception:
                 log.exception("Error en mantenimiento")
         try:

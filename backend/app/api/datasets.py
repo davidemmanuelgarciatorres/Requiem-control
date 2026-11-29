@@ -4,6 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -80,6 +81,30 @@ def get_upload(
     upload_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     up = service.get_upload(db, ctx.require_org().id, upload_id)
+    return service.preview(db, up, service.load_table(up))
+
+
+class SheetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/uploads/{upload_id}/sheet", response_model=UploadPreviewOut)
+def choose_sheet(
+    upload_id: UUID,
+    body: SheetIn,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Libros de Excel con varias hojas: vuelve a leer el archivo ya subido con la hoja elegida."""
+    up = service.get_upload(db, ctx.require_org().id, upload_id)
+    if up.status != "validated":
+        raise ApiError(409, "upload.not_pending", "Esta importación ya no está pendiente.")
+    table = service.load_table(up)
+    if body.sheet not in table.sheets:
+        raise ApiError(422, "upload.unknown_sheet", "Esa hoja no existe en el archivo.", {"sheets": table.sheets})
+    up.parse_options = {**(up.parse_options or {}), "sheet": body.sheet}
+    db.flush()
     return service.preview(db, up, service.load_table(up))
 
 
