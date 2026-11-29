@@ -27,6 +27,20 @@ export function DataPage() {
   const canWrite = can('data.write');
   const pending = uploads.data?.filter((u) => u.status === 'validated') ?? [];
 
+  const [sampleKind, setSampleKind] = useState('hardware');
+  const loadSamples = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api('/datasets/samples', { method: 'POST', body: { kind: sampleKind } });
+      datasets.reload();
+    } catch (e) {
+      setError(dataErrorMessage(t, e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onFile = async (file: File) => {
     setBusy(true);
     setError(null);
@@ -47,6 +61,18 @@ export function DataPage() {
           {IS_DEMO && <p className="rc-notice rc-notice--warning" role="note">{t.data.demoUnavailable}</p>}
           {!canWrite && <p className="rc-notice" role="note">{t.data.readOnlyNote}</p>}
           <UploadDropzone onFile={(f) => void onFile(f)} busy={busy} disabled={!canWrite || IS_DEMO} />
+          {canWrite && !IS_DEMO && (datasets.data?.length ?? 0) === 0 && (
+            <div className="rc-samples">
+              <p className="rc-list__meta">{t.samples.hint}</p>
+              <div className="rc-row rc-wrap">
+                <label className="sr-only" htmlFor="sample-kind">{t.samples.kind}</label>
+                <select id="sample-kind" className="rc-select" value={sampleKind} onChange={(e) => setSampleKind(e.target.value)}>
+                  {Object.entries(t.samples.kinds).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+                <Button variant="glass" loading={busy} onClick={() => void loadSamples()}>{t.samples.load}</Button>
+              </div>
+            </div>
+          )}
           {error && <p className="rc-form__error" role="alert">{error}</p>}
         </Card>
 

@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /settings
+Disallow: /platform
+Disallow: /invite
+Disallow: /reset-password
+Disallow: /verify-email

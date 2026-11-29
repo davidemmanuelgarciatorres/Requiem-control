@@ -604,6 +604,20 @@ export const en: Dictionary = {
       generic: 'Something went wrong. Please try again.',
     },
   },
+  contact: {
+    title: 'Questions? Write to us',
+    lead: 'We answer by email. We can also show you REQUIEM with data from a business like yours.',
+    name: 'Your name', topic: 'Topic', message: 'Message', send: 'Send',
+    topics: { sales: 'I want a demo or to sign up', support: 'I need help with my account', other: 'Other' },
+    sent: 'Thank you! We received your message and will reply by email.',
+    unavailable: 'The form is not available right now. Try again later.',
+  },
+  samples: {
+    hint: 'Don’t have your files at hand? Try sample data from a business like yours (marked “example”, and you can delete it).',
+    kind: 'Sample business',
+    kinds: { hardware: 'Hardware store', restaurant: 'Restaurant', store: 'Convenience store' },
+    load: 'Load sample data',
+  },
   pay: {
     title: 'Pay by bank transfer (SPEI)',
     intro: 'Pay Premium from your bank. It turns on as soon as we confirm your deposit (usually the same business day).',

@@ -4,6 +4,7 @@ import { usePreferences } from '../../app/preferences';
 import type { Plan } from '../../lib/api';
 import { formatCurrency, formatNumber, formatUsdApprox, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
+import { ContactForm } from './ContactForm';
 import { PublicLayout } from './PublicLayout';
 
 const FEATURES = [
@@ -99,6 +100,11 @@ export function LandingPage() {
           </div>
         )}
         {plans.loading && <p className="rc-list__meta" role="status">{t.common.loading}</p>}
+      </section>
+      <section className="rc-public__section" aria-labelledby="contact-title" id="contact">
+        <h2 id="contact-title" className="rc-public__h2">{t.contact.title}</h2>
+        <p className="rc-page-lead">{t.contact.lead}</p>
+        <div className="rc-contact-wrap rc-glass"><ContactForm /></div>
       </section>
     </PublicLayout>
   );

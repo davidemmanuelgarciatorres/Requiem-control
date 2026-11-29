@@ -12,6 +12,7 @@ import { formatCurrency, formatDate, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
 import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
+import { ContactForm } from '../public/ContactForm';
 
 type StepKey = 'verify' | 'profile' | 'data' | 'simulate' | 'team';
 const LINKS: Record<StepKey, string> = { verify: '/settings', profile: '/reality', data: '/data', simulate: '/simulations', team: '/settings' };
@@ -79,6 +80,7 @@ export function HelpPage() {
       <PageHeader eyebrow={t.nav.sectionPlatform} title={g.helpTitle} lead={g.helpLead} />
       <div className="rc-grid rc-grid--2">
         <GettingStarted />
+        <Card title={t.contact.title} subtitle={t.contact.lead}><ContactForm /></Card>
         <Card title={g.faqTitle}>
           {g.faq.map((f) => (
             <details key={f.q} className="rc-faq">

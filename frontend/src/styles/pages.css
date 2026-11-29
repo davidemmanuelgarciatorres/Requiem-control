@@ -369,3 +369,7 @@ textarea.rc-input { font: inherit; line-height: 1.4; }
 .rc-copy dd { margin: 0; display: flex; gap: var(--rc-space-2); align-items: baseline; flex-wrap: wrap; }
 .rc-copy code { word-break: break-all; color: var(--rc-text); }
 .rc-copy .rc-link { display: inline-flex; gap: 4px; align-items: center; background: none; border: 0; font: inherit; font-size: var(--rc-fs-xs); cursor: pointer; }
+.rc-samples { margin-top: var(--rc-space-3); display: grid; gap: var(--rc-space-2); }
+.rc-textarea { min-height: 96px; resize: vertical; padding-top: 10px; font: inherit; }
+.rc-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.rc-contact-wrap { padding: var(--rc-space-6, 24px); border-radius: var(--rc-radius-lg, 16px); max-width: 640px; }

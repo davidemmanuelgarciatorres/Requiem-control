@@ -605,6 +605,20 @@ export const es = {
       generic: 'Ocurrió un error. Inténtalo de nuevo.',
     },
   },
+  contact: {
+    title: '¿Tienes dudas? Escríbenos',
+    lead: 'Te respondemos por correo. También podemos enseñarte REQUIEM con datos de un negocio como el tuyo.',
+    name: 'Tu nombre', topic: 'Tema', message: 'Mensaje', send: 'Enviar',
+    topics: { sales: 'Quiero una demostración o contratar', support: 'Necesito ayuda con mi cuenta', other: 'Otro' },
+    sent: '¡Gracias! Recibimos tu mensaje y te responderemos por correo.',
+    unavailable: 'El formulario no está disponible por ahora. Intenta más tarde.',
+  },
+  samples: {
+    hint: '¿Aún no tienes tus archivos a la mano? Prueba con datos de ejemplo de un negocio parecido al tuyo (quedan marcados «ejemplo» y los puedes borrar).',
+    kind: 'Giro de ejemplo',
+    kinds: { hardware: 'Ferretería', restaurant: 'Restaurante', store: 'Tienda de abarrotes' },
+    load: 'Cargar datos de ejemplo',
+  },
   pay: {
     title: 'Pagar por transferencia (SPEI)',
     intro: 'Paga Premium desde tu banco. Se activa en cuanto confirmamos tu depósito (normalmente el mismo día hábil).',

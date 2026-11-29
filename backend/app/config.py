@@ -117,6 +117,9 @@ class Settings(BaseSettings):
     payment_transfer_holder: str | None = None
     payment_transfer_clabe: str | None = None
 
+    # Mensajes del formulario de contacto por IP y hora (protección contra spam).
+    contact_rate_limit: int = Field(default=5, ge=1)
+
     # Correos con acceso al panel interno de la plataforma (separados por coma). Vacío = nadie.
     platform_admin_emails: str = ""
 

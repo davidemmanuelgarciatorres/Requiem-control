@@ -169,7 +169,7 @@ export function RealityPage() {
                     <span className="rc-list__title">{(r.fields as Record<string, string>)[f.key] ?? (r.nodes as Record<string, string>)[f.key] ?? (r.a as Record<string, string>)[f.key] ?? f.key}</span>
                     <span className="rc-list__meta">{f.source}</span>
                   </div>
-                  <span className="rc-tabular">{fmt(f.value, FACT_UNITS[f.key] ?? 'number')}</span>
+                  <span className="rc-tabular">{f.key === 'business_type' ? ((r.businessTypes as Record<string, string>)[String(f.value)] ?? String(f.value)) : fmt(f.value, FACT_UNITS[f.key] ?? 'number')}</span>
                   <Badge tone={TONE[f.provenance]}>{r.provenance[f.provenance]}</Badge>
                 </li>
               ))}

@@ -84,6 +84,24 @@ def get_upload(
     return service.preview(db, up, service.load_table(up))
 
 
+class SamplesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=20)
+
+
+@router.post("/samples", status_code=201)
+def load_samples(
+    body: SamplesIn,
+    request: Request,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db),
+) -> dict[str, list[str]]:
+    """Datos de ejemplo (marcados «(ejemplo)») para probar o enseñar la app. No cuentan como importaciones."""
+    from app import samples
+
+    return {"datasets": samples.load(db, ctx.require_org().id, ctx.user.id, body.kind, client_ip(request))}
+
+
 class SheetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sheet: str = Field(min_length=1, max_length=120)
