@@ -3,9 +3,10 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app import audit, billing, growth
+from app import audit, billing, growth, transfers
 from app.api.deps import AuthContext, require_permission
 from app.db import get_db
 
@@ -29,6 +30,28 @@ def status(
         "price_cents": next((p for p in [sub.plan.price_cents] if sub.plan.code == "premium"), None),
         "trial": growth.trial_info(db, ctx.require_org(), sub),
     }
+
+
+@router.get("/transfer")
+def transfer_status(
+    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Pago por transferencia (SPEI): datos bancarios, montos y solicitudes de esta organización."""
+    return transfers.status(db, ctx.require_org().id)
+
+
+class TransferIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    months: int = Field(ge=1, le=12)
+
+
+@router.post("/transfer", status_code=201)
+def transfer_request(
+    body: TransferIn, ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    org = ctx.require_org()
+    transfers.request(db, org.id, ctx.user.id, body.months)
+    return transfers.status(db, org.id)
 
 
 @router.post("/trial")

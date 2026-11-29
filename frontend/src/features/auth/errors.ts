@@ -25,6 +25,8 @@ export function errorMessage(t: Dictionary, e: unknown): string {
     case 'auth.mfa_expired': return t.security.expired;
     case 'mfa.not_configured': return t.security.notConfigured;
     case 'billing.trial_used': return t.growth.trialUsed;
+    case 'payment.not_configured': return t.pay.errors['payment.not_configured'];
+    case 'payment.already_decided': return t.pay.errors['payment.already_decided'];
     case 'plan.limit_reached': {
       const tool = (t.plans.tools as Record<string, string>)[String(e.extra.tool)];
       return tool ? interpolate(t.plans.limitReached, { tool, limit: Number(e.extra.limit) })

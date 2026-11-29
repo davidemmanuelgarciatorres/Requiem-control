@@ -25,7 +25,7 @@ export default defineConfig({
       timeout: 60_000,
       // Límite de intentos alto: las pruebas registran muchas cuentas desde la misma IP.
       // Clave de cifrado SOLO para pruebas (habilita 2FA en e2e); no es un secreto real.
-      env: { DATABASE_URL: E2E_DB, ENVIRONMENT: 'test', LOGIN_RATE_LIMIT: '10000', INTEGRATIONS_ENCRYPTION_KEY: 'T1GyC1Ohd2HcNI2tGWXXOJJ3LB6RfE7IuPkjlHvzFTI=' },
+      env: { DATABASE_URL: E2E_DB, ENVIRONMENT: 'test', LOGIN_RATE_LIMIT: '10000', INTEGRATIONS_ENCRYPTION_KEY: 'T1GyC1Ohd2HcNI2tGWXXOJJ3LB6RfE7IuPkjlHvzFTI=' , PLATFORM_ADMIN_EMAILS: 'ops-e2e@example.com', PAYMENT_TRANSFER_BANK: 'Banco de Prueba', PAYMENT_TRANSFER_HOLDER: 'Titular de Prueba', PAYMENT_TRANSFER_CLABE: '002180000123456789' },
     },
     {
       command: 'npm run preview',

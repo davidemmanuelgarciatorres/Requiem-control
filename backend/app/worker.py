@@ -81,8 +81,10 @@ def main() -> None:
                     log.warning("%s ejecuciones interrumpidas marcadas como fallidas", n)
                 if k := tick_automations():
                     log.info("%s automatizaciones disparadas", k)
-                from app import growth
+                from app import growth, transfers
 
+                if p := transfers.expire_paid_periods():
+                    log.info("%s periodos pagados por transferencia terminados", p)
                 if t := growth.expire_trials():
                     log.info("%s pruebas de Premium terminadas", t)
                 if a := growth.scan_usage_alerts():

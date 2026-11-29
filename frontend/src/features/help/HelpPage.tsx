@@ -8,7 +8,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorState, Skeleton } from '../../components/ui/States';
 import { api } from '../../lib/api';
-import { formatCurrency, formatDate } from '../../lib/format';
+import { formatCurrency, formatDate, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
 import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
@@ -95,6 +95,49 @@ export function HelpPage() {
 type OrgRow = { id: string; name: string; created_at: string; plan: string | null; status: string | null; members: number; ai_spend_month: number };
 
 /** Panel interno (solo quienes operan la plataforma; el servidor lo verifica en cada petición). */
+type PayRow = { id: string; organization: string; months: number; amount_cents: number; currency: string; reference: string; status: 'pending' | 'confirmed' | 'cancelled'; created_at: string };
+
+function PlatformPayments({ onChange }: { onChange: () => void }) {
+  const { t, lang } = usePreferences();
+  const p = t.pay;
+  const res = useApiResource<PayRow[]>('/platform/payments');
+  const [busy, setBusy] = useState<string | null>(null);
+  const decide = async (row: PayRow, confirm: boolean) => {
+    const amount = formatCurrency(row.amount_cents / 100, lang, row.currency);
+    if (confirm && !window.confirm(interpolate(p.confirmPrompt, { amount, reference: row.reference }))) return;
+    setBusy(row.id);
+    try {
+      await api(`/platform/payments/${row.id}`, { method: 'POST', body: { confirm } });
+      res.reload();
+      onChange();
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card title={p.platformTitle}>
+      {res.data?.length === 0 && <p className="rc-list__meta">{p.none}</p>}
+      <ul className="rc-list">
+        {res.data?.map((r) => (
+          <li key={r.id} className="rc-list__item rc-action">
+            <div className="rc-list__main">
+              <span className="rc-list__title">{r.organization} · <code>{r.reference}</code></span>
+              <span className="rc-list__meta">{formatCurrency(r.amount_cents / 100, lang, r.currency)} · {r.months} m · {formatDate(new Date(r.created_at), lang, { dateStyle: 'medium' })}</span>
+            </div>
+            <Badge tone={r.status === 'confirmed' ? 'success' : r.status === 'pending' ? 'warning' : 'outline'}>{p.status[r.status]}</Badge>
+            {r.status === 'pending' && (
+              <>
+                <Button size="sm" variant="primary" loading={busy === r.id} onClick={() => void decide(r, true)}>{p.confirm}</Button>
+                <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void decide(r, false)}>{p.cancel}</Button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function PlatformPage() {
   const { t, lang } = usePreferences();
   const g = t.growth;
@@ -112,6 +155,7 @@ export function PlatformPage() {
   return (
     <>
       <PageHeader eyebrow={t.nav.sectionPlatform} title={g.platformTitle} lead={g.platformLead} />
+      <PlatformPayments onChange={res.reload} />
       <Card title={g.orgs}>
         {res.loading && <Skeleton height={120} />}
         {res.error != null && <ErrorState title={errorMessage(t, res.error)} onRetry={res.reload} />}

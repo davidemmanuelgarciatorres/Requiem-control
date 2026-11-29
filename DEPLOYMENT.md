@@ -53,7 +53,22 @@ plataforma** en Configuración.
 
 Probado de punta a punta (instalación, HTTPS con Caddy, modo producción, respaldo y estado).
 
-## 4. Cobros con Stripe (Premium MXN $400/mes)
+## 4. Cobros por transferencia (SPEI) — para empezar a cobrar ya
+1. En `/opt/requiem/.env.production` agrega los datos de TU cuenta (los verán tus clientes al pagar):
+   ```
+   PAYMENT_TRANSFER_BANK=Nombre de tu banco
+   PAYMENT_TRANSFER_HOLDER=Nombre del titular
+   PAYMENT_TRANSFER_CLABE=tu CLABE de 18 dígitos
+   ```
+   La app valida el dígito de control de la CLABE; si está mal, no ofrece el pago.
+2. Actualiza (`deploy/push-to-server.sh root@IP`). En **Configuración → Plan** aparece «Pagar por transferencia»:
+   el cliente elige 1, 3, 6 (−5 %) o 12 meses (−10 %) y recibe monto exacto + referencia única.
+3. Cuando veas el depósito en tu banco con esa referencia, entra a **Configuración → Panel de la plataforma** y
+   pulsa **Confirmar depósito**. Premium se activa hasta la fecha pagada (se suman meses si ya tenía) y se le
+   avisa por correo. Al vencer, vuelve sola a Gratis. Nunca se cobra nada automáticamente.
+4. Si emites factura, hazlo desde tu proveedor de facturación con el monto confirmado.
+
+## 4.b Cobros con Stripe (Premium MXN $400/mes)
 1. Crea tu cuenta en stripe.com (México). Trabaja primero en **modo de prueba**: no mueve dinero.
 2. Productos → crea “REQUIEM Premium” con precio **recurrente mensual de 400 MXN**. Copia el ID del precio (`price_…`).
 3. Desarrolladores → Claves API: copia la clave secreta de prueba (`sk_test_…`).

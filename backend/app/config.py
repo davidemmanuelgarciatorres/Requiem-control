@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     # Actualízalo periódicamente; vacío o 0 = no mostrar dólares.
     usd_mxn_rate: float | None = 18.0
 
+    # Pago por transferencia (SPEI): datos de TU cuenta que verán los clientes al pagar. Vacío = no se ofrece.
+    payment_transfer_bank: str | None = None
+    payment_transfer_holder: str | None = None
+    payment_transfer_clabe: str | None = None
+
     # Correos con acceso al panel interno de la plataforma (separados por coma). Vacío = nadie.
     platform_admin_emails: str = ""
 

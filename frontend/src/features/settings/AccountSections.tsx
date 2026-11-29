@@ -13,6 +13,7 @@ import { formatCurrency, formatDate, formatNumber, formatUsdApprox, interpolate 
 import { useApiResource } from '../../lib/useApi';
 import { errorMessage, PASSWORD_MIN_LENGTH } from '../auth/errors';
 import { aiTierOf, meters, UsageMeters } from './PlanWidgets';
+import { TransferPay } from './TransferPay';
 import { Field } from '../auth/Field';
 
 const ROLES: RoleCode[] = ['owner', 'admin', 'manager', 'member', 'viewer'];
@@ -308,6 +309,7 @@ export function PlanSection() {
           <UsageMeters items={meters(sub.data, t.plans.tools as Record<string, string>)} />
           <p className="rc-list__meta">{t.account.limitStorage}: {formatNumber(sub.data.usage.storage_mb ?? 0, lang)} / {formatNumber(p.max_storage_mb, lang)} MB · {t.plans.resets}</p>
           <BillingActions />
+          <TransferPay />
         </>
       )}
     </Card>

@@ -361,3 +361,11 @@ textarea.rc-input { font: inherit; line-height: 1.4; }
 .rc-faq { border-bottom: 1px solid var(--rc-glass-border); padding: var(--rc-space-2) 0; }
 .rc-faq summary { cursor: pointer; font-size: var(--rc-fs-sm); }
 .rc-faq p { margin: 6px 0 0; }
+
+.rc-transfer { display: grid; gap: var(--rc-space-2); margin-top: var(--rc-space-4); padding-top: var(--rc-space-3); border-top: 1px solid var(--rc-glass-border); }
+.rc-copy-list { margin: var(--rc-space-2) 0; display: grid; gap: 6px; }
+.rc-copy { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: var(--rc-space-2); align-items: baseline; font-size: var(--rc-fs-sm); }
+.rc-copy dt { color: var(--rc-text-muted); }
+.rc-copy dd { margin: 0; display: flex; gap: var(--rc-space-2); align-items: baseline; flex-wrap: wrap; }
+.rc-copy code { word-break: break-all; color: var(--rc-text); }
+.rc-copy .rc-link { display: inline-flex; gap: 4px; align-items: center; background: none; border: 0; font: inherit; font-size: var(--rc-fs-xs); cursor: pointer; }

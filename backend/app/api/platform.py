@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, transfers
 from app.api.deps import AuthContext, client_ip, get_auth
 from app.config import get_settings
 from app.db import get_db
@@ -86,3 +86,24 @@ def set_plan(
         details={"plan": body.plan},
     )
     return {"plan": body.plan}
+
+
+@router.get("/payments")
+def payments(_: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return transfers.platform_list(db)
+
+
+class DecideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: bool
+
+
+@router.post("/payments/{payment_id}")
+def decide_payment(
+    payment_id: UUID, body: DecideIn, ctx: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Confirmar SOLO después de ver el depósito en tu banco. Atómico: no se puede confirmar dos veces."""
+    out = transfers.decide(db, payment_id, ctx.user.id, body.confirm)
+    if body.confirm and out["paid_until"]:
+        transfers.notify_confirmed(db, UUID(out["organization_id"]), out["paid_until"])
+    return out

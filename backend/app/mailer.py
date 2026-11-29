@@ -83,6 +83,10 @@ TEMPLATES = {
             "{org}: llevas {used} de {limit} {tool} este mes",
             "Hola:\n\n{org} ya usó {used} de {limit} {tool} de su plan este mes. Al llegar al límite esa herramienta se pausará hasta el próximo mes.\n\nPuedes revisar tu plan aquí: {link}\n\nREQUIEM CONTROL",
         ),
+        "payment_confirmed": (
+            "Recibimos tu pago: Premium activo hasta el {date}",
+            "Hola:\n\nConfirmamos tu transferencia. {org} tiene Premium hasta el {date}.\n\nRevisa tu plan: {link}\n\n¡Gracias!\nREQUIEM CONTROL",
+        ),
         "report": (
             "Reporte programado: {name}",
             "Hola:\n\nSe ejecutó la automatización «{name}» de {org}.\n\nResumen:\n{summary}\n\nVer el análisis completo: {link}\n\nREQUIEM CONTROL",
@@ -108,6 +112,10 @@ TEMPLATES = {
         "usage": (
             "{org}: {used} of {limit} {tool} used this month",
             "Hi,\n\n{org} has used {used} of its plan's {limit} {tool} this month. When the limit is reached that tool pauses until next month.\n\nReview your plan here: {link}\n\nREQUIEM CONTROL",
+        ),
+        "payment_confirmed": (
+            "Payment received: Premium active until {date}",
+            "Hi,\n\nWe confirmed your transfer. {org} has Premium until {date}.\n\nReview your plan: {link}\n\nThank you!\nREQUIEM CONTROL",
         ),
         "report": (
             "Scheduled report: {name}",
