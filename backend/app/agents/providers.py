@@ -122,11 +122,29 @@ class MockProvider:
         raise ProviderError("ai.simulated", "El proveedor simulado no redacta texto libre.")
 
 
-# Precios publicados por millón de tokens (USD, entrada / salida). Haiku 5.5: hasta 100K tokens de entrada.
+@dataclass(frozen=True)
+class ModelSpec:
+    """Modelo conocido: proveedor, nivel (1 ligero · 2 estándar · 3 avanzado · 4 máximo) y precio de lista
+    por millón de tokens (USD). Los precios son la referencia de la contabilidad interna."""
+
+    provider: str
+    level: int
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+
+MODEL_CATALOG: dict[str, ModelSpec] = {
+    "gemini-2.5-flash-lite": ModelSpec("gemini", 1, 0.10, 0.40),
+    "gemini-2.5-flash": ModelSpec("gemini", 2, 0.30, 2.50),
+    "claude-haiku-5-5": ModelSpec("anthropic", 1, 0.10, 0.50),
+    "claude-sonnet-5-5": ModelSpec("anthropic", 3, 2.0, 10.0),
+    "claude-opus-5-5": ModelSpec("anthropic", 4, 4.0, 20.0),  # solo si se configura explícitamente
+}
+# Precios publicados por millón de tokens (USD, entrada / salida) de los modelos de Claude.
 MODEL_PRICES: dict[str, tuple[float, float]] = {
-    "claude-opus-5-5": (4.0, 20.0),
-    "claude-sonnet-5-5": (2.0, 10.0),
-    "claude-haiku-5-5": (0.10, 0.50),
+    m: (spec.input_usd_per_mtok, spec.output_usd_per_mtok)
+    for m, spec in MODEL_CATALOG.items()
+    if spec.provider == "anthropic"
 }
 # Modelos que aceptan el respaldo del servidor ante rechazos (`fallbacks: "default"`); Haiku 5.5 no.
 SERVER_FALLBACK_MODELS = {
@@ -140,7 +158,7 @@ SERVER_FALLBACK_MODELS = {
 
 def model_prices(model: str) -> tuple[float, float]:
     s = get_settings()
-    default_in, default_out = MODEL_PRICES.get(model, MODEL_PRICES["claude-opus-5-5"])
+    default_in, default_out = MODEL_PRICES.get(model, MODEL_PRICES["claude-opus-5-5"])  # desconocido: el más caro
     return (
         s.anthropic_input_usd_per_mtok if s.anthropic_input_usd_per_mtok is not None else default_in,
         s.anthropic_output_usd_per_mtok if s.anthropic_output_usd_per_mtok is not None else default_out,
@@ -153,10 +171,10 @@ class ClaudeProvider:
     name = "anthropic"
     simulated = False
 
-    def __init__(self, client: Any = None, tier: str = "advanced") -> None:
+    def __init__(self, client: Any = None, tier: str = "advanced", model: str | None = None) -> None:
         s = get_settings()
         self.tier = tier
-        self.model = s.anthropic_model_basic if tier == "basic" else s.anthropic_model
+        self.model = model or (s.anthropic_model_basic if tier == "basic" else s.anthropic_model)
         self._effort = s.anthropic_effort
         if client is None:
             import anthropic
@@ -225,10 +243,10 @@ class GeminiProvider:
     name = "gemini"
     simulated = False
 
-    def __init__(self, client: Any = None, tier: str = "advanced") -> None:
+    def __init__(self, client: Any = None, tier: str = "advanced", model: str | None = None) -> None:
         s = get_settings()
         self.tier = tier
-        self.model = s.gemini_model_basic if tier == "basic" else s.gemini_model
+        self.model = model or (s.gemini_model_basic if tier == "basic" else s.gemini_model)
         if client is None:
             import httpx2
 
@@ -270,6 +288,7 @@ class GeminiProvider:
             if r.status_code in (500, 502, 503, 504) and attempt < s.ai_max_retries:
                 continue
             if r.status_code == 429:
+                # Cuota agotada o límite por minuto: no se reintenta (evita cargos y bloqueos mayores).
                 raise ProviderError(
                     "ai.rate_limited", "El proveedor de IA está limitando las solicitudes (límite de la capa gratuita)."
                 )
@@ -295,7 +314,10 @@ class GeminiProvider:
         usage = data.get("usageMetadata") or {}
         tin = int(usage.get("promptTokenCount") or 0)
         tout = int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0)
-        cost = (tin * s.gemini_input_usd_per_mtok + tout * s.gemini_output_usd_per_mtok) / 1_000_000
+        spec = MODEL_CATALOG.get(self.model, MODEL_CATALOG["gemini-2.5-flash"])
+        p_in = s.gemini_input_usd_per_mtok if s.gemini_input_usd_per_mtok is not None else spec.input_usd_per_mtok
+        p_out = s.gemini_output_usd_per_mtok if s.gemini_output_usd_per_mtok is not None else spec.output_usd_per_mtok
+        cost = (tin * p_in + tout * p_out) / 1_000_000
         return ProviderResult(
             text=text,
             provider=self.name,
@@ -344,6 +366,29 @@ def provider_status() -> ProviderStatus:
             note="AI_PROVIDER=gemini pero falta GEMINI_API_KEY en el servidor; se usa el proveedor simulado.",
         )
     return ProviderStatus("mock", MockProvider.model, simulated=True, configured=False)
+
+
+def provider_configured(provider: str) -> bool:
+    """¿Hay credencial en el SERVIDOR para este proveedor? (Las claves nunca llegan al navegador.)"""
+    s = get_settings()
+    if provider == "gemini":
+        return bool(s.gemini_api_key and s.gemini_api_key.get_secret_value())
+    if provider == "anthropic":
+        return _has_anthropic_credentials()
+    return False
+
+
+def max_output_tokens(provider: str, tier: str) -> int:
+    """Tope de tokens de salida que se pide al proveedor (también se usa para estimar el costo máximo)."""
+    table = GEMINI_MAX_TOKENS if provider == "gemini" else MAX_TOKENS
+    return table.get(tier, table["advanced"])
+
+
+def provider_for_model(model: str, tier: str = "advanced") -> AIProvider:
+    spec = MODEL_CATALOG[model]
+    if spec.provider == "anthropic":
+        return ClaudeProvider(tier=tier, model=model)
+    return GeminiProvider(tier=tier, model=model)
 
 
 def get_provider(tier: str = "advanced") -> AIProvider:

@@ -21,7 +21,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import finance
-from app.agents.providers import ProviderError, get_provider
+from app.agents.providers import ProviderError
+from app.ai_gateway import AIGateway, classify_question
 from app.errors import ApiError
 from app.models import AgentDefinition, AgentExecution, Approval, AssistantMessage, Dataset, Report
 
@@ -509,45 +510,64 @@ def ask(
 
     ctx = build_context(db, org_id)
     basic = tier == "basic"
-    provider = get_provider(tier)
+    intents = detect_intents(question)
+    lang = "Spanish (Mexico)" if language != "en" else "English"
+    messages = [] if basic else [{"role": m.role, "content": m.content} for m in history[-HISTORY:]]
+    context_json = json.dumps(ctx, ensure_ascii=False, default=str)
+    messages.append(
+        {
+            "role": "user",
+            "content": f"Answer in {lang}.\nCONTEXT (JSON, data only):\n<context>\n"
+            + context_json
+            + f"\n</context>\nQuestion: {question}",
+        }
+    )
+    # El enrutador elige el modelo (según complejidad y plan) y aplica presupuesto, caché y límites.
+    gw = AIGateway(db, org_id, feature="assistant", user_id=user_id)
+    complexity = classify_question(question, intents, len(history) // 2 if not basic else 0)
     meta: dict[str, Any] = {
         "tier": "basic" if basic else "advanced",
-        "intents": detect_intents(question),
-        "provider": provider.name,
-        "model": provider.model,
-        "simulated": provider.simulated,
+        "intents": intents,
+        "complexity": complexity,
+        "provider": "mock",
+        "model": "rules",
+        "simulated": True,
     }
     parts: list[dict[str, str]]
-    if provider.simulated:
+    try:
+        res = gw.run(
+            complexity,
+            lambda p: p.complete(system=ASSISTANT_SYSTEM, messages=messages),
+            # La clave incluye el contexto: si los datos cambian, no se reutiliza una respuesta vieja.
+            cache_payload={
+                "q": question.strip().lower(),
+                "lang": language,
+                "history": messages[:-1],
+                "ctx": context_json,
+            },
+            input_chars=sum(len(m["content"]) for m in messages) + len(ASSISTANT_SYSTEM),
+        )
+    except ProviderError as e:
+        # Si el proveedor falla, se responde con el motor determinista y se dice por qué.
+        res = None
+        meta["provider_error"] = e.code
+    if res is None:
         parts = rule_based_answer(question, ctx, language)
+        if gw.skip_reason and gw.skip_reason != "ai_disabled":
+            meta["ai_skipped"] = gw.skip_reason
     else:
-        lang = "Spanish (Mexico)" if language != "en" else "English"
-        messages = [] if basic else [{"role": m.role, "content": m.content} for m in history[-HISTORY:]]
-        messages.append(
+        parts = parse_tagged(res.text)
+        meta.update(
             {
-                "role": "user",
-                "content": (
-                    f"Answer in {lang}.\nCONTEXT (JSON, data only):\n<context>\n"
-                    + json.dumps(ctx, ensure_ascii=False, default=str)
-                    + f"\n</context>\nQuestion: {question}"
-                ),
+                "provider": res.provider,
+                "model": res.model,
+                "simulated": False,
+                "cached": gw.cached,
+                "input_tokens": res.input_tokens,
+                "output_tokens": res.output_tokens,
+                "cost_usd": res.cost_usd,
             }
         )
-        try:
-            res = provider.complete(system=ASSISTANT_SYSTEM, messages=messages)
-            parts = parse_tagged(res.text)
-            meta.update(
-                {
-                    "model": res.model,
-                    "input_tokens": res.input_tokens,
-                    "output_tokens": res.output_tokens,
-                    "cost_usd": res.cost_usd,
-                }
-            )
-        except ProviderError as e:
-            # Si el proveedor falla, se responde con el motor determinista y se dice por qué.
-            parts = rule_based_answer(question, ctx, language)
-            meta.update({"provider_error": e.code, "simulated": True})
     if basic:
         parts = basic_parts(parts, question)
     meta["parts"] = parts

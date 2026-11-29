@@ -54,11 +54,20 @@ El precio Premium se muestra también como **referencia aproximada en dólares**
 vacío = no mostrar). Es solo informativo: el cobro se hace en MXN. Si quieres cobrar en dólares a clientes de fuera,
 Stripe permite agregar a tu precio una opción en USD (`currency_options`).
 
-**Niveles de IA y límites.** El plan Gratis usa la «IA básica» (`ANTHROPIC_MODEL_BASIC`, por omisión
-`claude-haiku-5-5`, o `GEMINI_MODEL_BASIC`, por omisión `gemini-2.5-flash-lite`) y Premium la avanzada
-(`ANTHROPIC_MODEL` / `GEMINI_MODEL`). Los límites mensuales por herramienta están en la columna `features` de la
-tabla `plans` (`max_assistant_questions`, `max_imports`, `max_exports`, `max_automations`, `ai_tier`): se cambian
-con un `UPDATE` sin tocar código.
+## 4.1 IA: modelos, enrutamiento y costos
+- **Modelos por plan** (tabla `plans`, columna `features`): `ai_model_simple` y `ai_model_complex`.
+  Gratis: `gemini-2.5-flash-lite` en ambos. Premium: `gemini-2.5-flash-lite` (simple) y `gemini-2.5-flash` (compleja).
+  El enrutador (`app/ai_gateway.py`) clasifica cada tarea y **nunca usa un modelo fuera de esos dos**.
+  Para usar Claude Sonnet: pon `ANTHROPIC_API_KEY` y cambia `ai_model_complex` a `claude-sonnet-5-5`.
+- **Presupuestos**: `ai_monthly_budget_usd` por plan (Gratis 0.50, Premium 8.00) y `AI_GLOBAL_MONTHLY_BUDGET_USD`
+  para todo el servidor. Al alcanzarlos se responde con el motor automático **sin llamar al proveedor**.
+- **Contabilidad**: cada llamada queda en `ai_usage_events` (tokens, costo, organización, agente). Los costos se
+  calculan a **precio de lista aunque uses la capa gratuita** de Gemini, para no suponer cuotas ilimitadas.
+- **Protecciones**: caché de 10 min por organización, máximo de llamadas por minuto por organización y pausa
+  automática del proveedor si responde 429 (cuota agotada). No se cambia solo a otro proveedor de pago.
+- **Límites mensuales** (también en `plans`): columnas `max_monthly_executions` y `max_members`, y en `features`
+  `max_assistant_questions`, `max_imports`, `max_exports`, `max_automations`. Se cambian con un `UPDATE`.
+- **Consulta del consumo**: Configuración → Estado del sistema (propietario/colíder).
 
 ## 5. Google en producción
 Agrega en tu cliente OAuth el origen `https://tu-dominio` y la redirección

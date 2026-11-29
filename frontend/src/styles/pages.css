@@ -309,3 +309,6 @@ textarea.rc-input { font: inherit; line-height: 1.4; }
 .rc-ranks__table th[scope='row'] { font-weight: 400; color: var(--rc-text-secondary); text-align: left; }
 .rc-ranks__cell { text-align: center; color: var(--rc-accent); }
 .rc-tier-note { margin-top: var(--rc-space-1); }
+.rc-ai-costs { display: grid; gap: 4px; }
+.rc-ai-costs p { margin: 0; }
+.rc-ai-costs__list { margin: 0; padding-left: 1.1em; display: grid; gap: 2px; }

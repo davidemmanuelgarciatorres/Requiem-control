@@ -7,15 +7,16 @@ que faltan, entorno), para que no aparezcan en las pantallas del usuario final.
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app import billing, mailer
-from app.agents.providers import provider_status
+from app import ai_gateway, billing, entitlements, mailer
+from app.agents.providers import provider_configured, provider_status
 from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
 from app.integrations import google
+from app.models import Plan
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 legal_router = APIRouter(prefix="/api/legal", tags=["legal"])
@@ -39,6 +40,29 @@ def legal_info() -> dict[str, Any]:
         "contact_email": s.legal_contact_email,
         "updated_on": s.legal_updated_on,
         "complete": not legal_missing(),
+    }
+
+
+def _ai_costs(db: Session, org_id: Any) -> dict[str, Any]:
+    """Modelos por plan, gasto del mes y pausas. Nunca incluye claves: solo si están configuradas."""
+    s = get_settings()
+    ent = entitlements.for_organization(db, org_id)
+    plans = db.execute(select(Plan).where(Plan.is_public.is_(True)).order_by(Plan.price_cents)).scalars()
+    routing = {}
+    for p in plans:
+        f = p.features or {}
+        routing[p.code] = {"simple": f.get("ai_model_simple"), "complex": f.get("ai_model_complex")}
+    cooldowns = db.execute(text("SELECT provider, until FROM ai_provider_cooldowns WHERE until > now()")).all()
+    return {
+        "enabled": s.ai_provider != "mock",
+        "providers": {name: provider_configured(name) for name in ("gemini", "anthropic")},
+        "routing": routing,
+        "org_spend_usd": round(ai_gateway.org_spend_this_month(db, org_id), 6),
+        "org_budget_usd": float(ent.features.get("ai_monthly_budget_usd", 0.5)),
+        "global_spend_usd": round(ai_gateway.global_spend_this_month(db), 6),
+        "global_budget_usd": s.ai_global_monthly_budget_usd,
+        "cooldowns": [{"provider": p, "until": u.isoformat()} for p, u in cooldowns],
+        "by_agent": ai_gateway.usage_by_agent(db, org_id),
     }
 
 
@@ -75,4 +99,5 @@ def system_status(
         "email": {"provider": s.email_provider, "configured": mailer.configured()},
         "security": {"cookie_secure": s.cookie_secure},
         "legal": {"missing": legal_missing()},
+        "ai_costs": _ai_costs(db, org.id),
     }

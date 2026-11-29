@@ -5,6 +5,7 @@ Un agente solo puede invocar las herramientas listadas en su definición
 cada herramienta es una función acotada del servidor.
 """
 
+import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,7 +16,8 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app import entitlements
-from app.agents.providers import ProviderError, ProviderResult, get_provider
+from app.agents.providers import MockProvider, ProviderError, ProviderResult
+from app.ai_gateway import AIGateway, classify_facts
 from app.models import AgentDefinition, AgentExecution, Approval, Dataset, DatasetRow
 
 
@@ -87,8 +89,27 @@ def ai_tier(ctx: ToolContext) -> str:
     return entitlements.for_organization(ctx.db, ctx.organization_id).ai_tier
 
 
+def _gateway(ctx: ToolContext, feature: str) -> AIGateway:
+    return AIGateway(ctx.db, ctx.organization_id, feature=feature, user_id=ctx.user_id, agent_id=ctx.definition.id)
+
+
 def summarize(ctx: ToolContext, facts: dict[str, Any]) -> ProviderResult:
-    return get_provider(ai_tier(ctx)).summarize(agent=ctx.definition.id, language=ctx.language, facts=facts)
+    """Resumen redactado. El modelo lo elige el enrutador según la complejidad y el plan; si la IA no está
+    disponible (o se protege el presupuesto) se usa la plantilla determinista, marcada como simulada."""
+    gw = _gateway(ctx, "agent_summary")
+    payload = {"agent": ctx.definition.id, "lang": ctx.language, "facts": facts}
+    res = gw.run(
+        classify_facts(facts),
+        lambda p: p.summarize(agent=ctx.definition.id, language=ctx.language, facts=facts),
+        cache_payload=payload,
+        input_chars=len(json.dumps(payload, ensure_ascii=False, default=str)) + 600,
+    )
+    if res is not None:
+        return res
+    mock = MockProvider(gw.tier).summarize(agent=ctx.definition.id, language=ctx.language, facts=facts)
+    if gw.skip_reason and gw.skip_reason != "ai_disabled":
+        mock.extra["skipped"] = gw.skip_reason
+    return mock
 
 
 def count_duplicate_rows(db: Session, dataset_id: uuid.UUID) -> int:
@@ -183,16 +204,22 @@ DRAFT_SYSTEM = (
 
 def draft_reply(ctx: ToolContext, category: str, sender: str, subject: str, snippet: str) -> str:
     lang = "en" if ctx.language == "en" else "es"
-    provider = get_provider(ai_tier(ctx))
-    if not provider.simulated:
-        try:
-            prompt = (
-                f"Language: {'English' if lang == 'en' else 'Spanish (Mexico)'}. Category: {category}.\n"
-                f"<email>\nFrom: {sender}\nSubject: {subject}\nExcerpt: {snippet}\n</email>"
-            )
-            return provider.complete(system=DRAFT_SYSTEM, messages=[{"role": "user", "content": prompt}]).text[:5000]
-        except ProviderError:
-            pass
+    prompt = (
+        f"Language: {'English' if lang == 'en' else 'Spanish (Mexico)'}. Category: {category}.\n"
+        f"<email>\nFrom: {sender}\nSubject: {subject}\nExcerpt: {snippet}\n</email>"
+    )
+    gw = _gateway(ctx, "email_draft")
+    try:
+        res = gw.run(
+            "simple",  # redactar un borrador breve es una tarea simple
+            lambda p: p.complete(system=DRAFT_SYSTEM, messages=[{"role": "user", "content": prompt}]),
+            cache_payload=prompt,
+            input_chars=len(prompt) + len(DRAFT_SYSTEM),
+        )
+        if res is not None:
+            return res.text[:5000]
+    except ProviderError:
+        pass
     return DRAFT_TEMPLATES[lang][category].format(sender=sender.split(" ")[0] if sender else "")
 
 

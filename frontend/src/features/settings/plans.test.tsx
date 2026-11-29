@@ -21,7 +21,7 @@ describe('plans, usage and ranks', () => {
     const card = await screen.findByRole('region', { name: 'Tu plan' });
     expect(within(card).getByText('IA básica')).toBeInTheDocument();
     expect(await within(card).findByText(/Premium \$400(\.00)? al mes \(≈ US\$22 USD\)/)).toBeInTheDocument();
-    expect(within(card).getByRole('progressbar', { name: 'Preguntas al asistente' })).toHaveAttribute('aria-valuenow', '45');
+    expect(within(card).getByRole('progressbar', { name: 'Consultas de IA' })).toHaveAttribute('aria-valuenow', '45');
     expect(within(card).getByRole('link', { name: 'Mejorar a Premium' })).toHaveAttribute('href', '/settings#plan');
   });
 
@@ -66,6 +66,6 @@ describe('plans, usage and ranks', () => {
     renderApp('/assistant');
     await user.type(await screen.findByLabelText('Escribe tu pregunta…'), 'hola');
     await user.click(screen.getByRole('button', { name: 'Enviar', exact: true } as never));
-    expect(await screen.findByRole('alert')).toHaveTextContent('límite mensual de tu plan para «Preguntas al asistente» (50)');
+    expect(await screen.findByRole('alert')).toHaveTextContent('límite mensual de tu plan para «Consultas de IA» (50)');
   });
 });

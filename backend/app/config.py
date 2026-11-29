@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     # Proveedor de IA (Fase 4). "mock" por defecto: no consume créditos. Para usar Claude:
     # AI_PROVIDER=anthropic y una credencial del SDK (ANTHROPIC_API_KEY o `ant auth login`).
     ai_provider: Literal["mock", "anthropic", "gemini"] = "mock"
-    anthropic_model: str = "claude-opus-5-5"
+    # Claude es un proveedor adicional (opcional). Nunca Opus por omisión: Sonnet es el modelo avanzado.
+    anthropic_model: str = "claude-sonnet-5-5"
     # Modelo del nivel «IA básica» (plan gratuito): más ligero y económico.
     anthropic_model_basic: str = "claude-haiku-5-5"
     anthropic_effort: Literal["low", "medium", "high"] = "medium"
@@ -59,8 +60,17 @@ class Settings(BaseSettings):
     gemini_model_basic: str = "gemini-2.5-flash-lite"
     gemini_api_base: str = "https://generativelanguage.googleapis.com/v1beta"
     # Capa gratuita: costo 0. Si se usa la capa de pago, configura los precios del modelo elegido.
-    gemini_input_usd_per_mtok: float = 0.0
-    gemini_output_usd_per_mtok: float = 0.0
+    # Precios para la contabilidad interna. Vacío = precio de lista del catálogo (aunque uses la capa
+    # gratuita: así los presupuestos nunca suponen cuotas ilimitadas).
+    gemini_input_usd_per_mtok: float | None = None
+    gemini_output_usd_per_mtok: float | None = None
+
+    # Enrutamiento y control de costos de IA.
+    ai_cache_ttl_seconds: int = Field(default=600, ge=0)
+    ai_org_calls_per_minute: int = Field(default=20, ge=1)
+    ai_cooldown_seconds: int = Field(default=120, ge=10)
+    # Tope de gasto de IA de TODO el servidor por mes (USD). 0 = sin llamadas de pago.
+    ai_global_monthly_budget_usd: float = Field(default=25.0, ge=0)
 
     # Ejecución de agentes: "inline" (tarea en segundo plano del propio servidor web; desarrollo y pruebas)
     # o "worker" (la API solo encola; `python -m app.worker` las procesa en otro proceso; producción).

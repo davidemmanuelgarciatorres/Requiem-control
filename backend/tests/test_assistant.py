@@ -45,7 +45,7 @@ def test_answers_from_real_figures_with_labels_and_history(client, premium):
     assert "data-analyst" in agents[0]["text"] and "aprueb" in agents[1]["text"]
 
 
-def test_real_provider_gets_aggregates_only_and_tags_are_parsed(client, monkeypatch, premium):
+def test_real_provider_gets_aggregates_only_and_tags_are_parsed(client, fake_ai, premium):
     client.register("owner@example.com")
     premium(client)
     import_dataset(client, content=CSV, roles={"Concepto": "category"})
@@ -66,7 +66,7 @@ def test_real_provider_gets_aggregates_only_and_tags_are_parsed(client, monkeypa
                 cost_usd=0.0001,
             )
 
-    monkeypatch.setattr(assistant, "get_provider", lambda *_a, **_k: Fake())
+    fake_ai(lambda *_a, **_k: Fake())
     a = ask(client, "Resume mis finanzas").json()["answer"]
     assert [p["kind"] for p in a["parts"]] == ["verified", "estimate", "suggestion", "estimate"]
     assert a["meta"]["simulated"] is False and a["meta"]["cost_usd"] == 0.0001
@@ -75,7 +75,7 @@ def test_real_provider_gets_aggregates_only_and_tags_are_parsed(client, monkeypa
     assert "Ventas" in payload and "01/10/2026" not in payload  # agregados, no filas crudas
 
 
-def test_provider_failure_falls_back_to_rules(client, monkeypatch):
+def test_provider_failure_falls_back_to_rules(client, fake_ai):
     client.register("owner@example.com")
 
     class Broken:
@@ -84,7 +84,7 @@ def test_provider_failure_falls_back_to_rules(client, monkeypatch):
         def complete(self, **_):
             raise providers.ProviderError("ai.rate_limited", "x")
 
-    monkeypatch.setattr(assistant, "get_provider", lambda *_a, **_k: Broken())
+    fake_ai(lambda *_a, **_k: Broken())
     a = ask(client, "hola").json()["answer"]
     assert a["meta"]["provider_error"] == "ai.rate_limited" and a["meta"]["simulated"] is True and a["parts"]
 

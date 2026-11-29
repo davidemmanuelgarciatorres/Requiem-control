@@ -34,8 +34,8 @@ const PERMS: Record<RoleCode, string[]> = {
   viewer: ['org.read', 'members.read', 'data.read'],
 };
 const RANK: Record<RoleCode, number> = { owner: 100, admin: 80, manager: 65, member: 50, viewer: 10 };
-const FREE_PLAN = { code: 'free', name: 'Gratis', price_cents: 0, currency: 'MXN', interval: 'month', max_active_agents: 2, max_monthly_executions: 100, max_storage_mb: 50, max_members: 3,
-  features: { ai_tier: 'basic', max_assistant_questions: 50, max_imports: 20, max_exports: 30, max_automations: 2 } };
+const FREE_PLAN = { code: 'free', name: 'Gratis', price_cents: 0, currency: 'MXN', interval: 'month', max_active_agents: 2, max_monthly_executions: 50, max_storage_mb: 50, max_members: 3,
+  features: { ai_tier: 'basic', max_assistant_questions: 50, max_imports: 10, max_exports: 15, max_automations: 2 } };
 
 
 /** Reporte de EJEMPLO para la demostración (cifras ficticias, etiquetado como simulado). */
@@ -299,8 +299,8 @@ export async function handleDemo(method: string, path: string, body: unknown): P
       case 'GET /legal':
         return { entity_name: null, address: null, contact_email: null, updated_on: null, complete: false };
       case 'GET /plans':
-        return [FREE_PLAN, { ...FREE_PLAN, code: 'premium', name: 'Premium', price_cents: 40000, max_active_agents: 10, max_monthly_executions: 2000, max_storage_mb: 1024, max_members: 10, usd_approx_cents: 2200,
-          features: { ai_tier: 'advanced', max_assistant_questions: 1500, max_imports: 500, max_exports: 1000, max_automations: 25 } }];
+        return [FREE_PLAN, { ...FREE_PLAN, code: 'premium', name: 'Premium', price_cents: 40000, max_monthly_executions: 1000, max_storage_mb: 2048, max_members: 15, max_active_agents: 6, usd_approx_cents: 2200,
+          features: { ai_tier: 'advanced', max_assistant_questions: 1000, max_imports: 200, max_exports: 300, max_automations: 15 } }];
       case 'GET /auth/me':
         return requireAuth(s);
       case 'POST /auth/login': {
@@ -415,7 +415,7 @@ export async function handleDemo(method: string, path: string, body: unknown): P
           plan: FREE_PLAN,
           usage: { members: s.members.filter((m) => m.organization_id === org.id).length, active_agents: 0, monthly_executions: 0, storage_mb: 0 },
           billing_enabled: false,
-          tools: { assistant: { used: 0, limit: 50 }, imports: { used: 0, limit: 20 }, exports: { used: 0, limit: 30 } },
+          tools: { assistant: { used: 0, limit: 50 }, imports: { used: 0, limit: 10 }, exports: { used: 0, limit: 15 } },
         };
         return info;
       }

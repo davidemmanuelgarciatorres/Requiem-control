@@ -1,3 +1,4 @@
+import { interpolate } from '../../lib/format';
 import { useAuth } from '../../app/auth';
 import { usePreferences } from '../../app/preferences';
 import { Badge } from '../../components/ui/Badge';
@@ -15,9 +16,19 @@ type SystemStatusInfo = {
   email?: { provider: 'console' | 'smtp' | 'none'; configured: boolean };
   security: { cookie_secure: boolean };
   legal?: { missing: string[] };
+  ai_costs?: {
+    enabled: boolean;
+    providers: Record<string, boolean>;
+    routing: Record<string, { simple: string | null; complex: string | null }>;
+    org_spend_usd: number; org_budget_usd: number; global_spend_usd: number; global_budget_usd: number;
+    cooldowns: { provider: string; until: string }[];
+    by_agent: { feature: string; agent_id: string | null; requests: number; input_tokens: number; output_tokens: number; cost_usd: number }[];
+  };
 };
 
 /** Avisos técnicos para quien administra la cuenta (propietario/administrador). El usuario final no los ve. */
+const usd = (n: number) => `US$${n.toFixed(n < 1 ? 4 : 2)}`;
+
 export function SystemStatus() {
   const { t } = usePreferences();
   const { can, session } = useAuth();
@@ -70,6 +81,36 @@ export function SystemStatus() {
                   {d.email.provider === 'smtp' ? (d.email.configured ? s.emailSmtp : s.emailMissing) : d.email.provider === 'console' && d.email.configured ? s.emailConsole : s.emailOff}
                 </Badge>
                 {!(d.email.provider === 'smtp' && d.email.configured) && <p className="rc-list__meta">{s.emailHint}</p>}
+              </dd>
+            </div>
+          )}
+          {d.ai_costs && (
+            <div className="rc-status-list__row">
+              <dt>{s.aiCosts}</dt>
+              <dd className="rc-ai-costs">
+                {!d.ai_costs.enabled && <p className="rc-list__meta">{s.aiOff}</p>}
+                <p>{s.aiSpend}: <strong className="rc-tabular">{usd(d.ai_costs.org_spend_usd)}</strong> / {usd(d.ai_costs.org_budget_usd)}</p>
+                <p className="rc-list__meta">{s.aiGlobal}: {usd(d.ai_costs.global_spend_usd)} / {usd(d.ai_costs.global_budget_usd)}</p>
+                <p className="rc-list__meta">{s.aiProviders}: {Object.entries(d.ai_costs.providers).map(([k, v]) => `${k} ${v ? s.yes : s.no}`).join(' · ')}</p>
+                <p className="rc-list__meta">{s.aiRouting}:</p>
+                <ul className="rc-list__meta rc-ai-costs__list">
+                  {Object.entries(d.ai_costs.routing).map(([plan, m]) => (
+                    <li key={plan}>{interpolate(s.aiRoutingRow, { plan, simple: m.simple ?? '—', complex: m.complex ?? '—' })}</li>
+                  ))}
+                </ul>
+                {d.ai_costs.cooldowns.map((c) => (
+                  <Badge key={c.provider} tone="warning">{interpolate(s.aiCooldown, { provider: c.provider, until: new Date(c.until).toLocaleTimeString() })}</Badge>
+                ))}
+                {d.ai_costs.by_agent.length > 0 && (
+                  <ul className="rc-list__meta rc-ai-costs__list" aria-label={s.aiByAgent}>
+                    {d.ai_costs.by_agent.map((r) => (
+                      <li key={`${r.feature}-${r.agent_id ?? ''}`}>
+                        <strong>{(s.aiFeatures as Record<string, string>)[r.feature] ?? r.feature}{r.agent_id ? ` · ${r.agent_id}` : ''}</strong>:{' '}
+                        {interpolate(s.aiRequests, { n: r.requests, tin: r.input_tokens, tout: r.output_tokens, cost: usd(r.cost_usd) })}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </dd>
             </div>
           )}

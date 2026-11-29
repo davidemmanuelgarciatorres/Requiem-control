@@ -32,6 +32,7 @@
 | Producción | La app no arranca con configuración insegura; contenedor sin root; nginx con CSP estricta, HSTS, nosniff, DENY, Permissions-Policy; docs de API ocultas; respaldos cifrables y con permisos 600. |
 | Recuperación y verificación | Tokens aleatorios de 256 bits enviados por correo; en la BD solo su SHA-256; un solo uso (bloqueo de fila), caducidad 1 h (contraseña) / 48 h (correo); pedir uno nuevo invalida el anterior. «Olvidé mi contraseña» responde igual exista o no la cuenta y tiene límite por IP y por correo. Restablecer cierra todas las sesiones; cambiar la contraseña exige la actual y cierra las demás. Aviso por correo de cada cambio. |
 | Invitaciones | Token hasheado, 7 días, ligado al correo invitado (otra cuenta no puede usarlo), aceptación en una función SECURITY DEFINER acotada, cuentan para el límite de miembros del plan; tabla con RLS. Los encabezados de correo se limpian de saltos de línea. |
+| Costos de IA | Claves de proveedores solo en el servidor (nunca en el navegador ni en respuestas; verificado en el paquete compilado). Enrutador con techo por plan, presupuestos por organización y global, caché por organización, límite por minuto y pausa ante cuota agotada; registro `ai_usage_events` con RLS. |
 | Caracteres nulos | Rechazados en URL; errores de datos de PostgreSQL → 422 (nunca 500). |
 
 ### Riesgos conocidos / pendientes

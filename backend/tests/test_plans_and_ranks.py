@@ -100,7 +100,7 @@ def test_basic_tier_uses_lighter_models_shorter_output_and_less_context():
     assert providers.MAX_TOKENS["basic"] < providers.MAX_TOKENS["advanced"]
 
 
-def test_basic_assistant_forgets_the_conversation(client, monkeypatch, premium):
+def test_basic_assistant_forgets_the_conversation(client, fake_ai, premium):
     seen = []
 
     class Fake:
@@ -113,9 +113,7 @@ def test_basic_assistant_forgets_the_conversation(client, monkeypatch, premium):
             seen.append((self.tier, len(messages)))
             return providers.ProviderResult(text="[VERIFIED] ok", provider="anthropic", model="fake", simulated=False)
 
-    from app import assistant
-
-    monkeypatch.setattr(assistant, "get_provider", lambda tier="advanced": Fake(tier))
+    fake_ai(lambda model, tier="advanced": Fake(tier))
     client.register("ana@example.com")
     conv = client.send("POST", "/api/assistant/messages", json={"question": "hola"}).json()["answer"]["conversation_id"]
     client.send("POST", "/api/assistant/messages", json={"question": "¿y luego?", "conversation_id": conv})
@@ -160,7 +158,7 @@ def test_successful_uses_are_counted(client):
     import_dataset(client)
     tools = client.get("/api/organizations/current/subscription").json()["tools"]
     assert tools["assistant"] == {"used": 1, "limit": 50}
-    assert tools["imports"] == {"used": 1, "limit": 20}
+    assert tools["imports"] == {"used": 1, "limit": 10}
     assert tools["exports"]["used"] == 0
 
 

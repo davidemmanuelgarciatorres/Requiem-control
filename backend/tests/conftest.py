@@ -49,6 +49,9 @@ def clean_db(owner_engine) -> Iterator[None]:
         # DELETE (no TRUNCATE CASCADE) para conservar los roles del sistema y los planes sembrados.
         for table in (
             "rate_limit_hits",
+            "ai_provider_cooldowns",
+            "ai_response_cache",
+            "ai_usage_events",
             "invitations",
             "auth_tokens",
             "audit_logs",
@@ -136,3 +139,20 @@ def premium(owner_engine):
             )
 
     return upgrade
+
+
+@pytest.fixture
+def fake_ai(monkeypatch):
+    """Activa la IA (Gemini con clave ficticia, sin red) y sustituye la fábrica de proveedores del enrutador.
+    `factory(model, tier)` devuelve el proveedor falso para ese modelo."""
+    from pydantic import SecretStr
+
+    from app.config import get_settings
+
+    def install(factory):
+        s = get_settings()
+        monkeypatch.setattr(s, "ai_provider", "gemini")
+        monkeypatch.setattr(s, "gemini_api_key", SecretStr("test-key-not-real"))
+        monkeypatch.setattr("app.ai_gateway.provider_for_model", factory)
+
+    return install
