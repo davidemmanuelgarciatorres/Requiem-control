@@ -23,9 +23,9 @@ from sqlalchemy.orm import Session
 from app import finance
 from app.agents.providers import ProviderError
 from app.ai_gateway import AIGateway, classify_question
-from app.reality import simulation
 from app.errors import ApiError
 from app.models import AgentDefinition, AgentExecution, Approval, AssistantMessage, Dataset, Report
+from app.reality import simulation
 
 MAX_PER_HOUR = 30
 HISTORY = 6
