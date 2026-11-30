@@ -88,6 +88,12 @@ function WorkbookPage({ id }: { id: string }) {
   const boxRef = useRef<HTMLDivElement>(null);
 
   const notify = useCallback((m: string) => setToast(m), []);
+  // Libros de antes del motor de cálculo o con funciones volátiles (HOY, AHORA…): se recalculan al abrirlos.
+  const recalcScope = !readOnly ? wb?.needs_recalc : null;
+  const wbId = wb?.id;
+  useEffect(() => {
+    if (wbId && recalcScope) void send([{ type: 'recalc', scope: recalcScope }]);
+  }, [wbId, recalcScope, send]);
   useEffect(() => {
     if (!toast) return;
     const h = setTimeout(() => setToast(null), 6000);
@@ -219,10 +225,7 @@ function WorkbookPage({ id }: { id: string }) {
       [src, dst] = [{ ...r, c0: r.c0 - 1, c1: r.c0 - 1 }, r];
     } else [src, dst] = [{ ...r, c1: r.c0 }, { ...r, c0: r.c0 + 1 }];
     if (area(dst) > MAX_COPY) return notify(s.errors['sheet.batch_too_large']);
-    const formulas = [...loadedCells(sheet.id).values()].some((c) => contains(src, c.r, c.c) && !!c.i?.startsWith('='));
-    void send([{ type: 'copy', sheet: sheet.id, src_sheet: sheet.id, src: toList(src), dst: toList(dst), fill: true }]).then((res) => {
-      if (res && formulas) notify(s.formulasAsIs);
-    });
+    void send([{ type: 'copy', sheet: sheet.id, src_sheet: sheet.id, src: toList(src), dst: toList(dst), fill: true }]);
   };
 
   const applyPainter = (sel: Selection = selection) => {
@@ -363,7 +366,7 @@ function WorkbookPage({ id }: { id: string }) {
     select: (r) => setSelection(fromRect(r)), notify,
     msg: {
       copyTooLarge: s.copyTooLarge, loadingSelection: s.loadingSelection, clipboardWriteBlocked: s.clipboardWriteBlocked, clipboardBlocked: s.clipboardBlocked,
-      pasteNeedsCopy: s.pasteNeedsCopy, formulasAsIs: s.formulasAsIs, tooMany: s.errors['sheet.batch_too_large'], cutSpecial: s.errors['sheet.cut_special'],
+      pasteNeedsCopy: s.pasteNeedsCopy, tooMany: s.errors['sheet.batch_too_large'], cutSpecial: s.errors['sheet.cut_special'],
     },
   });
 

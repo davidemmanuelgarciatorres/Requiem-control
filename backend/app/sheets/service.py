@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
+from app.sheets.calc.engine import CALC_VERSION, parse_formula
+from app.sheets.calc.lexer import is_formula, ref_text
+from app.sheets.calc.parser import refs_in
 from app.sheets.ops import Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
@@ -53,7 +56,18 @@ def workbook_out(db: Session, wb: Workbook) -> dict[str, Any]:
         "updated_at": wb.updated_at.isoformat(),
         "deleted_at": wb.deleted_at.isoformat() if wb.deleted_at else None,
         "sheets": [sheet_out(s) for s in live_sheets(db, wb.id)],
+        # Al abrirlo, quien puede editar pide recalcular: libros de antes del motor de cálculo o con HOY(), AHORA()…
+        "needs_recalc": "all" if wb.calc_version < CALC_VERSION else "volatile" if _has_volatile(db, wb.id) else None,
     }
+
+
+def _has_volatile(db: Session, workbook_id: uuid.UUID) -> bool:
+    return bool(
+        db.execute(
+            text("SELECT EXISTS (SELECT 1 FROM sheet_formulas WHERE workbook_id = :wb AND volatile)"),
+            {"wb": workbook_id},
+        ).scalar()
+    )
 
 
 def get(
@@ -115,6 +129,7 @@ def create(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, name: str | None)
         name=clean_name(name),
         settings=dict(DEFAULT_SETTINGS),
         revision=0,
+        calc_version=CALC_VERSION,
         created_by=user_id,
         updated_by=user_id,
     )
@@ -189,6 +204,11 @@ def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -
             ),
             {"new": new.id, "old": s.id},
         )
+    # Las fórmulas de la copia apuntan a las hojas de la copia (mismos nombres): se indexan y se recalculan.
+    applier = Applier(db, copy)
+    applier.recalc.everything = True
+    applier.recalculate()
+    copy.calc_version = CALC_VERSION
     audit.record(
         db,
         "workbook.duplicate",
@@ -256,7 +276,21 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
     applier = Applier(db, wb)
     for op in body.ops:
         applier.apply(op)
+    applier.recalculate()
     applier.check_limits()
+    if all(op.type == "recalc" for op in body.ops) and not applier.changed:
+        # Recalcular sin que cambie ningún valor no es una edición: no sube la revisión ni queda en el historial.
+        db.flush()
+        return {
+            "revision": wb.revision,
+            "op_id": 0,
+            "inverse": [],
+            "stale": stale,
+            "new_sheet": None,
+            "refetch": [],
+            "cells": [],
+            "sheets": [sheet_out(s) for s in applier.live()],
+        }
     wb.revision += 1
     wb.updated_at, wb.updated_by = _now(), user_id
     record = WorkbookOp(
@@ -341,3 +375,45 @@ def history(db: Session, wb: Workbook, limit: int = 50) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
+    sheets = {s.id: s for s in live_sheets(db, wb.id)}
+    sheet = sheets.get(sheet_id)
+    if sheet is None:
+        raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+    by_name = {s.name.casefold(): s for s in sheets.values()}
+    raw = db.execute(
+        text("SELECT input FROM sheet_cells WHERE sheet_id = :s AND row = :r AND col = :c"),
+        {"s": sheet_id, "r": r, "c": c},
+    ).scalar()
+    precedents: list[dict[str, Any]] = []
+    node = parse_formula(raw, (wb.settings or {}).get("decimal", ".")) if raw and is_formula(raw) else None
+    for ref in refs_in(node) if node is not None else []:
+        target = by_name.get(ref.sheet.casefold()) if ref.sheet else sheet
+        label = ref_text(ref)
+        if target is None:
+            precedents.append({"sheet": None, "name": ref.sheet, "label": label, "range": None})
+            continue
+        r0 = 0 if ref.r0 is None else ref.r0
+        r1 = target.row_count - 1 if ref.r1 is None else ref.r1
+        c0 = 0 if ref.c0 is None else ref.c0
+        c1 = target.col_count - 1 if ref.c1 is None else ref.c1
+        precedents.append({"sheet": str(target.id), "name": target.name, "label": label, "range": [r0, c0, r1, c1]})
+    rows = db.execute(
+        text(
+            "SELECT DISTINCT sheet_id, row, col FROM sheet_formula_refs WHERE workbook_id = :wb AND ref_sheet_id = :s "
+            "AND r0 <= :r AND r1 >= :r AND c0 <= :c AND c1 >= :c ORDER BY sheet_id, row, col LIMIT 200"
+        ),
+        {"wb": wb.id, "s": sheet_id, "r": r, "c": c},
+    ).all()
+    dependents = [
+        {"sheet": str(x.sheet_id), "name": sheets[x.sheet_id].name, "r": x.row, "c": x.col}
+        for x in rows
+        if x.sheet_id in sheets
+    ]
+    return {
+        "formula": raw if node is not None or (raw and is_formula(raw)) else None,
+        "precedents": precedents,
+        "dependents": dependents,
+    }

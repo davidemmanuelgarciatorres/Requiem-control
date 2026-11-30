@@ -657,6 +657,7 @@ class Workbook(Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    calc_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # versión del cálculo de fórmulas
     created_by: Mapped[uuid.UUID | None] = _user_fk()
     updated_by: Mapped[uuid.UUID | None] = _user_fk()
     created_at: Mapped[datetime] = _created_at()

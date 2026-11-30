@@ -7,6 +7,8 @@ más (y su propia inversa sirve para «rehacer»).
 
 import json
 import uuid
+from collections import defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -17,6 +19,9 @@ from sqlalchemy.orm import Session
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
 from app.sheets import values
+from app.sheets.calc import lexer as fx
+from app.sheets.calc import rewrite as rw
+from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 from app.sheets.styles import COLOR_PATTERN, StylePatch, merge_style, validate_style
 
@@ -204,8 +209,8 @@ class CopyRange(_SheetOp):
 
     Es lo que usan pegar, el pincel de formato y rellenar. Como en Excel, si la selección es un múltiplo exacto del
     origen el patrón se repite; con `fill` cubre toda la selección (pincel y rellenar). Las celdas combinadas del
-    origen se combinan también en el destino. Fase 1: las fórmulas se copian tal cual; ajustar sus referencias
-    relativas es parte del motor de cálculo (fase 2).
+    origen se combinan también en el destino. Las referencias relativas de las fórmulas se ajustan a su nueva
+    posición; al cortar, la fórmula sigue apuntando a las mismas celdas y las fórmulas que leían el bloque lo siguen.
     """
 
     type: Literal["copy"]
@@ -216,6 +221,14 @@ class CopyRange(_SheetOp):
     transpose: bool = False
     cut: bool = False
     fill: bool = False
+
+
+class RecalcOp(BaseModel):
+    """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["recalc"]
+    scope: Literal["all", "volatile"] = "all"
 
 
 Op = Annotated[
@@ -236,7 +249,8 @@ Op = Annotated[
     | SheetUpdate
     | SheetMove
     | SheetDuplicate
-    | CopyRange,
+    | CopyRange
+    | RecalcOp,
     Field(discriminator="type"),
 ]
 
@@ -320,6 +334,7 @@ class Applier:
         self.grown: set[uuid.UUID] = set()
         self.touched = 0
         self.new_sheet: uuid.UUID | None = None
+        self.recalc = Recalc(self)
 
     # ---- acceso
 
@@ -370,7 +385,10 @@ class Applier:
             style = {**(style or {}), "nf": parsed.numfmt}
         return {"r": r, "c": c, "input": raw, "value": parsed.value, "style": style or None}
 
-    def _write(self, sheet: WorkbookSheet, states: list[dict[str, Any]]) -> None:
+    def _write(self, sheet: WorkbookSheet, states: list[dict[str, Any]], values_changed: bool = True) -> None:
+        """Escribe celdas. `values_changed=False` = solo formato (no hace falta recalcular nada)."""
+        if values_changed:
+            self.recalc.inputs_changed.update((sheet.id, s["r"], s["c"]) for s in states)
         keep = [s for s in states if s["input"] is not None or s["style"]]
         drop = [s for s in states if not (s["input"] is not None or s["style"])]
         if keep:
@@ -461,6 +479,12 @@ class Applier:
             style = before.style if before else None
             if "input" in p.model_fields_set:
                 raw = p.input or None
+                if raw is not None and fx.is_formula(raw):
+                    decimal = self.settings.get("decimal", ".")
+                    raw = fx.normalize(raw, decimal)  # como Excel: =suma(a1) → =SUMA(A1)
+                    fmt = auto_format(raw, decimal)
+                    if fmt and not (style and "nf" in style):
+                        style = {**(style or {}), "nf": fmt}
             if "style" in p.model_fields_set:
                 style = merge_style(style, p.style) if p.style is not None else None
             states.append(self._state(r, c, raw, style))
@@ -490,7 +514,7 @@ class Applier:
             raw = None if op.what in ("all", "contents") else x.input
             style = None if op.what in ("all", "formats") else x.style
             states.append(self._state(x.row, x.col, raw, style, auto=False))
-        self._write(sheet, states)
+        self._write(sheet, states, values_changed=op.what != "formats")
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
     def _op_style(self, op: StyleRanges) -> list[dict[str, Any]]:
@@ -518,7 +542,7 @@ class Applier:
                 }
             )
             prev.append(self._prev(r, c, before))
-        self._write(sheet, states)
+        self._write(sheet, states, values_changed=False)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
     def _op_copy(self, op: CopyRange) -> list[dict[str, Any]]:
@@ -551,10 +575,18 @@ class Applier:
             x = source.get((pc, pr) if op.transpose else (pr, pc))
             old = before.get((r, c))
             if op.what == "all":
+                raw = x.input if x else None
+                if x is not None and raw is not None and fx.is_formula(raw):
+                    adjust = (
+                        rw.relocate(src_sheet.name, dst_sheet.name, src, dst.r0 - src.r0, dst.c0 - src.c0)
+                        if op.cut
+                        else rw.shift(r - x.row, c - x.col)
+                    )
+                    raw = rw.rewrite(raw, decimal, adjust)
                 state = {
                     "r": r,
                     "c": c,
-                    "input": x.input if x else None,
+                    "input": raw,
                     "value": x.value if x else None,
                     "style": x.style if x else None,
                 }
@@ -575,6 +607,16 @@ class Applier:
         if op.what != "values":
             inverse += self._copy_merges(op, src_sheet, dst_sheet, src, dst, h, w)
         if op.cut:
+            # Las fórmulas que leían el bloque lo siguen a su nuevo lugar (salvo las que se mueven o se pisan).
+            def in_blocks(s: uuid.UUID, r: int, c: int) -> bool:
+                return (s == src_sheet.id and src.contains(r, c)) or (s == dst_sheet.id and dst.contains(r, c))
+
+            followers = self._rewrite_formulas(
+                self.recalc.referencing(src_sheet.id, exclude_home=False),
+                lambda home: rw.move(home.name, src_sheet.name, src, dst_sheet.name, dst.r0 - src.r0, dst.c0 - src.c0),
+                skip=in_blocks,
+            )
+            inverse += self._restore_ops(followers)
             moved = [x for x in source.values() if dst_sheet.id != src_sheet.id or not dst.contains(x.row, x.col)]
             self._budget(len(moved))
             if moved:
@@ -586,7 +628,7 @@ class Applier:
                     }
                 )
                 self._write(src_sheet, [self._state(x.row, x.col, None, None, auto=False) for x in moved])
-        self._write(dst_sheet, states)
+        self._write(dst_sheet, states, values_changed=op.what != "formats")
         return [{"type": "restore_cells", "sheet": str(dst_sheet.id), "cells": prev}, *inverse]
 
     def _copy_merges(
@@ -643,6 +685,7 @@ class Applier:
         count = op.count if insert else min(op.count, total - op.at)
         inverse_meta = self._meta_inverse(sheet)
         captured: list[dict[str, Any]] = []
+        rewritten, moved = self._dims_formulas(sheet, axis, op.at, count, insert)
         if insert:
             used = self.db.execute(text(_AXIS_SQL[axis]["max"]), {"s": sheet.id}).scalar()
             if used is not None and used + count >= limit:  # como Excel: no se pierden datos al insertar
@@ -687,6 +730,7 @@ class Applier:
             setattr(sheet, frozen_attr, frozen + count if insert else max(op.at, frozen - count))
         setattr(sheet, count_attr, min(limit, total + count) if insert else max(1, total - count))
         self.refetch.add(sheet.id)
+        self._remap(sheet.id, moved)
         if insert:
             return [{"type": f"delete_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count}, inverse_meta]
         inverse: list[dict[str, Any]] = [
@@ -694,6 +738,7 @@ class Applier:
         ]
         if captured:
             inverse.append({"type": "restore_cells", "sheet": str(sheet.id), "cells": captured})
+        inverse += self._restore_ops(rewritten)  # lo que quedó en #REF! vuelve a ser lo que era
         inverse.append(inverse_meta)
         return inverse
 
@@ -842,9 +887,11 @@ class Applier:
         visible = [s for s in self.live() if not s.hidden and s.id != sheet.id]
         if not visible:
             raise _limit("sheet.last", "Un libro necesita al menos una hoja visible.")
+        readers = self.recalc.referencing(sheet.id)
         sheet.deleted_at = datetime.now(UTC)
         self._renumber([s for s in self.live() if s.id != sheet.id])
-        return [{"type": "sheet_restore", "sheet": str(sheet.id)}]
+        lost = self._rewrite_formulas(readers, lambda home: rw.drop_sheet(home.name, sheet.name))  # como Excel: #REF!
+        return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost)]
 
     def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet, allow_deleted=True)
@@ -863,7 +910,9 @@ class Applier:
         if name.lower() != sheet.name.lower() and name.lower() in {s.name.lower() for s in self.live()}:
             raise ApiError(409, "sheet.name_taken", "Ya hay una hoja con ese nombre.")
         old = sheet.name
+        readers = self.recalc.referencing(sheet.id, exclude_home=False)
         sheet.name = name
+        self._rewrite_formulas(readers, lambda home: rw.rename_sheet(old, name))
         return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}]
 
     def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
@@ -920,7 +969,136 @@ class Applier:
         self._renumber([*live[:index], copy, *live[index:]])
         self.new_sheet = copy.id
         self.refetch.add(copy.id)
+        self.recalc.reindex.add(copy.id)
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
+
+    def _op_recalc(self, op: RecalcOp) -> list[dict[str, Any]]:
+        if op.scope == "all":
+            self.recalc.everything = True
+            self.wb.calc_version = CALC_VERSION
+        else:
+            rows = self.db.execute(
+                text("SELECT sheet_id, row, col FROM sheet_formulas WHERE workbook_id = :wb AND volatile"),
+                {"wb": self.wb.id},
+            ).all()
+            self.recalc.force.update((x.sheet_id, x.row, x.col) for x in rows)
+        return []
+
+    # ---- fórmulas: reescribir referencias y recalcular
+
+    def recalculate(self) -> None:
+        self.recalc.run()
+
+    def _restore_ops(self, prev: dict[uuid.UUID, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+        return [{"type": "restore_cells", "sheet": str(sid), "cells": cells} for sid, cells in prev.items() if cells]
+
+    def _rewrite_formulas(
+        self,
+        keys: list[tuple[uuid.UUID, int, int]],
+        adjust: Callable[[WorkbookSheet], rw.Adjust],
+        skip: Callable[[uuid.UUID, int, int], bool] | None = None,
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """Reescribe las referencias de esas fórmulas. Devuelve lo anterior, por hoja, para poder deshacer."""
+        by_sheet: dict[uuid.UUID, list[tuple[int, int]]] = defaultdict(list)
+        for s, r, c in keys:
+            if skip is None or not skip(s, r, c):
+                by_sheet[s].append((r, c))
+        decimal = self.settings.get("decimal", ".")
+        out: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for sid, coords in by_sheet.items():
+            sheet = self.sheets.get(sid)
+            if sheet is None or sheet.deleted_at is not None:
+                continue
+            fn = adjust(sheet)
+            states, before = [], []
+            for (r, c), x in sorted(self._cells_at(sheet, coords).items()):
+                if not x.input or not fx.is_formula(x.input):
+                    continue
+                new = rw.rewrite(x.input, decimal, fn)
+                if new != x.input:
+                    states.append(self._state(r, c, new, x.style, auto=False))
+                    before.append(self._prev(r, c, x))
+            if states:
+                self._budget(len(states))
+                self._write(sheet, states)
+                out[sid] = before
+        return out
+
+    def _dims_formulas(
+        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool
+    ) -> tuple[dict[uuid.UUID, list[dict[str, Any]]], Callable[[int, int], tuple[int, int] | None]]:
+        """Antes de insertar o eliminar filas/columnas: ajusta las fórmulas que leen la hoja (como Excel) y marca
+        para recalcular todo lo que la lee. Devuelve lo anterior (para deshacer) y cómo se mueve cada posición."""
+        end = at + count - 1
+        decimal = self.settings.get("decimal", ".")
+        make = rw.insert if insert else rw.delete
+
+        def moved(r: int, c: int) -> tuple[int, int] | None:
+            i = r if axis == "row" else c
+            if insert:
+                j = i + count if i >= at else i
+            elif at <= i <= end:
+                return None
+            else:
+                j = i - count if i > end else i
+            return (j, c) if axis == "row" else (r, j)
+
+        readers = self.recalc.referencing(sheet.id, exclude_home=False)
+        # Fórmulas de la propia hoja: se reescriben en su lugar antes de moverlas (no pasan por `_write`, que
+        # anotaría posiciones que están por cambiar); el índice de la hoja se rehace al final del lote.
+        own = self.db.execute(
+            text("SELECT row, col, input, style FROM sheet_cells WHERE sheet_id = :s AND input LIKE '=%'"),
+            {"s": sheet.id},
+        ).all()
+        own_prev, updates = [], []
+        for x in own:
+            if moved(x.row, x.col) is None:
+                continue  # se elimina con su fila o columna
+            new = rw.rewrite(x.input, decimal, make(sheet.name, sheet.name, axis, at, count))
+            if new != x.input:
+                updates.append((x.row, x.col, new))
+                own_prev.append(self._prev(x.row, x.col, x))
+        if updates:
+            self._budget(len(updates))
+            self.db.execute(
+                text(
+                    "UPDATE sheet_cells AS sc SET input = t.i, value = NULL FROM unnest(CAST(:r AS int[]), "
+                    "CAST(:c AS int[]), CAST(:i AS text[])) AS t(r, c, i) "
+                    "WHERE sc.sheet_id = :s AND sc.row = t.r AND sc.col = t.c"
+                ),
+                {
+                    "s": sheet.id,
+                    "r": [u[0] for u in updates],
+                    "c": [u[1] for u in updates],
+                    "i": [u[2] for u in updates],
+                },
+            )
+        others = self._rewrite_formulas(
+            [k for k in readers if k[0] != sheet.id], lambda home: make(home.name, sheet.name, axis, at, count)
+        )
+        for s, r, c in [*readers, *((sheet.id, u[0], u[1]) for u in updates)]:
+            if s != sheet.id:
+                self.recalc.force.add((s, r, c))
+            elif (pos := moved(r, c)) is not None:
+                self.recalc.force.add((s, *pos))
+        self.recalc.reindex.add(sheet.id)
+        prev = dict(others)
+        if own_prev:
+            prev[sheet.id] = own_prev
+        return prev, moved
+
+    def _remap(self, sheet_id: uuid.UUID, moved: Callable[[int, int], tuple[int, int] | None]) -> None:
+        """Las celdas de la hoja cambiaron de lugar: lo anotado en este lote sigue a su celda."""
+        for key in [k for k in self.changed if k[0] == sheet_id]:
+            st = self.changed.pop(key)
+            pos = moved(key[1], key[2])
+            if pos is not None:
+                self.changed[(sheet_id, *pos)] = {**st, "r": pos[0], "c": pos[1]}
+        for key in [k for k in self.recalc.inputs_changed if k[0] == sheet_id]:
+            self.recalc.inputs_changed.discard(key)
+            pos = moved(key[1], key[2])
+            if pos is not None:
+                self.recalc.inputs_changed.add((sheet_id, *pos))
 
     def check_limits(self) -> None:
         for sheet_id in self.grown:
@@ -943,6 +1121,8 @@ def _merge_patch(a: CellPatch, b: CellPatch) -> CellPatch:
 
 def batch_kind(ops: list[Any]) -> str:
     types = {op.type for op in ops}
+    if types == {"recalc"}:
+        return "recalc"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):

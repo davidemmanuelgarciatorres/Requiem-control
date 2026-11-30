@@ -200,7 +200,9 @@ export function useWorkbook(id: string) {
       try {
         const res = await sheetsApi.ops(id, job.ops, revision.current, job.kind);
         apply(res);
-        if (job.kind === 'undo') redoStack.current.push(res.inverse);
+        if (!res.inverse.length) {
+          // Nada que deshacer (por ejemplo, un recálculo): no ocupa un lugar en la pila.
+        } else if (job.kind === 'undo') redoStack.current.push(res.inverse);
         else {
           undoStack.current.push(res.inverse);
           if (job.kind === 'edit') redoStack.current = [];

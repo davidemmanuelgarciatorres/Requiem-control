@@ -87,7 +87,8 @@ export function SettingsDialog({ settings, readOnly, onSave, onClose }: {
         </label>
         <label className="rc-field">
           <span className="rc-field__label">{s.calc}</span>
-          <select className="rc-select" value={draft.calc} disabled aria-describedby="rc-calc-hint">
+          <select className="rc-select" value={draft.calc} disabled={readOnly} aria-describedby="rc-calc-hint"
+            onChange={(e) => setDraft({ ...draft, calc: e.target.value as WorkbookSettings['calc'] })}>
             <option value="auto">{s.calcAutoLabel}</option>
             <option value="manual">{s.calcManualLabel}</option>
           </select>

@@ -103,7 +103,7 @@ def test_typed_values_auto_formats_and_undo_redo(client):
     assert got[(0, 2)]["v"] == {"t": "n", "v": 0.15} and got[(0, 2)]["s"] == {"nf": "0%"}
     assert got[(0, 3)]["v"] == {"t": "n", "v": 46355} and got[(0, 3)]["s"] == {"nf": "dd/mm/yyyy"}
     assert got[(0, 4)]["v"] == {"t": "b", "v": True}
-    assert got[(0, 5)]["i"] == "=A1*2" and got[(0, 5)]["v"] is None  # el motor de fórmulas llega en la Fase 2
+    assert got[(0, 5)]["i"] == "=A1*2" and got[(0, 5)]["v"] == {"t": "n", "v": 2400}  # calculada en el servidor
     assert got[(0, 6)]["v"] == {"t": "s", "v": "00123"} and got[(0, 6)]["i"] == "'00123"
     assert got[(0, 9)]["v"] == {"t": "e", "v": "#N/A"}
 
@@ -343,13 +343,13 @@ def test_copy_paste_values_formats_transpose_cut_fill_and_exact_undo(client):
     original = snapshot(client, wb, sheet)
     src = [0, 0, 2, 1]
 
-    # Completo: valores, fórmulas (tal cual en la fase 1) y formato.
+    # Completo: valores, fórmulas (con sus referencias ajustadas, como Excel) y formato.
     out = apply(client, wb, {"type": "copy", "sheet": sheet, "src_sheet": sheet, "src": src, "dst": [10, 5, 10, 5]})
     got = cells(client, wb, sheet)
     assert got[(10, 5)]["i"] == "Producto" and got[(10, 5)]["s"] == {"b": True, "bg": "#22C55E"}
     assert got[(10, 6)]["v"] == {"t": "n", "v": 1200.5} and got[(10, 6)]["s"]["nf"] == "$#,##0.00"
     assert got[(11, 5)]["i"] == "001" and got[(11, 5)]["v"] == {"t": "n", "v": 1}
-    assert got[(12, 5)]["i"] == "=A1" and got[(12, 5)]["v"] is None
+    assert got[(12, 5)]["i"] == "=F11" and got[(12, 5)]["v"] == {"t": "s", "v": "Producto"}
     inverse = out["inverse"]
     apply(client, wb, *inverse, kind="undo")
     assert snapshot(client, wb, sheet) == original
@@ -416,7 +416,7 @@ def test_copy_paste_values_formats_transpose_cut_fill_and_exact_undo(client):
         },
     )
     got = cells(client, wb, sheet)
-    assert [got[(40, c)]["i"] for c in range(3)] == ["Producto", "001", "=A1"]
+    assert [got[(40, c)]["i"] for c in range(3)] == ["Producto", "001", "=C39"]  # referencia ajustada
     assert got[(41, 0)]["i"] == "$1,200.50" and got[(41, 2)]["i"] == "TRUE"
     meta = next(s for s in client.get(f"/api/workbooks/{wb['id']}").json()["sheets"] if s["id"] == sheet)
     assert [40, 3, 41, 3] in meta["merges"]
@@ -438,7 +438,11 @@ def test_copy_paste_values_formats_transpose_cut_fill_and_exact_undo(client):
     )
     assert all(k[0] > 3 for k in cells(client, wb, sheet))
     moved = cells(client, wb, other)
-    assert moved[(2, 2)]["i"] == "Producto" and moved[(4, 2)]["i"] == "=A1"
+    assert (
+        moved[(2, 2)]["i"] == "Producto"
+        and moved[(4, 2)]["i"] == "=C3"
+        and moved[(4, 2)]["v"] == {"t": "s", "v": "Producto"}
+    )
     sheets = {s["id"]: s for s in client.get(f"/api/workbooks/{wb['id']}").json()["sheets"]}
     assert [5, 2, 5, 3] in sheets[other]["merges"] and [3, 0, 3, 1] not in sheets[sheet]["merges"]
     apply(client, wb, *out["inverse"], kind="undo")

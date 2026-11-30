@@ -26,6 +26,8 @@ export type WorkbookSettings = { locale: 'es-MX' | 'es-ES' | 'en-US'; decimal: '
 export type Workbook = {
   id: string; name: string; revision: number; settings: WorkbookSettings; created_at: string; updated_at: string;
   deleted_at: string | null; sheets: SheetMeta[];
+  /** Al abrir, quien puede editar pide recalcular: libros de antes del motor de cálculo o con HOY(), AHORA()… */
+  needs_recalc?: 'all' | 'volatile' | null;
 };
 
 export type WorkbookSummary = { id: string; name: string; sheet_count: number; updated_at: string; updated_by: string | null; deleted_at: string | null };

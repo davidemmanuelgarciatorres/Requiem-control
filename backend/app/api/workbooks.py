@@ -15,6 +15,7 @@ from app.api.deps import AuthContext, require_permission
 from app.db import get_db
 from app.errors import ApiError
 from app.sheets import service
+from app.sheets.calc.functions.catalog import catalog
 from app.sheets.ops import OpsIn
 from app.sheets.refs import Rect
 
@@ -54,6 +55,12 @@ def create_workbook(
 ) -> dict[str, Any]:
     wb = service.create(db, ctx.require_org().id, ctx.user.id, body.name)
     return service.workbook_out(db, wb)
+
+
+@router.get("/functions")
+def functions(ctx: AuthContext = Depends(require_permission("data.read"))) -> list[dict[str, Any]]:
+    """Funciones que el servidor sabe calcular, con su ayuda en español e inglés."""
+    return catalog()
 
 
 @router.get("/{workbook_id}")
@@ -149,3 +156,16 @@ def history(
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     return service.history(db, service.get(db, ctx.require_org().id, workbook_id), limit)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/trace")
+def trace(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r: int = Query(ge=0),
+    c: int = Query(ge=0),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Precedentes (lo que lee la fórmula de la celda) y dependientes (las fórmulas que leen la celda)."""
+    return service.trace(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)

@@ -6,11 +6,11 @@ import { captureRange, externalPaste, MAX_COPY, optimisticCells, type ClipCell, 
 import type { Cell, Op, OpsResult, Rect, SheetMeta, WorkbookSettings } from './model/types';
 
 /** Lo copiado dentro de REQUIEM: al pegarlo, el servidor copia el rango completo (valores, fórmulas, formato). */
-export type Clip = { id: string; sheet: string; rect: Rect; cut: boolean; text: string; formulas: boolean };
+export type Clip = { id: string; sheet: string; rect: Rect; cut: boolean; text: string };
 
 export type ClipboardMessages = {
   copyTooLarge: string; loadingSelection: string; clipboardWriteBlocked: string; clipboardBlocked: string; pasteNeedsCopy: string;
-  formulasAsIs: string; tooMany: string; cutSpecial: string;
+  tooMany: string; cutSpecial: string;
 };
 
 type Deps = {
@@ -59,7 +59,7 @@ export function useClipboard(d: Deps) {
   const remember = (sheet: string, rect: Rect, cut: boolean, data: { rows: ClipCell[][]; formulas: boolean }) => {
     const id = newId();
     const text = toTSV(data.rows.map((r) => r.map((c) => c.text)));
-    setClip({ id, sheet, rect, cut, text, formulas: data.formulas });
+    setClip({ id, sheet, rect, cut, text });
     return { text, html: toHTML(data.rows, id) };
   };
 
@@ -104,11 +104,9 @@ export function useClipboard(d: Deps) {
     const transpose = mode === 'transposed';
     const target = pasteTarget(c.rect, rect, transpose, c.cut);
     if (area(target) > MAX_COPY) return d.notify(d.msg.tooMany);
-    const moved = c.sheet !== sheet.id || c.rect.r0 !== target.r0 || c.rect.c0 !== target.c0;
     void d.send([{ type: 'copy', sheet: sheet.id, src_sheet: c.sheet, src: toList(c.rect), dst: toList(rect), what, transpose, cut: c.cut }]).then((res) => {
       if (!res) return;
       d.select(target);
-      if (c.formulas && what === 'all' && moved) d.notify(d.msg.formulasAsIs);
     });
     if (c.cut) setClip(null);
   };
