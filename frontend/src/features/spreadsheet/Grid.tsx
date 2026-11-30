@@ -1,0 +1,602 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
+import { formatValue } from './model/numfmt';
+import type { Cell, CellStyle, Rect, SheetMeta, WorkbookSettings } from './model/types';
+import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
+
+export type Pos = { r: number; c: number };
+export type Selection = { active: Pos; anchor: Pos; focus: Pos };
+/** Edición en curso. `source: 'bar'` = se escribe en la barra de fórmulas (la celda no le quita el foco). */
+export type Editing = { value: string; mode: 'enter' | 'edit'; source?: 'cell' | 'bar' } | null;
+export type Move = 'down' | 'up' | 'right' | 'left' | 'none';
+export type HeaderHit = { axis: 'row' | 'col'; index: number };
+
+export const selRect = (s: Selection): Rect => norm({ r0: s.anchor.r, c0: s.anchor.c, r1: s.focus.r, c1: s.focus.c });
+
+type Props = {
+  sheet: SheetMeta;
+  settings: WorkbookSettings;
+  version: number;
+  getCell: (r: number, c: number) => Cell | undefined;
+  selection: Selection;
+  onSelect: (s: Selection) => void;
+  editing: Editing;
+  onEdit: (e: Editing) => void;
+  onCommit: (move: Move) => void;
+  onViewport: (r: Rect) => void;
+  onResize: (axis: 'row' | 'col', index: number, size: number) => void;
+  onAutoFit: (axis: 'row' | 'col', index: number) => void;
+  onContextMenu: (x: number, y: number, target: 'cell' | 'row' | 'col') => void;
+  onKeyCommand: (e: KeyboardEvent<HTMLDivElement>) => boolean;
+  /** Al soltar el puntero (con la selección final): lo usa el pincel de formato. */
+  onPointerUp?: (sel: Selection) => void;
+  zoom: number;
+  gridlines: boolean;
+  headings: boolean;
+  readOnly: boolean;
+  /** Rango copiado (se marca con línea punteada hasta pegar o pulsar Escape). */
+  clipRect?: Rect | null;
+  labels: { grid: string; formulaPending: string; cell: (ref: string, value: string) => string };
+};
+
+const BORDER_W: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double' };
+
+function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean): CSSProperties {
+  const ha = s?.ha ?? (isNumber ? 'right' : isCenter ? 'center' : 'left');
+  const css: CSSProperties = {
+    justifyContent: ha === 'right' ? 'flex-end' : ha === 'center' ? 'center' : 'flex-start',
+    textAlign: ha === 'justify' ? 'justify' : ha,
+    alignItems: s?.va === 'top' ? 'flex-start' : s?.va === 'middle' ? 'center' : 'flex-end',
+  };
+  if (!s) return css;
+  if (s.b) css.fontWeight = 700;
+  if (s.i) css.fontStyle = 'italic';
+  const deco = [s.u ? 'underline' : '', s.s ? 'line-through' : ''].filter(Boolean).join(' ');
+  if (deco) css.textDecoration = deco;
+  if (s.u === 'double') css.textDecorationStyle = 'double';
+  if (s.fc) css.color = s.fc;
+  if (s.bg) css.background = s.bg;
+  if (s.ff) css.fontFamily = `'${s.ff}', sans-serif`;
+  if (s.fs) css.fontSize = `calc(${s.fs}px * 1.333 * var(--rc-zoom))`;
+  if (s.wr) css.whiteSpace = 'pre-wrap';
+  if (s.ind) css.paddingLeft = `calc(${4 + s.ind * 12}px * var(--rc-zoom))`;
+  for (const [side, prop] of [['bt', 'borderTop'], ['bb', 'borderBottom'], ['bl', 'borderLeft'], ['br', 'borderRight']] as const) {
+    const b = s[side];
+    if (b) css[prop] = `${BORDER_W[b.s] ?? '1px solid'} ${b.c}`;
+  }
+  return css;
+}
+
+/** Cuadrícula virtualizada: solo se dibujan las celdas visibles (y unas pocas alrededor). */
+export function Grid(p: Props) {
+  const { sheet, zoom } = p;
+  const bodyRef = useRef<HTMLDivElement>(null); // la cuadrícula (role=grid): se enfoca y se desplaza
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState({ x: 0, y: 0 });
+  const [view, setView] = useState({ w: 800, h: 500 });
+  const [drag, setDrag] = useState<null | { kind: 'cells' | 'rows' | 'cols' }>(null);
+  const [resizing, setResizing] = useState<null | { axis: 'row' | 'col'; index: number; start: number; size: number; delta: number }>(null);
+  const tap = useRef<{ x: number; y: number; t: number; pos: Pos } | null>(null);
+  const lastTap = useRef<{ t: number; pos: Pos } | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const { rows, cols } = useMemo(() => axes(sheet, zoom), [sheet, zoom]);
+  const hw = p.headings ? Math.round(HEADER_WIDTH * Math.max(1, zoom)) : 0;
+  const hh = p.headings ? Math.round(HEADER_HEIGHT * zoom) : 0;
+  const fr = Math.min(sheet.frozen_rows, sheet.row_count);
+  const fc = Math.min(sheet.frozen_cols, sheet.col_count);
+  const frozenH = rows.start(fr);
+  const frozenW = cols.start(fc);
+  const sel = selRect(p.selection);
+  const settings = p.settings;
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const update = () => setView({ w: el.clientWidth, h: el.clientHeight });
+    update();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, []);
+
+  // Celdas visibles (más un margen para que el desplazamiento se vea continuo).
+  const r0 = Math.max(fr, rows.at(scroll.y + frozenH) - 2);
+  const r1 = Math.min(sheet.row_count - 1, rows.at(scroll.y + view.h) + 4);
+  const c0 = Math.max(fc, cols.at(scroll.x + frozenW) - 1);
+  const c1 = Math.min(sheet.col_count - 1, cols.at(scroll.x + view.w) + 2);
+  const { onViewport } = p;
+  useEffect(() => {
+    onViewport({ r0: 0, c0: 0, r1: Math.max(r1, fr), c1: Math.max(c1, fc) });
+    if (r0 > 0 || c0 > 0) onViewport({ r0, c0, r1, c1 });
+  }, [onViewport, r0, r1, c0, c1, fr, fc, sheet.id]);
+
+  // Mantiene la celda activa a la vista.
+  const { active } = p.selection;
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    if (active.r >= fr) {
+      const top = rows.start(active.r) - frozenH;
+      const bottom = rows.start(active.r + 1);
+      if (top < el.scrollTop) el.scrollTop = top;
+      else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+    }
+    if (active.c >= fc) {
+      const left = cols.start(active.c) - frozenW;
+      const right = cols.start(active.c + 1);
+      if (left < el.scrollLeft) el.scrollLeft = left;
+      else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
+    }
+  }, [active.r, active.c, rows, cols, fr, fc, frozenH, frozenW]);
+
+  // Las celdas combinadas que tocan lo visible.
+  const merges = useMemo(() => {
+    const anchors = new Map<string, Rect>();
+    const covered = new Set<string>();
+    const area = { r0: 0, c0: 0, r1, c1 };
+    for (const m of sheet.merges) {
+      const rect = { r0: m[0], c0: m[1], r1: m[2], c1: m[3] };
+      if (!intersects(rect, area)) continue;
+      anchors.set(key(rect.r0, rect.c0), rect);
+      for (let r = rect.r0; r <= Math.min(rect.r1, r1); r++) for (let c = rect.c0; c <= Math.min(rect.c1, c1); c++) if (r !== rect.r0 || c !== rect.c0) covered.add(key(r, c));
+    }
+    return { anchors, covered };
+  }, [sheet.merges, r1, c1]);
+
+  const mergeAt = (pos: Pos): Rect | undefined => {
+    for (const m of sheet.merges) if (pos.r >= m[0] && pos.r <= m[2] && pos.c >= m[1] && pos.c <= m[3]) return { r0: m[0], c0: m[1], r1: m[2], c1: m[3] };
+    return undefined;
+  };
+
+  /** Zona de la hoja: inmovilizada arriba/izquierda o la principal (cada celda tiene su id solo en la suya). */
+  const regionOf = (r: number, c: number) => `${r < fr ? 't' : 'b'}${c < fc ? 'l' : 'r'}`;
+
+  function renderCell(r: number, c: number, ox: number, oy: number, withId = true): ReactNode {
+    const k = key(r, c);
+    if (merges.covered.has(k)) return null;
+    const w = cols.size(c);
+    const h = rows.size(r);
+    if (!w || !h) return null;
+    const merge = merges.anchors.get(k);
+    const width = merge ? cols.start(merge.c1 + 1) - cols.start(c) : w;
+    const height = merge ? rows.start(merge.r1 + 1) - rows.start(r) : h;
+    const cell = p.getCell(r, c);
+    const pending = !!cell?.i && cell.i.startsWith('=') && cell.v === null;
+    const text = pending ? (cell?.i ?? '') : cell?.v ? formatValue(cell.v, cell.s?.nf, settings) : cell?.i ?? '';
+    const isNumber = cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i));
+    const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
+    let spill = 0;
+    if (text && !cell?.s?.wr && !isNumber && !merge && (cell?.s?.ha ?? 'left') === 'left') {
+      for (let cc = c + 1; cc <= Math.min(sheet.col_count - 1, c + 12); cc++) {
+        const n = p.getCell(r, cc);
+        if (n?.i || merges.covered.has(key(r, cc)) || merges.anchors.has(key(r, cc))) break;
+        spill += cols.size(cc);
+      }
+    }
+    const style: CSSProperties = {
+      left: cols.start(c) - ox, top: rows.start(r) - oy, width, height,
+      ...cellCss(cell?.s ?? null, isNumber, isCenter),
+      ...(spill ? { overflow: 'visible', zIndex: 1 } : null),
+    };
+    return (
+      <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
+        aria-selected={contains(sel, r, c)} className={`rc-cell${pending ? ' is-pending' : ''}${merge ? ' is-merged' : ''}`} style={style}
+        title={pending ? p.labels.formulaPending : undefined}>
+        {text && <span className="rc-cell__text" style={spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined}>{text}</span>}
+      </div>
+    );
+  }
+
+  function renderBlock(rr0: number, rr1: number, cc0: number, cc1: number, ox: number, oy: number) {
+    const out: ReactNode[] = [];
+    // Celdas combinadas que empiezan antes del bloque pero se ven dentro de él.
+    const carried: ReactNode[] = [];
+    for (const m of merges.anchors.values()) {
+      if ((m.r0 < rr0 || m.c0 < cc0) && m.r1 >= rr0 && m.c1 >= cc0 && m.r0 <= rr1 && m.c0 <= cc1) {
+        carried.push(renderCell(m.r0, m.c0, ox, oy, regionOf(m.r0, m.c0) === regionOf(rr0, cc0)));
+      }
+    }
+    if (carried.some(Boolean)) out.push(<div key="carried" role="row" className="rc-grid-row">{carried}</div>);
+    for (let r = rr0; r <= rr1; r++) {
+      if (!rows.size(r)) continue;
+      const cells: ReactNode[] = [];
+      for (let c = cc0; c <= cc1; c++) cells.push(renderCell(r, c, ox, oy));
+      if (cells.some(Boolean)) out.push(<div key={r} role="row" aria-rowindex={r + 1} className="rc-grid-row">{cells}</div>);
+    }
+    return out;
+  }
+
+  function selectionBox(ox: number, oy: number): ReactNode {
+    const left = cols.start(sel.c0) - ox;
+    const top = rows.start(sel.r0) - oy;
+    const width = cols.start(sel.c1 + 1) - cols.start(sel.c0);
+    const height = rows.start(sel.r1 + 1) - rows.start(sel.r0);
+    const m = mergeAt(active) ?? { r0: active.r, c0: active.c, r1: active.r, c1: active.c };
+    const clip = p.clipRect;
+    return (
+      <>
+        {clip && (
+          <div className="rc-sel rc-sel--clip" aria-hidden="true" style={{
+            left: cols.start(clip.c0) - ox, top: rows.start(clip.r0) - oy,
+            width: cols.start(clip.c1 + 1) - cols.start(clip.c0), height: rows.start(clip.r1 + 1) - rows.start(clip.r0),
+          }} />
+        )}
+        <div className="rc-sel" style={{ left, top, width, height }} aria-hidden="true" />
+        <div className="rc-sel__active" aria-hidden="true" style={{
+          left: cols.start(m.c0) - ox, top: rows.start(m.r0) - oy,
+          width: cols.start(m.c1 + 1) - cols.start(m.c0), height: rows.start(m.r1 + 1) - rows.start(m.r0),
+        }} />
+      </>
+    );
+  }
+
+  // ---- puntero
+
+  const hitCell = (clientX: number, clientY: number): Pos => {
+    const rect = bodyRef.current!.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const c = x < frozenW ? cols.at(x) : cols.at(x + scroll.x);
+    const r = y < frozenH ? rows.at(y) : rows.at(y + scroll.y);
+    return { r, c };
+  };
+
+  const selectTo = (pos: Pos, extend: boolean): Selection => {
+    const m = extend ? undefined : mergeAt(pos);
+    const next = extend
+      ? { ...p.selection, focus: pos }
+      : m ? { active: { r: m.r0, c: m.c0 }, anchor: { r: m.r0, c: m.c0 }, focus: { r: m.r1, c: m.c1 } } : { active: pos, anchor: pos, focus: pos };
+    p.onSelect(next);
+    return next;
+  };
+
+  const onBodyPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      const pos = hitCell(e.clientX, e.clientY);
+      if (!contains(sel, pos.r, pos.c)) selectTo(pos, false);
+      return;
+    }
+    if (p.editing) p.onCommit('none');
+    bodyRef.current?.focus({ preventScroll: true });
+    const pos = hitCell(e.clientX, e.clientY);
+    if (e.pointerType === 'touch') {
+      tap.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, pos };
+      return;
+    }
+    selectTo(pos, e.shiftKey);
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    setDrag({ kind: 'cells' });
+  };
+
+  const onBodyPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (drag?.kind !== 'cells') return;
+    p.onSelect({ ...p.selection, focus: hitCell(e.clientX, e.clientY) });
+  };
+
+  const onBodyPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (tap.current && e.pointerType === 'touch') {
+      const t = tap.current;
+      tap.current = null;
+      if (Math.abs(e.clientX - t.x) < 8 && Math.abs(e.clientY - t.y) < 8) {
+        const prev = lastTap.current;
+        if (prev && e.timeStamp - prev.t < 350 && prev.pos.r === t.pos.r && prev.pos.c === t.pos.c && !p.readOnly) {
+          p.onEdit({ value: p.getCell(t.pos.r, t.pos.c)?.i ?? '', mode: 'edit' });
+        } else p.onPointerUp?.(selectTo(t.pos, false));
+        lastTap.current = { t: e.timeStamp, pos: t.pos };
+      }
+    }
+    if (drag) {
+      setDrag(null);
+      p.onPointerUp?.(p.selection);
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (p.readOnly) return;
+    const pos = hitCell(e.clientX, e.clientY);
+    selectTo(pos, false);
+    const m = mergeAt(pos);
+    const at = m ? { r: m.r0, c: m.c0 } : pos;
+    p.onEdit({ value: p.getCell(at.r, at.c)?.i ?? '', mode: 'edit' });
+  };
+
+  // ---- encabezados
+
+  const headerIndex = (axis: 'row' | 'col', client: number) => {
+    const rect = bodyRef.current!.getBoundingClientRect();
+    if (axis === 'col') {
+      const x = client - rect.left;
+      return x < frozenW ? cols.at(x) : cols.at(x + scroll.x);
+    }
+    const y = client - rect.top;
+    return y < frozenH ? rows.at(y) : rows.at(y + scroll.y);
+  };
+
+  const selectHeader = (axis: 'row' | 'col', index: number, extend: boolean) => {
+    const last = { r: sheet.row_count - 1, c: sheet.col_count - 1 };
+    if (axis === 'col') {
+      const anchor = extend ? p.selection.anchor : { r: 0, c: index };
+      p.onSelect({ active: extend ? p.selection.active : { r: 0, c: index }, anchor: { r: 0, c: anchor.c }, focus: { r: last.r, c: index } });
+    } else {
+      const anchor = extend ? p.selection.anchor : { r: index, c: 0 };
+      p.onSelect({ active: extend ? p.selection.active : { r: index, c: 0 }, anchor: { r: anchor.r, c: 0 }, focus: { r: index, c: last.c } });
+    }
+  };
+
+  const onHeaderPointerDown = (axis: 'row' | 'col', e: PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const handle = target.dataset.resize;
+    if (handle !== undefined && !p.readOnly) {
+      const index = Number(handle);
+      e.preventDefault();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      const size = axis === 'col' ? cols.size(index) : rows.size(index);
+      setResizing({ axis, index, start: axis === 'col' ? e.clientX : e.clientY, size, delta: 0 });
+      return;
+    }
+    if (e.button === 2) return;
+    bodyRef.current?.focus({ preventScroll: true });
+    const index = headerIndex(axis, axis === 'col' ? e.clientX : e.clientY);
+    selectHeader(axis, index, e.shiftKey);
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    setDrag({ kind: axis === 'col' ? 'cols' : 'rows' });
+  };
+
+  const onHeaderPointerMove = (axis: 'row' | 'col', e: PointerEvent<HTMLDivElement>) => {
+    if (resizing && resizing.axis === axis) {
+      setResizing({ ...resizing, delta: (axis === 'col' ? e.clientX : e.clientY) - resizing.start });
+      return;
+    }
+    if ((drag?.kind === 'cols' && axis === 'col') || (drag?.kind === 'rows' && axis === 'row')) {
+      selectHeader(axis, headerIndex(axis, axis === 'col' ? e.clientX : e.clientY), true);
+    }
+  };
+
+  const onHeaderPointerUp = () => {
+    if (resizing) {
+      const min = resizing.axis === 'col' ? 16 : 8;
+      const size = Math.max(min, Math.round((resizing.size + resizing.delta) / zoom));
+      if (resizing.delta !== 0) p.onResize(resizing.axis, resizing.index, size);
+      setResizing(null);
+    }
+    if (drag) setDrag(null);
+  };
+
+  const onHeaderDoubleClick = (axis: 'row' | 'col', e: React.MouseEvent) => {
+    const handle = (e.target as HTMLElement).dataset.resize;
+    if (handle !== undefined && !p.readOnly) p.onAutoFit(axis, Number(handle));
+  };
+
+  // ---- teclado
+
+  const move = (dr: number, dc: number, extend: boolean, jump = false) => {
+    const from = extend ? p.selection.focus : active;
+    let r = from.r;
+    let c = from.c;
+    if (jump) {
+      // Ctrl + flecha: hasta el borde de los datos (con lo que está cargado) o hasta el final de la hoja.
+      const filled = (rr: number, cc: number) => !!p.getCell(rr, cc)?.i;
+      const startFilled = filled(r, c);
+      let nr = r + dr;
+      let nc = c + dc;
+      if (startFilled && nr >= 0 && nc >= 0 && nr < sheet.row_count && nc < sheet.col_count && filled(nr, nc)) {
+        while (nr + dr >= 0 && nc + dc >= 0 && nr + dr < sheet.row_count && nc + dc < sheet.col_count && filled(nr + dr, nc + dc)) {
+          nr += dr;
+          nc += dc;
+        }
+      } else {
+        while (nr >= 0 && nc >= 0 && nr < sheet.row_count && nc < sheet.col_count && !filled(nr, nc)) {
+          nr += dr;
+          nc += dc;
+        }
+      }
+      r = Math.max(0, Math.min(sheet.row_count - 1, nr));
+      c = Math.max(0, Math.min(sheet.col_count - 1, nc));
+    } else {
+      if (dr) r = rows.step(r, dr > 0 ? 1 : -1);
+      if (dc) c = cols.step(c, dc > 0 ? 1 : -1);
+      const m = !extend ? mergeAt(active) : undefined;
+      if (m && dr > 0) r = rows.step(m.r1, 1);
+      if (m && dc > 0) c = cols.step(m.c1, 1);
+    }
+    const pos = { r, c };
+    if (extend) p.onSelect({ ...p.selection, focus: pos });
+    else selectTo(pos, false);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (p.editing) return;
+    if (p.onKeyCommand(e)) {
+      e.preventDefault();
+      return;
+    }
+    const ctrl = e.ctrlKey || e.metaKey;
+    const page = Math.max(1, Math.floor(view.h / Math.max(1, rows.size(active.r) || 24)) - 1);
+    const keys: Record<string, () => void> = {
+      ArrowDown: () => move(1, 0, e.shiftKey, ctrl),
+      ArrowUp: () => move(-1, 0, e.shiftKey, ctrl),
+      ArrowRight: () => move(0, 1, e.shiftKey, ctrl),
+      ArrowLeft: () => move(0, -1, e.shiftKey, ctrl),
+      PageDown: () => move(page, 0, e.shiftKey),
+      PageUp: () => move(-page, 0, e.shiftKey),
+      Home: () => selectTo(ctrl ? { r: 0, c: 0 } : { r: active.r, c: 0 }, e.shiftKey),
+      Enter: () => {
+        if (sel.r0 !== sel.r1 || sel.c0 !== sel.c1) {
+          // Dentro de un rango, Enter recorre sus celdas sin perder la selección.
+          let { r, c } = active;
+          r += e.shiftKey ? -1 : 1;
+          if (r > sel.r1) { r = sel.r0; c = c + 1 > sel.c1 ? sel.c0 : c + 1; }
+          if (r < sel.r0) { r = sel.r1; c = c - 1 < sel.c0 ? sel.c1 : c - 1; }
+          p.onSelect({ ...p.selection, active: { r, c } });
+        } else move(e.shiftKey ? -1 : 1, 0, false);
+      },
+      Tab: () => move(0, e.shiftKey ? -1 : 1, false),
+      F2: () => !p.readOnly && p.onEdit({ value: p.getCell(active.r, active.c)?.i ?? '', mode: 'edit' }),
+    };
+    const fn = keys[e.key];
+    if (fn) {
+      e.preventDefault();
+      fn();
+      return;
+    }
+    if (!ctrl && !e.altKey && e.key.length === 1 && !p.readOnly) {
+      e.preventDefault();
+      p.onEdit({ value: e.key, mode: 'enter' });
+    }
+  };
+
+  const isEditing = !!p.editing;
+  const fromBar = p.editing?.source === 'bar';
+  useEffect(() => {
+    if (isEditing && !fromBar && editorRef.current && document.activeElement !== editorRef.current) {
+      const el = editorRef.current;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    if (!isEditing && wrapRef.current?.contains(document.activeElement)) bodyRef.current?.focus({ preventScroll: true });
+  }, [isEditing, fromBar]);
+
+  const onEditorKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const ed = p.editing;
+    if (!ed) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      p.onEdit(null);
+      bodyRef.current?.focus({ preventScroll: true });
+    } else if (e.key === 'Enter' && !e.altKey) {
+      e.preventDefault();
+      p.onCommit(e.shiftKey ? 'up' : 'down');
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      p.onCommit(e.shiftKey ? 'left' : 'right');
+    } else if (ed.mode === 'enter' && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      p.onCommit(({ ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' } as const)[e.key as 'ArrowDown']);
+    } else if (e.key === 'Enter' && e.altKey) {
+      e.preventDefault();
+      const el = e.currentTarget;
+      const pos = el.selectionStart;
+      p.onEdit({ ...ed, value: `${ed.value.slice(0, pos)}\n${ed.value.slice(el.selectionEnd)}` });
+      requestAnimationFrame(() => el.setSelectionRange(pos + 1, pos + 1));
+    }
+  };
+
+  // ---- dibujo
+
+  const activeCell = p.getCell(active.r, active.c);
+  const activeText = activeCell?.v ? formatValue(activeCell.v, activeCell.s?.nf, settings) : activeCell?.i ?? '';
+  const editorBox = (() => {
+    const m = mergeAt(active) ?? { r0: active.r, c0: active.c, r1: active.r, c1: active.c };
+    const left = hw + cols.start(m.c0) - (m.c0 >= fc ? scroll.x : 0);
+    const top = hh + rows.start(m.r0) - (m.r0 >= fr ? scroll.y : 0);
+    return { left, top, minWidth: cols.start(m.c1 + 1) - cols.start(m.c0), minHeight: rows.start(m.r1 + 1) - rows.start(m.r0) };
+  })();
+
+  const colHeaders = (from: number, to: number, ox: number) => {
+    const out: ReactNode[] = [];
+    for (let c = from; c <= to; c++) {
+      const w = cols.size(c);
+      if (!w) continue;
+      const on = c >= sel.c0 && c <= sel.c1;
+      out.push(
+        <div key={c} className={`rc-head rc-head--col${on ? ' is-on' : ''}`} style={{ left: cols.start(c) - ox, width: w, height: hh }}>
+          {colLetters(c)}
+          <span className="rc-head__resize rc-head__resize--col" data-resize={c} aria-hidden="true" />
+        </div>,
+      );
+    }
+    return out;
+  };
+  const rowHeaders = (from: number, to: number, oy: number) => {
+    const out: ReactNode[] = [];
+    for (let r = from; r <= to; r++) {
+      const h = rows.size(r);
+      if (!h) continue;
+      const on = r >= sel.r0 && r <= sel.r1;
+      out.push(
+        <div key={r} className={`rc-head rc-head--row${on ? ' is-on' : ''}`} style={{ top: rows.start(r) - oy, height: h, width: hw }}>
+          {r + 1}
+          <span className="rc-head__resize rc-head__resize--row" data-resize={r} aria-hidden="true" />
+        </div>,
+      );
+    }
+    return out;
+  };
+
+  const wrapClass = `rc-grid-wrap${p.gridlines ? '' : ' no-gridlines'}${drag ? ' is-dragging' : ''}`;
+  const announce = p.labels.cell(a1(active.r, active.c), activeText);
+  const am = mergeAt(active);
+  const ac = am ? { r: am.r0, c: am.c0 } : active;
+  // aria-activedescendant solo apunta a una celda que está dibujada.
+  const activeShown = rows.size(ac.r) > 0 && cols.size(ac.c) > 0 && (ac.r < fr || (ac.r >= r0 && ac.r <= r1)) && (ac.c < fc || (ac.c >= c0 && ac.c <= c1));
+
+  return (
+    <div ref={wrapRef} className={wrapClass} style={{ ['--rc-zoom' as string]: String(zoom), ['--hw' as string]: `${hw}px`, ['--hh' as string]: `${hh}px` }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const el = e.target as HTMLElement;
+        p.onContextMenu(e.clientX, e.clientY, el.closest('.rc-head--col') ? 'col' : el.closest('.rc-head--row') ? 'row' : 'cell');
+      }}>
+      {p.headings && <div className="rc-grid-corner" aria-hidden="true" onPointerDown={() => p.onSelect({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } })} />}
+      {p.headings && (
+        <div className="rc-grid-colheads" aria-hidden="true" style={{ width: view.w }} onPointerDown={(e) => onHeaderPointerDown('col', e)} onPointerMove={(e) => onHeaderPointerMove('col', e)}
+          onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('col', e)}>
+          {colHeaders(c0, c1, scroll.x)}
+          {fc > 0 && <div className="rc-grid-frozenhead" style={{ width: frozenW }}>{colHeaders(0, fc - 1, 0)}</div>}
+        </div>
+      )}
+      {p.headings && (
+        <div className="rc-grid-rowheads" aria-hidden="true" style={{ height: view.h }} onPointerDown={(e) => onHeaderPointerDown('row', e)} onPointerMove={(e) => onHeaderPointerMove('row', e)}
+          onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('row', e)}>
+          {rowHeaders(r0, r1, scroll.y)}
+          {fr > 0 && <div className="rc-grid-frozenhead rc-grid-frozenhead--row" style={{ height: frozenH }}>{rowHeaders(0, fr - 1, 0)}</div>}
+        </div>
+      )}
+      <div ref={bodyRef} className="rc-grid-body" role="grid" tabIndex={0} aria-label={p.labels.grid} aria-rowcount={sheet.row_count} aria-colcount={sheet.col_count}
+        aria-multiselectable="true" aria-readonly={p.readOnly} aria-activedescendant={activeShown ? `cell-${sheet.id}-${key(ac.r, ac.c)}` : undefined}
+        onKeyDown={onKeyDown} onScroll={(e) => setScroll({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}
+        onPointerDown={onBodyPointerDown} onPointerMove={onBodyPointerMove} onPointerUp={onBodyPointerUp} onDoubleClick={onDoubleClick}>
+        <div className="rc-grid-canvas" style={{ width: cols.total, height: rows.total }}>
+          {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
+          {renderBlock(r0, r1, c0, c1, 0, 0)}
+          {selectionBox(0, 0)}
+          {(fr > 0 || fc > 0) && (
+            // Filas y columnas inmovilizadas: quedan fijas en la esquina con «sticky», dentro de la cuadrícula.
+            <div className="rc-grid-sticky">
+              {fr > 0 && (
+                <div className="rc-grid-frozen rc-grid-frozen--top" style={{ height: frozenH, width: view.w }}>
+                  {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
+                  {selectionBox(scroll.x, 0)}
+                </div>
+              )}
+              {fc > 0 && (
+                <div className="rc-grid-frozen rc-grid-frozen--left" style={{ width: frozenW, height: view.h }}>
+                  {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
+                  {selectionBox(0, scroll.y)}
+                </div>
+              )}
+              {fr > 0 && fc > 0 && (
+                <div className="rc-grid-frozen rc-grid-frozen--corner" style={{ width: frozenW, height: frozenH }}>
+                  {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
+                  {selectionBox(0, 0)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      <span className="sr-only" aria-live="polite">{announce}</span>
+      {resizing && (
+        <div className={`rc-grid-guide rc-grid-guide--${resizing.axis}`} aria-hidden="true"
+          style={resizing.axis === 'col'
+            ? { left: hw + cols.start(resizing.index + 1) - (resizing.index >= fc ? scroll.x : 0) + resizing.delta }
+            : { top: hh + rows.start(resizing.index + 1) - (resizing.index >= fr ? scroll.y : 0) + resizing.delta }} />
+      )}
+      {p.editing && (
+        <textarea ref={editorRef} className="rc-grid-editor" aria-label={a1(active.r, active.c)} value={p.editing.value} spellCheck={false} maxLength={32767}
+          onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey}
+          style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(activeCell?.s ?? null, false, false) }} />
+      )}
+    </div>
+  );
+}

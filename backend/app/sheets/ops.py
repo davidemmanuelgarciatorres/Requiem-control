@@ -1,0 +1,952 @@
+"""Spreadsheet Engine: operaciones validadas que cambian un libro y devuelven su inversa.
+
+Cada lote se aplica en una transacción. La inversa (otro lote de operaciones) se guarda en el historial y se
+devuelve al navegador, que la usa para «deshacer»; deshacer es simplemente aplicar esa inversa como un cambio
+más (y su propia inversa sirve para «rehacer»).
+"""
+
+import json
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.errors import ApiError
+from app.models import Workbook, WorkbookSheet
+from app.sheets import values
+from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
+from app.sheets.styles import COLOR_PATTERN, StylePatch, merge_style, validate_style
+
+MAX_BATCH_CELLS = 50_000  # celdas que puede tocar un lote (p. ej. un pegado grande)
+MAX_STYLE_AREA = 50_000  # celdas a las que se da formato de una vez
+MAX_CAPTURE = 100_000  # celdas con contenido que puede borrar una operación (para poder deshacerla)
+MAX_SHEET_CELLS = 200_000  # celdas con contenido o formato por hoja (datos más grandes: módulo de datos)
+MAX_SHEETS = 200
+MAX_OPS = 200
+_FORBIDDEN_NAME = set("[]:*?/\\")
+STRUCTURAL = {
+    "insert_rows",
+    "delete_rows",
+    "insert_cols",
+    "delete_cols",
+    "sheet_delete",
+    "sheet_restore",
+    "sheet_move",
+    "sheet_duplicate",
+    "sheet_add",
+}
+
+
+_PARK = 4_000_000  # desplazamiento temporal, mayor que cualquier índice válido (evita choques de clave primaria)
+_AXIS_SQL = {
+    axis: {
+        "shift": f"UPDATE sheet_cells SET {axis} = {axis} + :d + {_PARK} WHERE sheet_id = :s "  # noqa: S608
+        f"AND {axis} >= :at AND {axis} < {_PARK}",
+        "unshift": f"UPDATE sheet_cells SET {axis} = {axis} - {_PARK} WHERE sheet_id = :s AND {axis} >= {_PARK}",  # noqa: S608
+        "max": f"SELECT max({axis}) FROM sheet_cells WHERE sheet_id = :s",  # noqa: S608
+        "delete": f"DELETE FROM sheet_cells WHERE sheet_id = :s AND {axis} BETWEEN :a AND :b",  # noqa: S608
+    }
+    for axis in ("row", "col")  # nombres fijos de columna; ningún dato de la petición entra al SQL
+}
+
+
+def _limit(code: str, message: str, **extra: Any) -> ApiError:
+    return ApiError(422, code, message, extra or None)
+
+
+class CellPatch(BaseModel):
+    """Cambio de una celda: `input` (texto escrito; "" o null la vacía) y/o `style` (cambio de formato)."""
+
+    model_config = ConfigDict(extra="forbid")
+    r: int = Field(ge=0, lt=MAX_ROWS)
+    c: int = Field(ge=0, lt=MAX_COLS)
+    input: str | None = Field(default=None, max_length=values.MAX_INPUT)
+    style: StylePatch | None = None
+
+
+class CellState(BaseModel):
+    """Estado exacto de una celda (lo usan las inversas)."""
+
+    model_config = ConfigDict(extra="forbid")
+    r: int = Field(ge=0, lt=MAX_ROWS)
+    c: int = Field(ge=0, lt=MAX_COLS)
+    input: str | None = Field(default=None, max_length=values.MAX_INPUT)
+    style: dict[str, Any] | None = None
+
+    @field_validator("style")
+    @classmethod
+    def _valid_style(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return validate_style(v)
+
+
+class _SheetOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: uuid.UUID
+
+
+class SetCells(_SheetOp):
+    type: Literal["set_cells"]
+    cells: list[CellPatch] = Field(min_length=1, max_length=MAX_BATCH_CELLS)
+
+
+class RestoreCells(_SheetOp):
+    type: Literal["restore_cells"]
+    cells: list[CellState] = Field(min_length=1, max_length=MAX_CAPTURE)
+
+
+class Clear(_SheetOp):
+    type: Literal["clear"]
+    range: list[int]
+    what: Literal["all", "contents", "formats"] = "all"
+
+
+class StyleRanges(_SheetOp):
+    type: Literal["style"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=20)
+    patch: StylePatch
+
+
+class Dims(_SheetOp):
+    type: Literal["insert_rows", "delete_rows", "insert_cols", "delete_cols"]
+    at: int = Field(ge=0)
+    count: int = Field(ge=1, le=100_000)
+
+
+class Resize(_SheetOp):
+    type: Literal["resize"]
+    axis: Literal["row", "col"]
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    size: int | None = Field(default=None, ge=4, le=2000)
+
+
+class Visibility(_SheetOp):
+    type: Literal["hide", "unhide"]
+    axis: Literal["row", "col"]
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
+class MergeOp(_SheetOp):
+    type: Literal["merge", "unmerge"]
+    range: list[int]
+
+
+class Freeze(_SheetOp):
+    type: Literal["freeze"]
+    rows: int = Field(ge=0, le=500)
+    cols: int = Field(ge=0, le=100)
+
+
+class GridSize(_SheetOp):
+    type: Literal["grid_size"]
+    rows: int | None = Field(default=None, ge=1, le=MAX_ROWS)
+    cols: int | None = Field(default=None, ge=1, le=MAX_COLS)
+
+
+class SheetMeta(BaseModel):
+    """Metadatos completos de una hoja (inversa de los cambios de estructura)."""
+
+    model_config = ConfigDict(extra="forbid")
+    row_count: int = Field(ge=1, le=MAX_ROWS)
+    col_count: int = Field(ge=1, le=MAX_COLS)
+    frozen_rows: int = Field(ge=0, le=500)
+    frozen_cols: int = Field(ge=0, le=100)
+    col_widths: dict[str, int] = Field(max_length=MAX_COLS)
+    row_heights: dict[str, int] = Field(max_length=100_000)
+    hidden_rows: list[list[int]] = Field(max_length=10_000)
+    hidden_cols: list[list[int]] = Field(max_length=10_000)
+    merges: list[list[int]] = Field(max_length=10_000)
+
+
+class SheetMetaSet(_SheetOp):
+    type: Literal["sheet_meta"]
+    meta: SheetMeta
+
+
+class SheetAdd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["sheet_add"]
+    name: str | None = Field(default=None, max_length=100)
+    position: int | None = Field(default=None, ge=0)
+
+
+class SheetSimple(_SheetOp):
+    type: Literal["sheet_delete", "sheet_restore"]
+
+
+class SheetRename(_SheetOp):
+    type: Literal["sheet_rename"]
+    name: str = Field(min_length=1, max_length=100)
+
+
+class SheetUpdate(_SheetOp):
+    type: Literal["sheet_update"]
+    color: str | None = Field(default=None, pattern=COLOR_PATTERN)
+    hidden: bool | None = None
+
+
+class SheetMove(_SheetOp):
+    type: Literal["sheet_move"]
+    position: int = Field(ge=0)
+
+
+class SheetDuplicate(_SheetOp):
+    type: Literal["sheet_duplicate"]
+    name: str | None = Field(default=None, max_length=100)
+
+
+class CopyRange(_SheetOp):
+    """Copia (o mueve, con `cut`) un rango del libro a la selección `dst` de la hoja `sheet`.
+
+    Es lo que usan pegar, el pincel de formato y rellenar. Como en Excel, si la selección es un múltiplo exacto del
+    origen el patrón se repite; con `fill` cubre toda la selección (pincel y rellenar). Las celdas combinadas del
+    origen se combinan también en el destino. Fase 1: las fórmulas se copian tal cual; ajustar sus referencias
+    relativas es parte del motor de cálculo (fase 2).
+    """
+
+    type: Literal["copy"]
+    src_sheet: uuid.UUID
+    src: list[int]
+    dst: list[int]
+    what: Literal["all", "values", "formats"] = "all"
+    transpose: bool = False
+    cut: bool = False
+    fill: bool = False
+
+
+Op = Annotated[
+    SetCells
+    | RestoreCells
+    | Clear
+    | StyleRanges
+    | Dims
+    | Resize
+    | Visibility
+    | MergeOp
+    | Freeze
+    | GridSize
+    | SheetMetaSet
+    | SheetAdd
+    | SheetSimple
+    | SheetRename
+    | SheetUpdate
+    | SheetMove
+    | SheetDuplicate
+    | CopyRange,
+    Field(discriminator="type"),
+]
+
+
+class OpsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_revision: int | None = Field(default=None, ge=0)
+    kind: Literal["edit", "undo", "redo"] = "edit"
+    ops: list[Op] = Field(min_length=1, max_length=MAX_OPS)
+
+
+# --------------------------------------------------------------------------- utilidades
+
+
+def _intervals_add(items: list[list[int]], start: int, end: int) -> list[list[int]]:
+    merged: list[list[int]] = []
+    for s, e in sorted([*items, [start, end]]):
+        if merged and s <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return merged
+
+
+def _intervals_remove(items: list[list[int]], start: int, end: int) -> list[list[int]]:
+    out: list[list[int]] = []
+    for s, e in items:
+        if e < start or s > end:
+            out.append([s, e])
+            continue
+        if s < start:
+            out.append([s, start - 1])
+        if e > end:
+            out.append([end + 1, e])
+    return out
+
+
+def _shift_index(i: int, at: int, count: int, insert: bool) -> int | None:
+    """Nuevo índice tras insertar/eliminar `count` filas o columnas en `at` (None si se eliminó)."""
+    if insert:
+        return i + count if i >= at else i
+    if i < at:
+        return i
+    return None if i < at + count else i - count
+
+
+def _shift_span(s: int, e: int, at: int, count: int, insert: bool) -> tuple[int, int] | None:
+    if insert:
+        return (s + count if s >= at else s, e + count if e >= at else e)
+    ns = s if s < at else (s - count if s >= at + count else at)
+    ne = e if e < at else (e - count if e >= at + count else at - 1)
+    return (ns, ne) if ne >= ns else None
+
+
+def check_sheet_name(name: str) -> str:
+    clean = " ".join(name.split())
+    if not clean or clean.startswith("'") or clean.endswith("'") or _FORBIDDEN_NAME & set(clean):
+        raise _limit("sheet.invalid_name", "El nombre de la hoja no puede estar vacío ni llevar [ ] : * ? / \\.")
+    return clean[:100]
+
+
+def _dump(value: Any) -> str | None:
+    return None if value is None else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+# --------------------------------------------------------------------------- aplicador
+
+
+class Applier:
+    """Aplica operaciones a un libro bloqueado y acumula la inversa y los cambios para la respuesta."""
+
+    def __init__(self, db: Session, workbook: Workbook) -> None:
+        self.db = db
+        self.wb = workbook
+        self.settings = workbook.settings or {}
+        rows = db.execute(select(WorkbookSheet).where(WorkbookSheet.workbook_id == workbook.id)).scalars().all()
+        self.sheets: dict[uuid.UUID, WorkbookSheet] = {s.id: s for s in rows}
+        self.inverse: list[dict[str, Any]] = []
+        self.changed: dict[tuple[uuid.UUID, int, int], dict[str, Any]] = {}
+        self.refetch: set[uuid.UUID] = set()
+        self.grown: set[uuid.UUID] = set()
+        self.touched = 0
+        self.new_sheet: uuid.UUID | None = None
+
+    # ---- acceso
+
+    def live(self) -> list[WorkbookSheet]:
+        return sorted((s for s in self.sheets.values() if s.deleted_at is None), key=lambda s: s.position)
+
+    def sheet(self, sheet_id: uuid.UUID, allow_deleted: bool = False) -> WorkbookSheet:
+        s = self.sheets.get(sheet_id)
+        if s is None or (s.deleted_at is not None and not allow_deleted):
+            raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+        return s
+
+    def _budget(self, n: int) -> None:
+        self.touched += n
+        if self.touched > MAX_BATCH_CELLS:
+            raise _limit("sheet.batch_too_large", "Demasiadas celdas en un solo cambio.", limit=MAX_BATCH_CELLS)
+
+    def _cells_at(self, sheet: WorkbookSheet, coords: list[tuple[int, int]]) -> dict[tuple[int, int], Any]:
+        if not coords:
+            return {}
+        rows = self.db.execute(
+            text(
+                "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s AND (row, col) IN "
+                "(SELECT * FROM unnest(CAST(:rows AS int[]), CAST(:cols AS int[])))"
+            ),
+            {"s": sheet.id, "rows": [r for r, _ in coords], "cols": [c for _, c in coords]},
+        ).all()
+        return {(x.row, x.col): x for x in rows}
+
+    def _cells_in(self, sheet: WorkbookSheet, rect: Rect, limit: int = MAX_CAPTURE) -> list[Any]:
+        rows = self.db.execute(
+            text(
+                "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+                "AND row BETWEEN :r0 AND :r1 AND col BETWEEN :c0 AND :c1 LIMIT :lim"
+            ),
+            {"s": sheet.id, "r0": rect.r0, "r1": rect.r1, "c0": rect.c0, "c1": rect.c1, "lim": limit + 1},
+        ).all()
+        if len(rows) > limit:
+            raise _limit("sheet.range_too_large", "El rango tiene demasiadas celdas con contenido.", limit=limit)
+        return list(rows)
+
+    def _state(
+        self, r: int, c: int, raw: str | None, style: dict[str, Any] | None, auto: bool = True
+    ) -> dict[str, Any]:
+        raw = raw if raw not in ("",) else None
+        parsed = values.parse_input(raw, decimal=self.settings.get("decimal", "."), dmy=self.settings.get("dmy", True))
+        if auto and parsed.numfmt and not (style and "nf" in style):
+            style = {**(style or {}), "nf": parsed.numfmt}
+        return {"r": r, "c": c, "input": raw, "value": parsed.value, "style": style or None}
+
+    def _write(self, sheet: WorkbookSheet, states: list[dict[str, Any]]) -> None:
+        keep = [s for s in states if s["input"] is not None or s["style"]]
+        drop = [s for s in states if not (s["input"] is not None or s["style"])]
+        if keep:
+            self.db.execute(
+                text(
+                    "INSERT INTO sheet_cells (sheet_id, organization_id, row, col, input, value, style) "
+                    "SELECT :s, :o, t.r, t.c, t.i, CAST(t.v AS jsonb), CAST(t.st AS jsonb) FROM unnest("
+                    "CAST(:rows AS int[]), CAST(:cols AS int[]), CAST(:inputs AS text[]), CAST(:vals AS text[]), "
+                    "CAST(:styles AS text[])) AS t(r, c, i, v, st) "
+                    "ON CONFLICT (sheet_id, row, col) DO UPDATE SET input = EXCLUDED.input, value = EXCLUDED.value, "
+                    "style = EXCLUDED.style"
+                ),
+                {
+                    "s": sheet.id,
+                    "o": sheet.organization_id,
+                    "rows": [s["r"] for s in keep],
+                    "cols": [s["c"] for s in keep],
+                    "inputs": [s["input"] for s in keep],
+                    "vals": [_dump(s["value"]) for s in keep],
+                    "styles": [_dump(s["style"]) for s in keep],
+                },
+            )
+            self.grown.add(sheet.id)
+            self._fit_grid(sheet, max(s["r"] for s in keep), max(s["c"] for s in keep))
+        if drop:
+            self.db.execute(
+                text(
+                    "DELETE FROM sheet_cells WHERE sheet_id = :s AND (row, col) IN "
+                    "(SELECT * FROM unnest(CAST(:rows AS int[]), CAST(:cols AS int[])))"
+                ),
+                {"s": sheet.id, "rows": [s["r"] for s in drop], "cols": [s["c"] for s in drop]},
+            )
+        for s in states:
+            self.changed[(sheet.id, s["r"], s["c"])] = s
+
+    def _fit_grid(self, sheet: WorkbookSheet, max_row: int, max_col: int) -> None:
+        """Como en Google Sheets: escribir o pegar fuera de la cuadrícula la agranda."""
+        if max_row >= sheet.row_count:
+            sheet.row_count = min(MAX_ROWS, max_row + 1)
+        if max_col >= sheet.col_count:
+            sheet.col_count = min(MAX_COLS, max_col + 1)
+
+    @staticmethod
+    def _prev(r: int, c: int, row: Any) -> dict[str, Any]:
+        return {"r": r, "c": c, "input": row.input if row else None, "style": row.style if row else None}
+
+    @staticmethod
+    def meta(sheet: WorkbookSheet) -> dict[str, Any]:
+        return {
+            "row_count": sheet.row_count,
+            "col_count": sheet.col_count,
+            "frozen_rows": sheet.frozen_rows,
+            "frozen_cols": sheet.frozen_cols,
+            "col_widths": dict(sheet.col_widths or {}),
+            "row_heights": dict(sheet.row_heights or {}),
+            "hidden_rows": [list(x) for x in sheet.hidden_rows or []],
+            "hidden_cols": [list(x) for x in sheet.hidden_cols or []],
+            "merges": [list(x) for x in sheet.merges or []],
+        }
+
+    def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
+        return {"type": "sheet_meta", "sheet": str(sheet.id), "meta": self.meta(sheet)}
+
+    def _rect(self, sheet: WorkbookSheet, v: list[int]) -> Rect:
+        try:
+            rect = Rect.from_list(v)
+        except ValueError as e:
+            raise _limit("sheet.invalid_range", str(e)) from e
+        return Rect(rect.r0, rect.c0, min(rect.r1, sheet.row_count - 1), min(rect.c1, sheet.col_count - 1))
+
+    # ---- operaciones
+
+    def apply(self, op: Any) -> None:
+        handler = getattr(self, f"_op_{op.type}", None) or getattr(self, f"_op_{op.type.split('_')[0]}_dims")
+        self.inverse[0:0] = handler(op)
+
+    def _op_set_cells(self, op: SetCells) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        self._budget(len(op.cells))
+        last: dict[tuple[int, int], CellPatch] = {}
+        for p in op.cells:
+            last[(p.r, p.c)] = p if (p.r, p.c) not in last else _merge_patch(last[(p.r, p.c)], p)
+        old = self._cells_at(sheet, list(last))
+        states, prev = [], []
+        for (r, c), p in last.items():
+            before = old.get((r, c))
+            raw = before.input if before else None
+            style = before.style if before else None
+            if "input" in p.model_fields_set:
+                raw = p.input or None
+            if "style" in p.model_fields_set:
+                style = merge_style(style, p.style) if p.style is not None else None
+            states.append(self._state(r, c, raw, style))
+            prev.append(self._prev(r, c, before))
+        self._write(sheet, states)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _op_restore_cells(self, op: RestoreCells) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        self._budget(len(op.cells))
+        coords = list({(c.r, c.c): None for c in op.cells})
+        old = self._cells_at(sheet, coords)
+        prev = [self._prev(r, c, old.get((r, c))) for r, c in coords]
+        self._write(sheet, [self._state(c.r, c.c, c.input, c.style, auto=False) for c in op.cells])
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _op_clear(self, op: Clear) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._rect(sheet, op.range)
+        existing = self._cells_in(sheet, rect)
+        if not existing:
+            return []
+        self._budget(len(existing))
+        prev = [self._prev(x.row, x.col, x) for x in existing]
+        states = []
+        for x in existing:
+            raw = None if op.what in ("all", "contents") else x.input
+            style = None if op.what in ("all", "formats") else x.style
+            states.append(self._state(x.row, x.col, raw, style, auto=False))
+        self._write(sheet, states)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _op_style(self, op: StyleRanges) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rects = [self._rect(sheet, v) for v in op.ranges]
+        area = sum(r.area for r in rects)
+        if area > MAX_STYLE_AREA:
+            raise _limit("sheet.style_area", "Selecciona menos celdas para dar formato.", limit=MAX_STYLE_AREA)
+        self._budget(area)
+        existing: dict[tuple[int, int], Any] = {}
+        for rect in rects:
+            existing.update({(x.row, x.col): x for x in self._cells_in(sheet, rect)})
+        coords = list(dict.fromkeys(rc for rect in rects for rc in rect.cells()))
+        states, prev = [], []
+        for r, c in coords:
+            before = existing.get((r, c))
+            style = merge_style(before.style if before else None, op.patch)
+            states.append(
+                {
+                    "r": r,
+                    "c": c,
+                    "input": before.input if before else None,
+                    "value": before.value if before else None,
+                    "style": style,
+                }
+            )
+            prev.append(self._prev(r, c, before))
+        self._write(sheet, states)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _op_copy(self, op: CopyRange) -> list[dict[str, Any]]:
+        src_sheet, dst_sheet = self.sheet(op.src_sheet), self.sheet(op.sheet)
+        if op.cut and (op.what != "all" or op.fill or op.transpose):
+            raise _limit("sheet.cut_special", "Lo que se corta solo se puede pegar completo.")
+        src = self._rect(src_sheet, op.src)
+        try:
+            sel = Rect.from_list(op.dst)
+        except ValueError as e:
+            raise _limit("sheet.invalid_range", str(e)) from e
+        h, w = (src.cols, src.rows) if op.transpose else (src.rows, src.cols)
+        if op.fill:
+            rows, cols = max(sel.rows, h), max(sel.cols, w)
+        elif op.cut:
+            rows, cols = h, w
+        else:  # como Excel: el patrón se repite solo si la selección es un múltiplo exacto del origen
+            rows = h * (sel.rows // h) if sel.rows % h == 0 else h
+            cols = w * (sel.cols // w) if sel.cols % w == 0 else w
+        if sel.r0 + rows > MAX_ROWS or sel.c0 + cols > MAX_COLS:
+            raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
+        dst = Rect(sel.r0, sel.c0, sel.r0 + rows - 1, sel.c0 + cols - 1)
+        self._budget(dst.area)
+        source = {(x.row - src.r0, x.col - src.c0): x for x in self._cells_in(src_sheet, src)}
+        before = {(x.row, x.col): x for x in self._cells_in(dst_sheet, dst)}
+        decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        states, prev = [], []
+        for r, c in dst.cells():
+            pr, pc = (r - dst.r0) % h, (c - dst.c0) % w
+            x = source.get((pc, pr) if op.transpose else (pr, pc))
+            old = before.get((r, c))
+            if op.what == "all":
+                state = {
+                    "r": r,
+                    "c": c,
+                    "input": x.input if x else None,
+                    "value": x.value if x else None,
+                    "style": x.style if x else None,
+                }
+            elif op.what == "values":
+                raw = values.value_to_input(x.value if x else None, decimal=decimal, dmy=dmy)
+                state = self._state(r, c, raw, old.style if old else None, auto=False)
+            else:
+                state = {
+                    "r": r,
+                    "c": c,
+                    "input": old.input if old else None,
+                    "value": old.value if old else None,
+                    "style": x.style if x else None,
+                }
+            states.append(state)
+            prev.append(self._prev(r, c, old))
+        inverse: list[dict[str, Any]] = []
+        if op.what != "values":
+            inverse += self._copy_merges(op, src_sheet, dst_sheet, src, dst, h, w)
+        if op.cut:
+            moved = [x for x in source.values() if dst_sheet.id != src_sheet.id or not dst.contains(x.row, x.col)]
+            self._budget(len(moved))
+            if moved:
+                inverse.append(
+                    {
+                        "type": "restore_cells",
+                        "sheet": str(src_sheet.id),
+                        "cells": [self._prev(x.row, x.col, x) for x in moved],
+                    }
+                )
+                self._write(src_sheet, [self._state(x.row, x.col, None, None, auto=False) for x in moved])
+        self._write(dst_sheet, states)
+        return [{"type": "restore_cells", "sheet": str(dst_sheet.id), "cells": prev}, *inverse]
+
+    def _copy_merges(
+        self, op: CopyRange, src_sheet: WorkbookSheet, dst_sheet: WorkbookSheet, src: Rect, dst: Rect, h: int, w: int
+    ) -> list[dict[str, Any]]:
+        """Combina en el destino lo combinado en el origen (repitiendo el patrón); al mover, lo quita del origen."""
+        inside = [Rect(*m) for m in src_sheet.merges or [] if src.contains(m[0], m[1]) and src.contains(m[2], m[3])]
+        touches = [m for m in dst_sheet.merges or [] if dst.intersects(Rect(*m))]
+        if not inside and not touches:
+            return []
+        inverse = [self._meta_inverse(dst_sheet)]
+        if op.cut and src_sheet.id != dst_sheet.id and inside:
+            inverse.append(self._meta_inverse(src_sheet))
+        kept = [m for m in dst_sheet.merges or [] if not dst.intersects(Rect(*m))]
+        if op.cut:
+            moved = {tuple(m.to_list()) for m in inside}
+            if src_sheet.id == dst_sheet.id:
+                kept = [m for m in kept if tuple(m) not in moved]
+            else:
+                src_sheet.merges = [m for m in src_sheet.merges or [] if tuple(m) not in moved]
+        added = []
+        for tr in range(0, dst.rows, h):
+            for tc in range(0, dst.cols, w):
+                for m in inside:
+                    a0, b0, a1, b1 = m.r0 - src.r0, m.c0 - src.c0, m.r1 - src.r0, m.c1 - src.c0
+                    if op.transpose:
+                        a0, b0, a1, b1 = b0, a0, b1, a1
+                    r0, c0, r1, c1 = dst.r0 + tr + a0, dst.c0 + tc + b0, dst.r0 + tr + a1, dst.c0 + tc + b1
+                    if r1 <= dst.r1 and c1 <= dst.c1:  # un patrón cortado en el borde no se combina a medias
+                        added.append([r0, c0, r1, c1])
+        dst_sheet.merges = [*kept, *added]
+        self.refetch.add(dst_sheet.id)
+        return inverse
+
+    def _shift_cells(self, sheet: WorkbookSheet, axis: str, start: int, delta: int) -> None:
+        """Mueve las celdas con índice ≥ start en `delta` (en dos pasos para no chocar con la clave primaria)."""
+        sql = _AXIS_SQL[axis]
+        self.db.execute(text(sql["shift"]), {"s": sheet.id, "d": delta, "at": start})
+        self.db.execute(text(sql["unshift"]), {"s": sheet.id})
+
+    def _op_insert_dims(self, op: Dims) -> list[dict[str, Any]]:
+        return self._dims(op, insert=True)
+
+    def _op_delete_dims(self, op: Dims) -> list[dict[str, Any]]:
+        return self._dims(op, insert=False)
+
+    def _dims(self, op: Dims, insert: bool) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        axis = "row" if op.type.endswith("rows") else "col"
+        limit, count_attr = (MAX_ROWS, "row_count") if axis == "row" else (MAX_COLS, "col_count")
+        total = getattr(sheet, count_attr)
+        if op.at > total or (not insert and op.at >= total):
+            raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
+        count = op.count if insert else min(op.count, total - op.at)
+        inverse_meta = self._meta_inverse(sheet)
+        captured: list[dict[str, Any]] = []
+        if insert:
+            used = self.db.execute(text(_AXIS_SQL[axis]["max"]), {"s": sheet.id}).scalar()
+            if used is not None and used + count >= limit:  # como Excel: no se pierden datos al insertar
+                raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
+            self._shift_cells(sheet, axis, op.at, count)
+        else:
+            rect = (
+                Rect(op.at, 0, op.at + count - 1, MAX_COLS - 1)
+                if axis == "row"
+                else Rect(0, op.at, MAX_ROWS - 1, op.at + count - 1)
+            )
+            captured = [self._prev(x.row, x.col, x) for x in self._cells_in(sheet, rect)]
+            self.db.execute(text(_AXIS_SQL[axis]["delete"]), {"s": sheet.id, "a": op.at, "b": op.at + count - 1})
+            self._shift_cells(sheet, axis, op.at + count, -count)
+        sizes_attr, hidden_attr = ("row_heights", "hidden_rows") if axis == "row" else ("col_widths", "hidden_cols")
+        sizes: dict[str, int] = {}
+        for k, v in (getattr(sheet, sizes_attr) or {}).items():
+            n = _shift_index(int(k), op.at, count, insert)
+            if n is not None:
+                sizes[str(n)] = v
+        setattr(sheet, sizes_attr, sizes)
+        hidden = [
+            list(x) for x in (_shift_span(s, e, op.at, count, insert) for s, e in getattr(sheet, hidden_attr)) if x
+        ]
+        setattr(sheet, hidden_attr, hidden)
+        merges = []
+        for r0, c0, r1, c1 in sheet.merges or []:
+            span = (
+                _shift_span(r0, r1, op.at, count, insert)
+                if axis == "row"
+                else _shift_span(c0, c1, op.at, count, insert)
+            )
+            if span is None:
+                continue
+            m = [span[0], c0, span[1], c1] if axis == "row" else [r0, span[0], r1, span[1]]
+            if (m[2] - m[0] + 1) * (m[3] - m[1] + 1) > 1:
+                merges.append(m)
+        sheet.merges = merges
+        frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
+        frozen = getattr(sheet, frozen_attr)
+        if op.at < frozen:
+            setattr(sheet, frozen_attr, frozen + count if insert else max(op.at, frozen - count))
+        setattr(sheet, count_attr, min(limit, total + count) if insert else max(1, total - count))
+        self.refetch.add(sheet.id)
+        if insert:
+            return [{"type": f"delete_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count}, inverse_meta]
+        inverse: list[dict[str, Any]] = [
+            {"type": f"insert_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count}
+        ]
+        if captured:
+            inverse.append({"type": "restore_cells", "sheet": str(sheet.id), "cells": captured})
+        inverse.append(inverse_meta)
+        return inverse
+
+    def _op_resize(self, op: Resize) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        start, end = sorted((op.start, op.end))
+        if end - start >= 20_000:
+            raise _limit("sheet.range_too_large", "Selecciona menos filas o columnas.")
+        inverse = [self._meta_inverse(sheet)]
+        attr = "row_heights" if op.axis == "row" else "col_widths"
+        sizes = dict(getattr(sheet, attr) or {})
+        for i in range(start, end + 1):
+            if op.size is None:
+                sizes.pop(str(i), None)
+            else:
+                sizes[str(i)] = op.size
+        setattr(sheet, attr, sizes)
+        return inverse
+
+    def _op_hide(self, op: Visibility) -> list[dict[str, Any]]:
+        return self._visibility(op, hide=True)
+
+    def _op_unhide(self, op: Visibility) -> list[dict[str, Any]]:
+        return self._visibility(op, hide=False)
+
+    def _visibility(self, op: Visibility, hide: bool) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        start, end = sorted((op.start, op.end))
+        inverse = [self._meta_inverse(sheet)]
+        attr = "hidden_rows" if op.axis == "row" else "hidden_cols"
+        current = [list(x) for x in getattr(sheet, attr) or []]
+        setattr(sheet, attr, _intervals_add(current, start, end) if hide else _intervals_remove(current, start, end))
+        return inverse
+
+    def _op_merge(self, op: MergeOp) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._rect(sheet, op.range)
+        if rect.area < 2:
+            raise _limit("sheet.merge_single", "Selecciona al menos dos celdas para combinar.")
+        if rect.area > MAX_CAPTURE:
+            raise _limit("sheet.range_too_large", "El rango es demasiado grande para combinar.")
+        inverse = [self._meta_inverse(sheet)]
+        others = [x for x in self._cells_in(sheet, rect) if (x.row, x.col) != (rect.r0, rect.c0) and x.input]
+        if others:  # como en Excel, solo se conserva el valor de la celda superior izquierda
+            inverse.insert(
+                0,
+                {
+                    "type": "restore_cells",
+                    "sheet": str(sheet.id),
+                    "cells": [self._prev(x.row, x.col, x) for x in others],
+                },
+            )
+            self._write(sheet, [self._state(x.row, x.col, None, x.style, auto=False) for x in others])
+        keep = [m for m in sheet.merges or [] if not rect.intersects(Rect(*m))]
+        sheet.merges = [*keep, rect.to_list()]
+        return inverse
+
+    def _op_unmerge(self, op: MergeOp) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._rect(sheet, op.range)
+        inverse = [self._meta_inverse(sheet)]
+        sheet.merges = [m for m in sheet.merges or [] if not rect.intersects(Rect(*m))]
+        return inverse
+
+    def _op_freeze(self, op: Freeze) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse = [self._meta_inverse(sheet)]
+        sheet.frozen_rows = min(op.rows, sheet.row_count - 1)
+        sheet.frozen_cols = min(op.cols, sheet.col_count - 1)
+        return inverse
+
+    def _op_grid_size(self, op: GridSize) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse = [self._meta_inverse(sheet)]
+        used = self.db.execute(
+            text("SELECT max(row), max(col) FROM sheet_cells WHERE sheet_id = :s"), {"s": sheet.id}
+        ).one()
+        if op.rows is not None:
+            if used[0] is not None and op.rows <= used[0]:
+                raise _limit("sheet.shrink_data", "Hay datos fuera del nuevo tamaño.")
+            sheet.row_count = op.rows
+        if op.cols is not None:
+            if used[1] is not None and op.cols <= used[1]:
+                raise _limit("sheet.shrink_data", "Hay datos fuera del nuevo tamaño.")
+            sheet.col_count = op.cols
+        return inverse
+
+    def _op_sheet_meta(self, op: SheetMetaSet) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse = [self._meta_inverse(sheet)]
+        for key, value in op.meta.model_dump().items():
+            setattr(sheet, key, value)
+        self.refetch.add(sheet.id)
+        return inverse
+
+    # ---- hojas
+
+    def _unique_name(self, wanted: str, exclude: uuid.UUID | None = None) -> str:
+        taken = {s.name.lower() for s in self.live() if s.id != exclude}
+        if wanted.lower() not in taken:
+            return wanted
+        n = 2
+        while f"{wanted} ({n})".lower() in taken:
+            n += 1
+        return f"{wanted} ({n})"
+
+    def _renumber(self, ordered: list[WorkbookSheet]) -> None:
+        for i, s in enumerate(ordered):
+            s.position = i
+
+    def _op_sheet_add(self, op: SheetAdd) -> list[dict[str, Any]]:
+        live = self.live()
+        if len(live) >= MAX_SHEETS:
+            raise _limit("sheet.too_many", "El libro llegó al máximo de hojas.", limit=MAX_SHEETS)
+        if op.name:
+            name = check_sheet_name(op.name)
+            if name.lower() in {s.name.lower() for s in live}:
+                raise ApiError(409, "sheet.name_taken", "Ya hay una hoja con ese nombre.")
+        else:
+            n = len(live) + 1
+            while f"hoja {n}" in {s.name.lower() for s in live}:
+                n += 1
+            name = f"Hoja {n}"
+        sheet = WorkbookSheet(
+            id=uuid.uuid4(),
+            workbook_id=self.wb.id,
+            organization_id=self.wb.organization_id,
+            position=0,
+            name=name,
+            col_widths={},
+            row_heights={},
+            hidden_rows=[],
+            hidden_cols=[],
+            merges=[],
+        )
+        self.db.add(sheet)
+        self.db.flush()
+        self.sheets[sheet.id] = sheet
+        position = len(live) if op.position is None else min(op.position, len(live))
+        self._renumber([*live[:position], sheet, *live[position:]])
+        self.new_sheet = sheet.id
+        return [{"type": "sheet_delete", "sheet": str(sheet.id)}]
+
+    def _op_sheet_delete(self, op: SheetSimple) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        visible = [s for s in self.live() if not s.hidden and s.id != sheet.id]
+        if not visible:
+            raise _limit("sheet.last", "Un libro necesita al menos una hoja visible.")
+        sheet.deleted_at = datetime.now(UTC)
+        self._renumber([s for s in self.live() if s.id != sheet.id])
+        return [{"type": "sheet_restore", "sheet": str(sheet.id)}]
+
+    def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet, allow_deleted=True)
+        if sheet.deleted_at is None:
+            return []
+        sheet.name = self._unique_name(sheet.name, exclude=sheet.id)
+        position = sheet.position
+        sheet.deleted_at = None
+        live = [s for s in self.live() if s.id != sheet.id]
+        self._renumber([*live[:position], sheet, *live[position:]])
+        return [{"type": "sheet_delete", "sheet": str(sheet.id)}]
+
+    def _op_sheet_rename(self, op: SheetRename) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        name = check_sheet_name(op.name)
+        if name.lower() != sheet.name.lower() and name.lower() in {s.name.lower() for s in self.live()}:
+            raise ApiError(409, "sheet.name_taken", "Ya hay una hoja con ese nombre.")
+        old = sheet.name
+        sheet.name = name
+        return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}]
+
+    def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse: dict[str, Any] = {"type": "sheet_update", "sheet": str(sheet.id)}
+        if "color" in op.model_fields_set:
+            inverse["color"] = sheet.color
+            sheet.color = op.color
+        if "hidden" in op.model_fields_set and op.hidden is not None:
+            if op.hidden and not [s for s in self.live() if not s.hidden and s.id != sheet.id]:
+                raise _limit("sheet.last", "Un libro necesita al menos una hoja visible.")
+            inverse["hidden"] = sheet.hidden
+            sheet.hidden = op.hidden
+        return [inverse]
+
+    def _op_sheet_move(self, op: SheetMove) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        live = self.live()
+        old = live.index(sheet)
+        rest = [s for s in live if s.id != sheet.id]
+        position = min(op.position, len(rest))
+        self._renumber([*rest[:position], sheet, *rest[position:]])
+        return [{"type": "sheet_move", "sheet": str(sheet.id), "position": old}]
+
+    def _op_sheet_duplicate(self, op: SheetDuplicate) -> list[dict[str, Any]]:
+        source = self.sheet(op.sheet)
+        live = self.live()
+        if len(live) >= MAX_SHEETS:
+            raise _limit("sheet.too_many", "El libro llegó al máximo de hojas.", limit=MAX_SHEETS)
+        name = check_sheet_name(op.name) if op.name else f"Copia de {source.name}"[:100]
+        if op.name and name.lower() in {s.name.lower() for s in live}:
+            raise ApiError(409, "sheet.name_taken", "Ya hay una hoja con ese nombre.")
+        copy = WorkbookSheet(
+            id=uuid.uuid4(),
+            workbook_id=self.wb.id,
+            organization_id=self.wb.organization_id,
+            position=0,
+            name=self._unique_name(name),
+            color=source.color,
+            hidden=False,
+            **self.meta(source),
+        )
+        self.db.add(copy)
+        self.db.flush()
+        self.db.execute(
+            text(
+                "INSERT INTO sheet_cells (sheet_id, organization_id, row, col, input, value, style) "
+                "SELECT :new, organization_id, row, col, input, value, style FROM sheet_cells WHERE sheet_id = :old"
+            ),
+            {"new": copy.id, "old": source.id},
+        )
+        self.sheets[copy.id] = copy
+        index = live.index(source) + 1
+        self._renumber([*live[:index], copy, *live[index:]])
+        self.new_sheet = copy.id
+        self.refetch.add(copy.id)
+        return [{"type": "sheet_delete", "sheet": str(copy.id)}]
+
+    def check_limits(self) -> None:
+        for sheet_id in self.grown:
+            n = self.db.execute(text("SELECT count(*) FROM sheet_cells WHERE sheet_id = :s"), {"s": sheet_id}).scalar()
+            if n and n > MAX_SHEET_CELLS:
+                raise _limit(
+                    "sheet.too_many_cells",
+                    "La hoja llegó al máximo de celdas. Para datos más grandes usa el módulo de Datos.",
+                    limit=MAX_SHEET_CELLS,
+                )
+
+
+def _merge_patch(a: CellPatch, b: CellPatch) -> CellPatch:
+    """Dos cambios a la misma celda en una operación: gana el último en cada campo."""
+    data = {k: getattr(a, k) for k in a.model_fields_set} | {k: getattr(b, k) for k in b.model_fields_set}
+    merged = CellPatch.model_construct(**data)
+    merged.__pydantic_fields_set__ = set(data)
+    return merged
+
+
+def batch_kind(ops: list[Any]) -> str:
+    types = {op.type for op in ops}
+    if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
+        return "structure"
+    if any(t.startswith("sheet_") for t in types):
+        return "sheets"
+    if types <= {"style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
+        return "format"
+    return "cells"

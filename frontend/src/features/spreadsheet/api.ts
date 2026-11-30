@@ -1,0 +1,21 @@
+import { api } from '../../lib/api';
+import type { Cell, HistoryEntry, Op, OpsResult, Rect, Workbook, WorkbookSettings, WorkbookSummary } from './model/types';
+
+const base = '/workbooks';
+
+export const sheetsApi = {
+  list: (trash = false) => api<WorkbookSummary[]>(`${base}${trash ? '?trash=true' : ''}`),
+  create: (name?: string) => api<Workbook>(base, { method: 'POST', body: { name } }),
+  get: (id: string) => api<Workbook>(`${base}/${id}`),
+  update: (id: string, body: { name?: string; settings?: Partial<WorkbookSettings> }) => api<Workbook>(`${base}/${id}`, { method: 'PATCH', body }),
+  duplicate: (id: string, name?: string) => api<Workbook>(`${base}/${id}/duplicate`, { method: 'POST', body: { name } }),
+  trash: (id: string) => api<void>(`${base}/${id}`, { method: 'DELETE' }),
+  purge: (id: string) => api<void>(`${base}/${id}?permanent=true`, { method: 'DELETE' }),
+  restore: (id: string) => api<Workbook>(`${base}/${id}/restore`, { method: 'POST' }),
+  cells: (id: string, sheet: string, r: Rect, signal?: AbortSignal) =>
+    api<{ revision: number; cells: Cell[]; used: [number, number] | null; truncated: boolean }>(
+      `${base}/${id}/sheets/${sheet}/cells?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}`, { signal }),
+  ops: (id: string, ops: Op[], baseRevision: number, kind: 'edit' | 'undo' | 'redo' = 'edit') =>
+    api<OpsResult>(`${base}/${id}/ops`, { method: 'POST', body: { ops, base_revision: baseRevision, kind } }),
+  history: (id: string) => api<HistoryEntry[]>(`${base}/${id}/history`),
+};

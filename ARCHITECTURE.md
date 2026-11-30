@@ -220,6 +220,12 @@ OBSERVAR (importación, finanzas, inventario, clientes, perfil)
   Sin base de grafos: las relaciones del modelo son pocas y estables; se representan en código (`RELATIONS`).
 - La IA interpreta y explica; las cifras siempre salen de cálculos deterministas.
 
+### REQUIEM Spreadsheet (`app/sheets/`, `features/spreadsheet/`)
+Libros → hojas → celdas dispersas (`sheet_cells`, solo lo que tiene contenido o formato) con RLS. Todo cambio es un
+lote de operaciones validado que se aplica en una transacción y devuelve su inversa (deshacer = aplicar la inversa);
+cada lote sube la revisión del libro y queda en `workbook_ops`. La interfaz pide solo los bloques visibles (100×26)
+y dibuja una cuadrícula virtualizada. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.
 En producción, el CDN/proxy debe enrutar `/api` al backend del mismo dominio. `AuthProvider` carga `/api/auth/me`

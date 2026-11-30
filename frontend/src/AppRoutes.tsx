@@ -27,6 +27,8 @@ import { HelpPage, PlatformPage } from './features/help/HelpPage';
 import { RealityPage } from './features/reality/RealityPage';
 import { SimulationPage, SimulationsPage } from './features/reality/SimulationPages';
 import { PlanPage, PlansPage } from './features/reality/PlanPages';
+import { WorkbookRoute } from './features/spreadsheet/WorkbookPage';
+import { WorkbooksPage } from './features/spreadsheet/WorkbooksPage';
 
 export function AppRoutes() {
   return (
@@ -46,6 +48,8 @@ export function AppRoutes() {
         <Route path="data" element={<DataPage />} />
         <Route path="data/import/:uploadId" element={<ImportReviewPage />} />
         <Route path="data/:datasetId" element={<DatasetPage />} />
+        <Route path="sheets" element={<WorkbooksPage />} />
+        <Route path="sheets/:id" element={<WorkbookRoute />} />
         <Route path="assistant" element={<AssistantPage />} />
         <Route path="reality" element={<RealityPage />} />
         <Route path="simulations" element={<SimulationsPage />} />

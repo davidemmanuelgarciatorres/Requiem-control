@@ -8,6 +8,7 @@ import './styles/components.css';
 import './styles/layout.css';
 import './styles/dashboard.css';
 import './styles/pages.css';
+import './styles/spreadsheet.css';
 import { App } from './App';
 
 const root = document.getElementById('root');

@@ -1,0 +1,97 @@
+/**
+ * Inventario de menús de REQUIEM Spreadsheet (documento maestro, sección 4). Cada opción declara la fase en la que
+ * funciona: `phase: 1` está disponible hoy (y DEBE tener su comando, lo verifica una prueba); el resto se muestra
+ * desactivado con «Fase N», sin aparentar que funciona.
+ */
+
+export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'format', 'tools', 'extensions', 'help'] as const;
+export type MenuId = (typeof MENU_IDS)[number];
+export type MenuItem = { id: string; phase: number; shortcut?: string } | { sep: true };
+
+const sep = { sep: true } as const;
+const at = (phase: number, ...ids: string[]): MenuItem[] => ids.map((id) => ({ id, phase }));
+
+export const MENUS: Record<MenuId, MenuItem[]> = {
+  file: [
+    ...at(1, 'new', 'open', 'recent'), ...at(3, 'import'), sep,
+    { id: 'save', phase: 1, shortcut: 'Ctrl+S' }, ...at(1, 'saveAs', 'saveCopy', 'rename'), ...at(3, 'export', 'download'), sep,
+    ...at(11, 'share', 'publish'), ...at(3, 'print', 'printPreview'), sep,
+    ...at(1, 'info', 'history'), ...at(11, 'versions', 'protect', 'inspect'), sep,
+    ...at(1, 'settings', 'trash', 'account', 'helpLink', 'exit'),
+  ],
+  home: [
+    { id: 'cut', phase: 1, shortcut: 'Ctrl+X' }, { id: 'copy', phase: 1, shortcut: 'Ctrl+C' }, { id: 'paste', phase: 1, shortcut: 'Ctrl+V' },
+    ...at(1, 'pasteValues', 'pasteFormats', 'pasteTransposed', 'formatPainter'), sep,
+    { id: 'bold', phase: 1, shortcut: 'Ctrl+B' }, { id: 'italic', phase: 1, shortcut: 'Ctrl+I' }, { id: 'underline', phase: 1, shortcut: 'Ctrl+U' },
+    ...at(1, 'doubleUnderline', 'strike'), ...at(4, 'subscript', 'superscript'), sep,
+    ...at(1, 'alignLeft', 'alignCenter', 'alignRight', 'alignTop', 'alignMiddle', 'alignBottom', 'wrap'), ...at(4, 'orientation', 'shrink'),
+    ...at(1, 'indentMore', 'indentLess', 'merge', 'unmerge'), sep,
+    ...at(1, 'decimalsMore', 'decimalsLess'), ...at(4, 'cellStyles', 'conditionalFormat', 'formatAsTable'), sep,
+    ...at(4, 'insertCells'), ...at(1, 'insertRowAbove', 'insertRowBelow', 'insertColLeft', 'insertColRight'), ...at(4, 'deleteCells'),
+    ...at(1, 'deleteRows', 'deleteCols', 'rowHeight', 'colWidth', 'hideRows', 'unhideRows', 'hideCols', 'unhideCols'), sep,
+    ...at(2, 'autosum'), ...at(5, 'flashFill'), ...at(4, 'find', 'replace', 'sort', 'filter'),
+    { id: 'fillDown', phase: 1, shortcut: 'Ctrl+D' }, { id: 'fillRight', phase: 1, shortcut: 'Ctrl+R' },
+    { id: 'goTo', phase: 1, shortcut: 'Ctrl+G' }, ...at(4, 'goToSpecial', 'selectObjects'), sep,
+    ...at(1, 'clearAll', 'clearContents', 'clearFormats'),
+  ],
+  insert: [
+    ...at(1, 'insertSheet', 'insertRowAbove', 'insertColLeft'), sep,
+    ...at(4, 'table', 'pivotTable', 'chart', 'pivotChart'), sep,
+    ...at(4, 'image', 'imageInCell', 'imageOverCells', 'shapes', 'icons', 'drawing', 'diagram', 'textBox'), sep,
+    ...at(2, 'link'), ...at(11, 'comment', 'note'), ...at(4, 'checkbox', 'dropdown'), sep,
+    ...at(2, 'function', 'namedFunction'), ...at(10, 'form'), ...at(4, 'symbol', 'equation'), ...at(3, 'header', 'footer'),
+    ...at(8, 'smartChips'), ...at(10, 'interactive'),
+  ],
+  layout: [
+    ...at(4, 'themes', 'colors', 'fonts', 'effects'), sep,
+    ...at(3, 'margins', 'pageOrientation', 'paperSize', 'printArea', 'pageBreaks', 'scale', 'fitToPage'), ...at(4, 'background'), sep,
+    ...at(1, 'gridlines', 'headings'), sep,
+    ...at(4, 'alignObjects', 'groupObjects', 'ungroupObjects', 'selectionPane'),
+  ],
+  formulas: [
+    ...at(2, 'insertFunction', 'functionLibrary', 'recentFunctions'), sep,
+    ...at(2, 'fnFinancial', 'fnLogical', 'fnText', 'fnDate', 'fnLookup', 'fnMath', 'fnStats', 'fnEngineering', 'fnInfo', 'fnDatabase'), sep,
+    ...at(2, 'nameManager', 'defineName', 'refAbsolute', 'refRelative', 'refMixed'), sep,
+    ...at(2, 'tracePrecedents', 'traceDependents', 'evaluate', 'errorCheck', 'showFormulas', 'watchWindow'), sep,
+    ...at(2, 'calcNow', 'calcSheet', 'calcAuto', 'calcManual'),
+  ],
+  data: [
+    ...at(3, 'getData', 'importData'), ...at(5, 'transform', 'refresh'), sep,
+    ...at(4, 'sort', 'filter', 'advancedFilter', 'filterViews', 'slicers', 'validation', 'dropdown'), sep,
+    ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), ...at(4, 'group', 'ungroup', 'subtotals'), sep,
+    ...at(8, 'relations', 'connections', 'queries', 'dataModel'), sep,
+    ...at(9, 'whatIf', 'goalSeek', 'scenarios', 'dataTables', 'forecast'), ...at(5, 'columnStats', 'autoClean'),
+  ],
+  review: [
+    ...at(6, 'spelling', 'dictionary', 'synonyms'), ...at(4, 'accessibility'), sep,
+    ...at(11, 'comment', 'replies', 'mentions', 'note', 'resolveComments'), sep,
+    ...at(11, 'protectSheet', 'protectBook', 'permissions'), ...at(1, 'history'), ...at(11, 'inspect'),
+  ],
+  view: [
+    ...at(3, 'normalView', 'printView', 'pageBreakPreview'), ...at(4, 'customViews'), sep,
+    ...at(1, 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen'), sep,
+    ...at(1, 'formulaBar', 'gridlines', 'headings'), ...at(2, 'showFormulas'), ...at(11, 'showNotes', 'showComments'), sep,
+    ...at(1, 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze'), ...at(4, 'split'), sep,
+    ...at(1, 'newWindow'), ...at(11, 'arrangeWindows'),
+  ],
+  automate: [
+    ...at(10, 'createMacro', 'recordMacro', 'runMacro', 'editMacro', 'deleteMacro', 'assignMacro'), sep,
+    ...at(10, 'createScript', 'runScript', 'manageScripts'), sep,
+    ...at(10, 'createAutomation', 'scheduleAutomation', 'triggers', 'conditions', 'actions'),
+  ],
+  developer: [
+    ...at(10, 'scriptEditor', 'codeEditor', 'macroManager'), sep,
+    ...at(10, 'formControls', 'buttons', 'checkboxControl', 'optionButtons', 'comboBoxes', 'listBoxes', 'scrollBars', 'spinners', 'labels', 'textBoxes'), sep,
+    ...at(10, 'properties', 'events', 'debug', 'logs'), ...at(3, 'xmlImport', 'xmlExport'), ...at(10, 'addins'),
+  ],
+  format: [
+    ...at(4, 'themes'), ...at(1, 'numberFormat', 'bold', 'italic', 'underline', 'strike', 'alignLeft', 'alignCenter', 'alignRight', 'wrap'),
+    ...at(4, 'orientation'), ...at(1, 'merge', 'unmerge'), ...at(4, 'conditionalFormat', 'alternatingColors'), ...at(1, 'clearFormats'),
+  ],
+  tools: [...at(6, 'spelling'), ...at(11, 'notifications', 'protectSheet'), ...at(4, 'accessibility'), ...at(1, 'settings')],
+  extensions: [...at(10, 'addins', 'runMacro', 'manageScripts')],
+  help: [...at(1, 'helpLink', 'shortcuts'), ...at(2, 'functionList'), ...at(1, 'reportProblem')],
+};
+
+/** Ids de comandos que la Fase 1 debe implementar (los de `phase: 1` en cualquier menú). */
+export const PHASE1_COMMANDS: string[] = [...new Set(Object.values(MENUS).flat().filter((i): i is { id: string; phase: number } => 'id' in i && i.phase === 1).map((i) => i.id))];

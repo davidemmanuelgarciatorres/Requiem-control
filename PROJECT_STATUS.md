@@ -1,8 +1,18 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-11-29 · Estado: **código listo para lanzamiento; revisión de seguridad y prueba de carga hechas; falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-11-30 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fase 1 de 11 terminada); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
+
+### REQUIEM Spreadsheet — Fase 1: núcleo (detalle y registro de funciones en SPREADSHEET.md)
+| Funcionalidad | Cómo se verificó |
+|---|---|
+| Libros con papelera, hojas (agregar, renombrar, duplicar, mover, ocultar, color, eliminar), celdas dispersas en PostgreSQL con RLS; la hoja nunca se baja completa (bloques visibles) | pytest (incluye aislamiento entre organizaciones y Observador sin edición) + e2e escritorio y Pixel 7 |
+| Escribir como en Excel: números, moneda, %, fechas, horas, lógicos y errores con formato automático; fórmulas guardadas y marcadas como pendientes (se calculan en la Fase 2) | pytest + unitarias + e2e |
+| Formato completo de celda, bordes, combinar, insertar/eliminar/ocultar/redimensionar filas y columnas, inmovilizar, deshacer/rehacer exactos, historial por revisión, conflictos entre ventanas | pytest + unitarias + e2e |
+| Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets; pegado especial; pincel de formato; rellenar | pytest + unitarias + e2e (teclado real) |
+| 14 menús con 287 entradas (algunas se repiten en varios menús): 92 disponibles (7 de ellas parciales) y 195 marcadas «Próximamente» y desactivadas; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
+
 
 ### Business Reality Engine
 | Funcionalidad | Cómo se verificó |
@@ -199,13 +209,13 @@ Shell responsivo, búsqueda de módulos, idiomas es/en, panel con onboarding y d
 - Sincronización con Google Sheets: hecha y probada con Google simulado; falta probarla con tus credenciales reales.
 - Facturas CFDI: abrir cuenta en Facturapi, subir tu CSD, ensayar con la llave de prueba y confirmar con tu contador la clave de producto y el IVA (ver DEPLOYMENT.md §4.a).
 
-## Resultados de la última ejecución
+## Resultados de la última ejecución (2026-11-30)
 ```
 backend:  ruff + mypy (strict)  → sin problemas · bandit: 0 medios/altos · pip-audit: 0 vulnerabilidades
-          pytest                → 240 aprobadas (PostgreSQL 16 real; correo, Google, Stripe, Facturapi e IA simulados)
+          pytest                → 259 aprobadas (PostgreSQL 16 real; correo, Google, Stripe, Facturapi e IA simulados)
 frontend: lint + typecheck      → 0 problemas · npm audit: 0 vulnerabilidades
-          npm run test          → 120 aprobadas
-          npm run e2e           → 117 aprobadas, 1 omitida a propósito (escritorio y Pixel 7, incluye auditoría axe)
+          npm run test          → 145 aprobadas
+          npm run e2e           → 121 aprobadas, 1 omitida a propósito (escritorio y Pixel 7, incluye auditoría axe y la hoja de cálculo)
 carga:    2 procesos, 50 personas sin pausa → 133 peticiones/s, 0 errores (detalle en SECURITY.md)
 docker:   docker-compose.prod.yml probado de punta a punta; respaldo y restauración probados; nginx validado
 ```

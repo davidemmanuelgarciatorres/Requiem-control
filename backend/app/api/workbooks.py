@@ -1,0 +1,151 @@
+"""API de REQUIEM Spreadsheet: libros, hojas, celdas por ventana visible, operaciones e historial.
+
+Leer requiere `data.read`; cambiar requiere `data.write` (como el resto de los datos del negocio). Todo queda
+aislado por organización (RLS) y cada cambio se registra en el historial del libro.
+"""
+
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from app.api.deps import AuthContext, require_permission
+from app.db import get_db
+from app.errors import ApiError
+from app.sheets import service
+from app.sheets.ops import OpsIn
+from app.sheets.refs import Rect
+
+router = APIRouter(prefix="/api/workbooks", tags=["spreadsheet"])
+
+
+class SettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    locale: Literal["es-MX", "es-ES", "en-US"] | None = None
+    decimal: Literal[".", ","] | None = None
+    dmy: bool | None = None
+    timezone: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z_]+(/[A-Za-z_+-]+)*$")
+    calc: Literal["auto", "manual"] | None = None
+
+
+class WorkbookIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, max_length=160)
+
+
+class WorkbookPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, max_length=160)
+    settings: SettingsIn | None = None
+
+
+@router.get("")
+def list_workbooks(
+    trash: bool = False, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+) -> list[dict[str, Any]]:
+    return service.list_workbooks(db, ctx.require_org().id, trash=trash)
+
+
+@router.post("", status_code=201)
+def create_workbook(
+    body: WorkbookIn, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    wb = service.create(db, ctx.require_org().id, ctx.user.id, body.name)
+    return service.workbook_out(db, wb)
+
+
+@router.get("/{workbook_id}")
+def get_workbook(
+    workbook_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return service.workbook_out(db, service.get(db, ctx.require_org().id, workbook_id))
+
+
+@router.patch("/{workbook_id}")
+def update_workbook(
+    workbook_id: UUID,
+    body: WorkbookPatch,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
+    settings = body.settings.model_dump(exclude_none=True) if body.settings else None
+    service.update(db, wb, ctx.user.id, body.name, settings)
+    return service.workbook_out(db, wb)
+
+
+@router.post("/{workbook_id}/duplicate", status_code=201)
+def duplicate_workbook(
+    workbook_id: UUID,
+    body: WorkbookIn,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    return service.workbook_out(db, service.duplicate(db, wb, ctx.user.id, body.name))
+
+
+@router.delete("/{workbook_id}", status_code=204)
+def delete_workbook(
+    workbook_id: UUID,
+    permanent: bool = False,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db),
+) -> None:
+    """Primero va a la papelera; `permanent=true` borra uno que ya está en la papelera."""
+    org = ctx.require_org()
+    if permanent:
+        service.purge(db, service.get(db, org.id, workbook_id, trashed=True), ctx.user.id)
+    else:
+        service.trash(db, service.get(db, org.id, workbook_id, lock=True), ctx.user.id)
+
+
+@router.post("/{workbook_id}/restore")
+def restore_workbook(
+    workbook_id: UUID, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    wb = service.get(db, ctx.require_org().id, workbook_id, trashed=True, lock=True)
+    service.restore(db, wb, ctx.user.id)
+    return service.workbook_out(db, wb)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/cells")
+def read_cells(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r0: int = Query(ge=0),
+    c0: int = Query(ge=0),
+    r1: int = Query(ge=0),
+    c1: int = Query(ge=0),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    try:
+        rect = Rect.of(r0, c0, r1, c1)
+    except ValueError as e:
+        raise ApiError(422, "sheet.invalid_range", str(e)) from e
+    return service.read_cells(db, wb, sheet_id, rect)
+
+
+@router.post("/{workbook_id}/ops")
+def apply_ops(
+    workbook_id: UUID,
+    body: OpsIn,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
+    return service.apply(db, wb, ctx.user.id, body)
+
+
+@router.get("/{workbook_id}/history")
+def history(
+    workbook_id: UUID,
+    limit: int = Query(default=50, ge=1, le=200),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return service.history(db, service.get(db, ctx.require_org().id, workbook_id), limit)

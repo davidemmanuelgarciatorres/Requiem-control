@@ -1,0 +1,635 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { CircleAlert, FileSpreadsheet, X } from 'lucide-react';
+import { useAuth } from '../../app/auth';
+import { usePreferences } from '../../app/preferences';
+import { ErrorState, Skeleton } from '../../components/ui/States';
+import { ApiError } from '../../lib/api';
+import { interpolate } from '../../lib/format';
+import { errorMessage } from '../auth/errors';
+import { PageHeader } from '../modules/PageHeader';
+import { sheetsApi } from './api';
+import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
+import { phase1Handlers, type CommandContext } from './commands';
+import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
+import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
+import { axes, DEFAULT_ROW_HEIGHT } from './layout';
+import { a1, area, contains, key, parseRange, rectLabel, toList } from './model/a1';
+import { formatValue } from './model/numfmt';
+import { MAX_COPY, optimisticStyle } from './model/paste';
+import type { Cell, CellStyle, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
+import { useClipboard } from './useClipboard';
+import { blockCount, useWorkbook } from './useWorkbook';
+
+type DialogState =
+  | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
+  | { kind: 'confirm'; message: string; onOk: () => void }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' }
+  | null;
+type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
+
+const single = (p: Pos): Selection => ({ active: p, anchor: p, focus: p });
+const fromRect = (r: Rect): Selection => ({ active: { r: r.r0, c: r.c0 }, anchor: { r: r.r0, c: r.c0 }, focus: { r: r.r1, c: r.c1 } });
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+const BORDER = { s: 'thin', c: '#8590A3' } as const;
+
+// ---- medir texto (ajuste automático de ancho y alto)
+
+let canvas: HTMLCanvasElement | null = null;
+function context2d(): CanvasRenderingContext2D | null {
+  try {
+    canvas ??= document.createElement('canvas');
+    return canvas.getContext('2d');
+  } catch {
+    return null; // sin canvas (por ejemplo en pruebas): se estima por número de caracteres
+  }
+}
+function textWidth(text: string, s: CellStyle | null): number {
+  const ctx = context2d();
+  const px = (s?.fs ?? 10) * (4 / 3);
+  if (!ctx) return text.length * px * 0.55;
+  ctx.font = `${s?.i ? 'italic ' : ''}${s?.b ? 700 : 400} ${px}px ${s?.ff ? `'${s.ff}', ` : ''}Inter, system-ui, sans-serif`;
+  return ctx.measureText(text).width;
+}
+const neededWidth = (text: string, s: CellStyle | null) => Math.max(...text.split('\n').map((l) => textWidth(l, s))) + 14 + (s?.ind ?? 0) * 12;
+function neededHeight(text: string, s: CellStyle | null, width: number) {
+  const line = Math.ceil((s?.fs ?? 10) * (4 / 3) * 1.35);
+  let lines = 0;
+  for (const part of text.split('\n')) lines += s?.wr ? Math.max(1, Math.ceil(textWidth(part, s) / Math.max(10, width - 10))) : 1;
+  return lines * line + 8;
+}
+
+/** Ruta /sheets/:id. La clave reinicia el estado al abrir otro libro (deshacer, portapapeles y selección son de cada libro). */
+export function WorkbookRoute() {
+  const { id = '' } = useParams();
+  return <WorkbookPage key={id} id={id} />;
+}
+
+function WorkbookPage({ id }: { id: string }) {
+  const { t } = usePreferences();
+  const s = t.sheets;
+  const { can } = useAuth();
+  const navigate = useNavigate();
+  const wbs = useWorkbook(id);
+  const { wb, sheets, send, ensure, isLoaded, loadedCells, epoch, version } = wbs;
+  const cellOf = wbs.getCell;
+  const readOnly = !can('data.write');
+  // Hoja activa y su selección (la de cada hoja se recuerda al cambiar de pestaña).
+  const [cur, setCur] = useState<{ sheet: string | null; sel: Selection }>({ sheet: null, sel: single({ r: 0, c: 0 }) });
+  const [saved, setSaved] = useState<Record<string, Selection>>({});
+  const [editing, setEditing] = useState<Editing>(null);
+  const [zoom, setZoom] = useState(1);
+  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true });
+  const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
+  const [dialog, setDialog] = useState<DialogState>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const appRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const notify = useCallback((m: string) => setToast(m), []);
+  useEffect(() => {
+    if (!toast) return;
+    const h = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(h);
+  }, [toast]);
+
+  const visible = useMemo(() => sheets.filter((x) => !x.hidden), [sheets]);
+  // Si la hoja activa desaparece (se eliminó, se ocultó o se deshizo su creación), se muestra otra visible.
+  const sheet: SheetMeta | undefined = sheets.find((x) => x.id === cur.sheet && !x.hidden) ?? visible[0];
+  const sheetId = sheet?.id ?? '';
+  const rows = sheet?.row_count ?? 1;
+  const cols = sheet?.col_count ?? 1;
+  const selection = useMemo(() => {
+    const raw = cur.sheet === sheetId ? cur.sel : saved[sheetId] ?? single({ r: 0, c: 0 });
+    // La selección nunca queda fuera de la hoja (por ejemplo, después de eliminar filas).
+    const fix = (p: Pos) => ({ r: Math.min(p.r, rows - 1), c: Math.min(p.c, cols - 1) });
+    return { active: fix(raw.active), anchor: fix(raw.anchor), focus: fix(raw.focus) };
+  }, [cur, saved, sheetId, rows, cols]);
+  const setSelection = useCallback((sel: Selection) => setCur({ sheet: sheetId, sel }), [sheetId]);
+
+  const rect = useMemo(() => selRect(selection), [selection]);
+  const active = selection.active;
+  const getCell = useCallback((r: number, c: number) => cellOf(sheetId, r, c), [cellOf, sheetId]);
+  const mergeAt = useCallback(
+    (p: Pos): Rect | undefined => {
+      for (const m of sheet?.merges ?? []) if (p.r >= m[0] && p.r <= m[2] && p.c >= m[1] && p.c <= m[3]) return { r0: m[0], c0: m[1], r1: m[2], c1: m[3] };
+      return undefined;
+    },
+    [sheet],
+  );
+  const activeMerge = mergeAt(active);
+  const target = activeMerge ? { r: activeMerge.r0, c: activeMerge.c0 } : active;
+  const activeCell = sheet ? getCell(target.r, target.c) : undefined;
+  const gridEl = () => boxRef.current?.querySelector<HTMLElement>('[role=grid]') ?? null;
+  const focusGrid = () => requestAnimationFrame(() => gridEl()?.focus({ preventScroll: true }));
+
+  // ---- escribir en celdas
+
+  const moveAfter = useCallback(
+    (sel: Selection, move: Move) => {
+      if (move === 'none' || !sheet) return;
+      const ax = axes(sheet, 1);
+      const r = selRect(sel);
+      const m = mergeAt(sel.active);
+      const isMergeOnly = !!m && m.r0 === r.r0 && m.c0 === r.c0 && m.r1 === r.r1 && m.c1 === r.c1;
+      if (area(r) > 1 && !isMergeOnly) {
+        // Dentro de un rango seleccionado, Enter y Tab recorren sus celdas sin perder la selección (como Excel).
+        let { r: row, c: col } = sel.active;
+        if (move === 'down' || move === 'up') {
+          row += move === 'down' ? 1 : -1;
+          if (row > r.r1) [row, col] = [r.r0, col + 1 > r.c1 ? r.c0 : col + 1];
+          if (row < r.r0) [row, col] = [r.r1, col - 1 < r.c0 ? r.c1 : col - 1];
+        } else {
+          col += move === 'right' ? 1 : -1;
+          if (col > r.c1) [row, col] = [row + 1 > r.r1 ? r.r0 : row + 1, r.c0];
+          if (col < r.c0) [row, col] = [row - 1 < r.r0 ? r.r1 : row - 1, r.c1];
+        }
+        setSelection({ ...sel, active: { r: row, c: col } });
+        return;
+      }
+      let { r: row, c: col } = sel.active;
+      if (move === 'down') row = ax.rows.step(m ? m.r1 : row, 1);
+      if (move === 'up') row = ax.rows.step(m ? m.r0 : row, -1);
+      if (move === 'right') col = ax.cols.step(m ? m.c1 : col, 1);
+      if (move === 'left') col = ax.cols.step(m ? m.c0 : col, -1);
+      const next = mergeAt({ r: row, c: col });
+      setSelection(next ? fromRect(next) : single({ r: row, c: col }));
+    },
+    [sheet, mergeAt, setSelection],
+  );
+
+  const commit = useCallback(
+    (move: Move) => {
+      const ed = editing;
+      if (!ed || !sheet) return;
+      const sel = selection;
+      const m = mergeAt(sel.active);
+      const at = m ? { r: m.r0, c: m.c0 } : sel.active;
+      const prev = cellOf(sheet.id, at.r, at.c);
+      setEditing(null);
+      if ((prev?.i ?? '') !== ed.value) {
+        const cell: Cell = { r: at.r, c: at.c, i: ed.value === '' ? null : ed.value, v: null, s: prev?.s ?? null };
+        void send([{ type: 'set_cells', sheet: sheet.id, cells: [{ r: at.r, c: at.c, input: ed.value }] }], 'edit', { sheet: sheet.id, cells: [cell] });
+      }
+      moveAfter(sel, move);
+    },
+    [editing, sheet, selection, mergeAt, cellOf, send, moveAfter],
+  );
+
+  const applyStyle = useCallback(
+    (patch: StylePatch) => {
+      if (!sheet || readOnly) return;
+      const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc));
+      void send([{ type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch }], 'edit', cells && { sheet: sheet.id, cells });
+    },
+    [sheet, readOnly, rect, cellOf, send],
+  );
+
+  const borders = (kind: BorderKind) => {
+    if (!sheet || readOnly) return;
+    const r = rect;
+    const ops: Op[] = [];
+    const style = (rr: Rect, patch: StylePatch) => ops.push({ type: 'style', sheet: sheet.id, ranges: [toList(rr)], patch });
+    if (kind === 'all') style(r, { bt: BORDER, bb: BORDER, bl: BORDER, br: BORDER });
+    else if (kind === 'none') style(r, { bt: null, bb: null, bl: null, br: null });
+    else if (kind === 'top') style({ ...r, r1: r.r0 }, { bt: BORDER });
+    else if (kind === 'bottom') style({ ...r, r0: r.r1 }, { bb: BORDER });
+    else {
+      style({ ...r, r1: r.r0 }, { bt: BORDER });
+      style({ ...r, r0: r.r1 }, { bb: BORDER });
+      style({ ...r, c1: r.c0 }, { bl: BORDER });
+      style({ ...r, c0: r.c1 }, { br: BORDER });
+    }
+    void send(ops);
+  };
+
+  const fill = (dir: 'down' | 'right') => {
+    if (!sheet || readOnly) return;
+    const r = rect;
+    let src: Rect;
+    let dst: Rect;
+    if (dir === 'down') {
+      if (r.r0 === r.r1) {
+        if (r.r0 === 0) return;
+        [src, dst] = [{ ...r, r0: r.r0 - 1, r1: r.r0 - 1 }, r];
+      } else [src, dst] = [{ ...r, r1: r.r0 }, { ...r, r0: r.r0 + 1 }];
+    } else if (r.c0 === r.c1) {
+      if (r.c0 === 0) return;
+      [src, dst] = [{ ...r, c0: r.c0 - 1, c1: r.c0 - 1 }, r];
+    } else [src, dst] = [{ ...r, c1: r.c0 }, { ...r, c0: r.c0 + 1 }];
+    if (area(dst) > MAX_COPY) return notify(s.errors['sheet.batch_too_large']);
+    const formulas = [...loadedCells(sheet.id).values()].some((c) => contains(src, c.r, c.c) && !!c.i?.startsWith('='));
+    void send([{ type: 'copy', sheet: sheet.id, src_sheet: sheet.id, src: toList(src), dst: toList(dst), fill: true }]).then((res) => {
+      if (res && formulas) notify(s.formulasAsIs);
+    });
+  };
+
+  const applyPainter = (sel: Selection = selection) => {
+    if (!painter || !sheet || readOnly) return;
+    const dst = selRect(sel);
+    void send([{ type: 'copy', sheet: sheet.id, src_sheet: painter.sheet, src: toList(painter.rect), dst: toList(dst), what: 'formats', fill: true }]);
+    setPainter(null);
+  };
+
+  const autoFit = async (axis: 'row' | 'col', index: number) => {
+    if (!sheet || !wb || readOnly) return;
+    const r = rect;
+    const whole = axis === 'col' ? r.r0 === 0 && r.r1 >= sheet.row_count - 1 : r.c0 === 0 && r.c1 >= sheet.col_count - 1;
+    const [a, b] = axis === 'col' ? [r.c0, r.c1] : [r.r0, r.r1];
+    const [from, to] = whole && index >= a && index <= b ? [a, b] : [index, index];
+    if (to - from >= 200) return;
+    const span = to - from + 1;
+    const read: Rect = axis === 'col'
+      ? { r0: 0, c0: from, r1: Math.min(sheet.row_count - 1, Math.floor(900_000 / span)), c1: to }
+      : { r0: from, c0: 0, r1: to, c1: Math.min(sheet.col_count - 1, Math.floor(900_000 / span)) };
+    const res = await sheetsApi.cells(id, sheet.id, read).catch(() => null);
+    if (!res) return;
+    const ax = axes(sheet, 1);
+    const need = new Map<number, number>();
+    for (const cell of res.cells) {
+      const text = cell.v ? formatValue(cell.v, cell.s?.nf, wb.settings) : cell.i ?? '';
+      if (!text) continue;
+      const i = axis === 'col' ? cell.c : cell.r;
+      const n = axis === 'col' ? neededWidth(text, cell.s) : neededHeight(text, cell.s, ax.cols.size(cell.c));
+      need.set(i, Math.max(need.get(i) ?? 0, n));
+    }
+    const ops: Op[] = [];
+    for (let i = from; i <= to; i++) {
+      const n = need.get(i);
+      const size = n === undefined ? null : axis === 'col' ? clamp(Math.ceil(n), 16, 2000) : Math.ceil(n) <= DEFAULT_ROW_HEIGHT ? null : clamp(Math.ceil(n), 4, 800);
+      ops.push({ type: 'resize', sheet: sheet.id, axis, start: i, end: i, size });
+    }
+    if (ops.length) void send(ops);
+  };
+
+  const onResize = (axis: 'row' | 'col', index: number, size: number) => {
+    if (!sheet || readOnly) return;
+    const r = rect;
+    const whole = axis === 'col' ? r.r0 === 0 && r.r1 >= sheet.row_count - 1 : r.c0 === 0 && r.c1 >= sheet.col_count - 1;
+    const [a, b] = axis === 'col' ? [r.c0, r.c1] : [r.r0, r.r1];
+    const [start, end] = whole && index >= a && index <= b ? [a, b] : [index, index];
+    void send([{ type: 'resize', sheet: sheet.id, axis, start, end, size: axis === 'col' ? clamp(size, 16, 2000) : clamp(size, 4, 800) }]);
+  };
+
+  // ---- hojas, selección y vista
+
+  const switchSheet = (to: string, sel?: Selection) => {
+    if (editing) commit('none');
+    if (sheet) setSaved((m) => ({ ...m, [sheet.id]: selection }));
+    setCur({ sheet: to, sel: sel ?? saved[to] ?? single({ r: 0, c: 0 }) });
+    focusGrid();
+  };
+
+  const selectRange = (text: string): boolean => {
+    let dest = sheet;
+    let ref = text.trim();
+    const bang = ref.lastIndexOf('!');
+    if (bang > 0) {
+      const name = ref.slice(0, bang).replace(/^'(.*)'$/, '$1').toLowerCase();
+      dest = sheets.find((x) => x.name.toLowerCase() === name && !x.hidden);
+      ref = ref.slice(bang + 1);
+    }
+    if (!dest) return false;
+    const r = parseRange(ref, dest.row_count, dest.col_count);
+    if (!r || r.r1 >= dest.row_count || r.c1 >= dest.col_count) return false;
+    if (dest.id !== sheet?.id) switchSheet(dest.id, fromRect(r));
+    else {
+      setSelection(fromRect(r));
+      focusGrid();
+    }
+    return true;
+  };
+
+  const addSheet = () => void send([{ type: 'sheet_add' }]).then((res) => res?.new_sheet && switchSheet(res.new_sheet));
+
+  const onTabAction = (action: TabAction, sh: SheetMeta, color?: string | null) => {
+    if (readOnly) return;
+    if (action === 'rename') {
+      setDialog({ kind: 'prompt', label: s.sheetRenamePrompt, initial: sh.name, onOk: (v) => {
+        const name = v.trim();
+        if (name && name !== sh.name) void send([{ type: 'sheet_rename', sheet: sh.id, name }]);
+      } });
+    } else if (action === 'duplicate') void send([{ type: 'sheet_duplicate', sheet: sh.id }]).then((res) => res?.new_sheet && switchSheet(res.new_sheet));
+    else if (action === 'delete') setDialog({ kind: 'confirm', message: interpolate(s.deleteSheetConfirm, { name: sh.name }), onOk: () => void send([{ type: 'sheet_delete', sheet: sh.id }]) });
+    else if (action === 'hide') void send([{ type: 'sheet_update', sheet: sh.id, hidden: true }]);
+    else if (action === 'show') void send([{ type: 'sheet_update', sheet: sh.id, hidden: false }]).then((res) => res && switchSheet(sh.id));
+    else if (action === 'color') void send([{ type: 'sheet_update', sheet: sh.id, color: color ?? null }]);
+    else {
+      // Mover a la izquierda o a la derecha, saltando las hojas ocultas.
+      const i = sheets.findIndex((x) => x.id === sh.id);
+      let j = i;
+      do j += action === 'left' ? -1 : 1;
+      while (j >= 0 && j < sheets.length && sheets[j]?.hidden);
+      if (j >= 0 && j < sheets.length) void send([{ type: 'sheet_move', sheet: sh.id, position: j }]);
+    }
+  };
+
+  const zoomToSelection = () => {
+    const el = boxRef.current;
+    if (!el || !sheet) return;
+    const ax = axes(sheet, 1);
+    const w = ax.cols.start(rect.c1 + 1) - ax.cols.start(rect.c0);
+    const h = ax.rows.start(rect.r1 + 1) - ax.rows.start(rect.r0);
+    const z = Math.min((el.clientWidth - 64) / Math.max(1, w), (el.clientHeight - 40) / Math.max(1, h));
+    setZoom(clamp(Math.round(z * 20) / 20, 0.5, 2));
+  };
+
+  const fullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else if (document.fullscreenEnabled && appRef.current?.requestFullscreen) void appRef.current.requestFullscreen().catch(() => notify(s.fullscreenUnavailable));
+    else notify(s.fullscreenUnavailable);
+  };
+
+  const fail = (e: unknown) => notify(e instanceof ApiError ? ((s.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e));
+  const workbook = {
+    create: () => void sheetsApi.create(s.untitled).then((w) => navigate(`/sheets/${w.id}`), fail),
+    rename: () => wb && setDialog({ kind: 'prompt', label: s.renamePrompt, initial: wb.name, onOk: (v) => {
+      const name = v.trim();
+      if (name && name !== wb.name) void sheetsApi.update(id, { name }).then((res) => wbs.setWb((p) => p && { ...p, name: res.name, updated_at: res.updated_at }), fail);
+    } }),
+    duplicate: (open: boolean) => void sheetsApi.duplicate(id).then((w) => (open ? navigate(`/sheets/${w.id}`) : notify(interpolate(s.copyCreated, { name: w.name }))), fail),
+    trash: () => void sheetsApi.trash(id).then(() => navigate('/sheets'), fail),
+    save: () => notify(wbs.pending() > 0 ? s.saving : s.autosaved),
+  };
+
+  const saveSettings = (next: Partial<WorkbookSettings>) =>
+    void sheetsApi.update(id, { settings: next }).then((res) => wbs.setWb((p) => p && { ...p, settings: res.settings }), fail);
+
+  // ---- portapapeles
+
+  const clipboard = useClipboard({
+    workbookId: id, sheet, rect, settings: wb?.settings, readOnly, isLoaded, getCell: cellOf, send,
+    select: (r) => setSelection(fromRect(r)), notify,
+    msg: {
+      copyTooLarge: s.copyTooLarge, loadingSelection: s.loadingSelection, clipboardWriteBlocked: s.clipboardWriteBlocked, clipboardBlocked: s.clipboardBlocked,
+      pasteNeedsCopy: s.pasteNeedsCopy, formulasAsIs: s.formulasAsIs, tooMany: s.errors['sheet.batch_too_large'], cutSpecial: s.errors['sheet.cut_special'],
+    },
+  });
+
+  // ---- comandos de menús, barra de herramientas, menú contextual y teclado
+
+  const ctx: CommandContext | null = sheet && wb ? {
+    sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
+    send: (ops) => send(ops),
+    style: applyStyle,
+    clipboard: (action) => void clipboard.copy(action === 'cut'),
+    paste: (mode) => void clipboard.paste(mode),
+    painter: () => {
+      if (painter) setPainter(null);
+      else {
+        setPainter({ sheet: sheet.id, rect });
+        notify(s.painterOn);
+      }
+    },
+    undo: wbs.undo,
+    redo: wbs.redo,
+    go: (path) => navigate(path),
+    newWindow: () => void window.open(`/sheets/${id}`, '_blank', 'noopener'),
+    ask: (label, initial, onOk) => setDialog({ kind: 'prompt', label, initial, onOk }),
+    dialog: (kind) => setDialog({ kind }),
+    notify,
+    zoom: (z) => setZoom((prev) => clamp(typeof z === 'function' ? z(prev) : z, 0.5, 2)),
+    zoomToSelection,
+    toggle: (what) => setView((v) => ({ ...v, [what]: !v[what] })),
+    fullscreen,
+    selectRange,
+    workbook,
+    addSheet,
+    fill,
+    t: { goToPrompt: s.goToPrompt, rowHeightPrompt: s.rowHeightPrompt, colWidthPrompt: s.colWidthPrompt, invalidRef: s.invalidRef },
+  } : null;
+
+  const raw: Record<string, () => void> = ctx ? { ...phase1Handlers(ctx), undo: wbs.undo, redo: wbs.redo } : {};
+  // Antes de cualquier comando se guarda lo que se estaba escribiendo (así nada cae en otra celda).
+  const handlers: Record<string, () => void> = Object.fromEntries(
+    Object.entries(raw).map(([k, fn]) => [k, () => {
+      if (readOnly && !READ_ONLY_OK.has(k)) return;
+      if (editing) commit('none');
+      fn();
+    }]),
+  );
+
+  const openMenuAtActive = () => {
+    const el = document.getElementById(`cell-${sheetId}-${key(target.r, target.c)}`);
+    const box = (el ?? boxRef.current)?.getBoundingClientRect();
+    setMenu({ x: box ? box.left + 8 : 80, y: box ? box.bottom : 120, target: 'cell' });
+  };
+
+  const onKeyCommand = (e: KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!sheet) return false;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (e.key === 'Escape') {
+      if (painter) setPainter(null);
+      else if (clipboard.clip) clipboard.clearClip();
+      else return false;
+      return true;
+    }
+    if (painter && e.key === 'Enter') {
+      applyPainter();
+      return true;
+    }
+    if (ctrl && e.shiftKey && k === 'v') {
+      clipboard.pasteValuesNext();
+      return false;
+    }
+    if (ctrl && (k === 'c' || k === 'x' || k === 'v')) return false; // los atienden los eventos copy/cut/paste
+    if (ctrl && k === 'a') {
+      setSelection({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } });
+      return true;
+    }
+    if (e.key === ' ' && (ctrl || e.shiftKey)) {
+      const r = rect;
+      setSelection(ctrl
+        ? { active, anchor: { r: 0, c: r.c0 }, focus: { r: sheet.row_count - 1, c: r.c1 } }
+        : { active, anchor: { r: r.r0, c: 0 }, focus: { r: r.r1, c: sheet.col_count - 1 } });
+      return true;
+    }
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      openMenuAtActive();
+      return true;
+    }
+    const shortcuts: Record<string, string> = { g: 'goTo', s: 'save', z: 'undo', y: 'redo', b: 'bold', i: 'italic', u: 'underline', '5': 'strike', d: 'fillDown', r: 'fillRight' };
+    if (ctrl && e.shiftKey && k === 'z') {
+      handlers.redo?.();
+      return true;
+    }
+    const cmd = ctrl && !e.shiftKey && !e.altKey ? shortcuts[k] : undefined;
+    if (cmd) {
+      handlers[cmd]?.();
+      return true;
+    }
+    if (!ctrl && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace') && !readOnly) {
+      handlers.clearContents?.();
+      return true;
+    }
+    return false;
+  };
+
+  const menuEntries = (targetKind: 'cell' | 'row' | 'col'): MenuEntry[] => {
+    const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
+    if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
+    else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
+    else ids.push('insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight');
+    const labels = s.cmd as Record<string, string>;
+    return ids.map((x) => (x === 'sep' ? 'sep' : { id: x, label: labels[x] ?? x, disabled: readOnly && !READ_ONLY_OK.has(x) }));
+  };
+
+  // ---- carga de lo visible y estadísticas de la selección
+
+  const onViewport = useCallback((r: Rect) => {
+    void epoch; // al vaciarse la caché cambia `epoch` y la cuadrícula vuelve a pedir lo visible
+    if (sheetId) void ensure(sheetId, r);
+  }, [ensure, sheetId, epoch]);
+
+  useEffect(() => {
+    if (sheetId && area(rect) > 1 && blockCount(rect) <= 40) void ensure(sheetId, rect);
+  }, [ensure, sheetId, rect, epoch]);
+
+  const stats: Stats | null = useMemo(() => {
+    void version; // se recalcula cuando llegan celdas
+    if (!sheetId || area(rect) < 2 || !isLoaded(sheetId, rect)) return null;
+    let count = 0;
+    let nums = 0;
+    let sum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    const visit = (cell: Cell | undefined) => {
+      if (!cell?.i) return;
+      count++;
+      if (cell.v?.t === 'n') {
+        nums++;
+        sum += cell.v.v;
+        min = Math.min(min, cell.v.v);
+        max = Math.max(max, cell.v.v);
+      }
+    };
+    const m = loadedCells(sheetId);
+    if (area(rect) <= m.size) {
+      for (let r = rect.r0; r <= rect.r1; r++) for (let c = rect.c0; c <= rect.c1; c++) visit(m.get(key(r, c)));
+    } else for (const cell of m.values()) if (contains(rect, cell.r, cell.c)) visit(cell);
+    return { count, nums, sum, avg: nums ? sum / nums : 0, min: nums ? min : 0, max: nums ? max : 0 };
+  }, [sheetId, rect, version, isLoaded, loadedCells]);
+
+  const labels = useMemo(
+    () => ({ grid: s.grid, formulaPending: s.formulaPending, cell: (ref: string, value: string) => interpolate(s.cellLabel, { ref, value: value || s.emptyCell }) }),
+    [s],
+  );
+
+  // ---- dibujo
+
+  if (wbs.error != null) {
+    const e = wbs.error;
+    const demo = e instanceof ApiError && e.code === 'demo.server_only';
+    const missing = e instanceof ApiError && e.status === 404;
+    return (
+      <>
+        <PageHeader title={s.title} />
+        <ErrorState title={demo ? s.demoOnly : missing ? s.notFound : errorMessage(t, e)} onRetry={demo || missing ? undefined : () => void wbs.reload()} />
+        <p className="rc-row"><Link className="rc-btn rc-btn--glass rc-btn--sm" to="/sheets">{s.backToBooks}</Link></p>
+      </>
+    );
+  }
+  if (!wb || !sheet) {
+    return (
+      <div className="rc-sheet-app" aria-busy="true">
+        <h1 className="sr-only">{s.title}</h1>
+        <Skeleton height={420} />
+      </div>
+    );
+  }
+
+  const saveLabel = wbs.save === 'saving' ? s.saving : wbs.save === 'offline' ? s.offline : wbs.save === 'error' ? s.saveError : s.saved;
+  const address = activeMerge && area(rect) === area(activeMerge) && rect.r0 === activeMerge.r0 && rect.c0 === activeMerge.c0
+    ? a1(target.r, target.c) : rectLabel(rect, sheet.row_count, sheet.col_count);
+  const errorText = (e: unknown) => (e instanceof ApiError ? ((s.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e));
+  const closeDialog = () => {
+    setDialog(null);
+    focusGrid();
+  };
+  const blocked = readOnly || wbs.busy;
+
+  return (
+    <div ref={appRef} className={`rc-sheet-app${painter ? ' is-painting' : ''}`}>
+      <header className="rc-sheet-head">
+        <Link to="/sheets" className="rc-sheet-tool" aria-label={s.backToBooks} title={s.backToBooks}><FileSpreadsheet size={18} /></Link>
+        <h1 className="rc-sheet-title">
+          {readOnly ? wb.name : <button type="button" className="rc-sheet-title__btn" title={s.cmd.rename} onClick={handlers.rename}>{wb.name}</button>}
+        </h1>
+      </header>
+      <MenuBar handlers={handlers} readOnly={readOnly} />
+      <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
+        canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
+      {view.formulaBar && (
+        <FormulaBar address={address} value={editing ? editing.value : activeCell?.i ?? ''} editing={!!editing} readOnly={blocked}
+          onAddress={selectRange}
+          onFocusEdit={() => setEditing({ value: activeCell?.i ?? '', mode: 'edit', source: 'bar' })}
+          onChange={(v) => setEditing({ value: v, mode: editing?.mode ?? 'edit', source: editing?.source ?? 'bar' })}
+          onCommit={() => {
+            commit('down');
+            focusGrid();
+          }}
+          onCancel={() => {
+            setEditing(null);
+            focusGrid();
+          }} />
+      )}
+      {readOnly && <p className="rc-sheet-notice">{s.readOnly}</p>}
+      {wbs.notice === 'conflict' && (
+        <p className="rc-sheet-notice rc-sheet-notice--warn" role="alert">
+          <CircleAlert size={14} aria-hidden="true" /> {s.conflict}
+          <button type="button" className="rc-sheet-tool" aria-label={s.dismiss} onClick={wbs.clearNotice}><X size={14} /></button>
+        </p>
+      )}
+      {wbs.lastError != null && (
+        <p className="rc-sheet-notice rc-sheet-notice--error" role="alert">
+          <CircleAlert size={14} aria-hidden="true" /> {errorText(wbs.lastError)}
+          <button type="button" className="rc-sheet-tool" aria-label={s.dismiss} onClick={wbs.clearError}><X size={14} /></button>
+        </p>
+      )}
+      {wbs.loadError != null && (
+        <p className="rc-sheet-notice rc-sheet-notice--error" role="alert">
+          <CircleAlert size={14} aria-hidden="true" /> {s.loadError}
+          <button type="button" className="rc-btn rc-btn--ghost rc-btn--sm" onClick={() => void wbs.reload()}>{t.common.retry}</button>
+        </p>
+      )}
+      <div ref={boxRef} className="rc-sheet-gridbox" onCopy={clipboard.onCopy} onCut={clipboard.onCut} onPaste={clipboard.onPaste}>
+        <Grid sheet={sheet} settings={wb.settings} version={version} getCell={getCell} selection={selection}
+          onSelect={(sel) => {
+            if (editing) commit('none');
+            setSelection(sel);
+          }}
+          editing={editing} onEdit={setEditing} onCommit={commit} onViewport={onViewport} onResize={onResize}
+          onAutoFit={(axis, index) => void autoFit(axis, index)} onContextMenu={(x, y, kind) => setMenu({ x, y, target: kind })}
+          onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
+          readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels} />
+      </div>
+      <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
+      <StatusBar stats={stats} save={saveLabel} zoom={zoom} />
+      {toast && (
+        <div className="rc-sheet-toast" role="status">
+          <span>{toast}</span>
+          <button type="button" className="rc-sheet-tool" aria-label={s.dismiss} onClick={() => setToast(null)}><X size={14} /></button>
+        </div>
+      )}
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} label={s.contextMenu} items={menuEntries(menu.target)} onPick={(x) => handlers[x]?.()}
+          onClose={() => {
+            setMenu(null);
+            focusGrid();
+          }} />
+      )}
+      {dialog?.kind === 'prompt' && <PromptDialog label={dialog.label} initial={dialog.initial} onOk={dialog.onOk} onClose={closeDialog} />}
+      {dialog?.kind === 'confirm' && <ConfirmDialog message={dialog.message} onOk={dialog.onOk} onClose={closeDialog} />}
+      {dialog?.kind === 'info' && <InfoDialog wb={wb} onClose={closeDialog} />}
+      {dialog?.kind === 'history' && <HistoryDialog id={id} onClose={closeDialog} />}
+      {dialog?.kind === 'settings' && <SettingsDialog settings={wb.settings} readOnly={readOnly} onSave={saveSettings} onClose={closeDialog} />}
+      {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+      {dialog?.kind === 'numberFormat' && (
+        <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />
+      )}
+    </div>
+  );
+}
+

@@ -646,3 +646,68 @@ class Invoice(Base):
     created_by: Mapped[uuid.UUID | None] = _user_fk()
     created_at: Mapped[datetime] = _created_at()
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Workbook(Base):
+    """Libro de REQUIEM Spreadsheet (papelera: `deleted_at`). Las celdas viven en `sheet_cells`."""
+
+    __tablename__ = "workbooks"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    updated_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkbookSheet(Base):
+    __tablename__ = "workbook_sheets"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    workbook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workbooks.id", ondelete="CASCADE"), nullable=False)
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    color: Mapped[str | None] = mapped_column(String(7))
+    hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1000)
+    col_count: Mapped[int] = mapped_column(Integer, nullable=False, default=26)
+    frozen_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    frozen_cols: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    col_widths: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False, default=dict)
+    row_heights: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False, default=dict)
+    hidden_rows: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
+    hidden_cols: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
+    merges: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SheetCell(Base):
+    __tablename__ = "sheet_cells"
+    sheet_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workbook_sheets.id", ondelete="CASCADE"), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    row: Mapped[int] = mapped_column(Integer, primary_key=True)
+    col: Mapped[int] = mapped_column(Integer, primary_key=True)
+    input: Mapped[str | None] = mapped_column(Text)
+    value: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    style: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class WorkbookOp(Base):
+    """Un lote de operaciones aplicado al libro, con su inversa (historial, deshacer y auditoría)."""
+
+    __tablename__ = "workbook_ops"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workbook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workbooks.id", ondelete="CASCADE"), nullable=False)
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[uuid.UUID | None] = _user_fk()
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    ops: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    inverse: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    undoes: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("workbook_ops.id", ondelete="SET NULL"))
+    undone: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = _created_at()

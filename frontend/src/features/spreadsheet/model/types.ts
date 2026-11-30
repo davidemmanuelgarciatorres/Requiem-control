@@ -1,0 +1,44 @@
+/** Tipos de REQUIEM Spreadsheet (coinciden con la API /api/workbooks). Filas y columnas empiezan en 0. */
+
+export type CellValue = { t: 'n'; v: number } | { t: 's'; v: string } | { t: 'b'; v: boolean } | { t: 'e'; v: string };
+
+export type BorderSide = { s: 'thin' | 'medium' | 'thick' | 'dashed' | 'dotted' | 'double'; c: string };
+
+/** Formato de celda (solo lo distinto a lo predeterminado). Ver backend/app/sheets/styles.py. */
+export type CellStyle = {
+  b?: boolean; i?: boolean; u?: 'single' | 'double'; s?: boolean; ff?: string; fs?: number; fc?: string; bg?: string;
+  ha?: 'left' | 'center' | 'right' | 'justify'; va?: 'top' | 'middle' | 'bottom'; wr?: boolean; ind?: number; nf?: string;
+  bt?: BorderSide; bb?: BorderSide; bl?: BorderSide; br?: BorderSide;
+};
+export type StylePatch = { [K in keyof CellStyle]?: CellStyle[K] | null };
+
+export type Cell = { r: number; c: number; i: string | null; v: CellValue | null; s: CellStyle | null };
+
+export type SheetMeta = {
+  id: string; name: string; position: number; color: string | null; hidden: boolean;
+  row_count: number; col_count: number; frozen_rows: number; frozen_cols: number;
+  col_widths: Record<string, number>; row_heights: Record<string, number>;
+  hidden_rows: [number, number][]; hidden_cols: [number, number][]; merges: [number, number, number, number][];
+};
+
+export type WorkbookSettings = { locale: 'es-MX' | 'es-ES' | 'en-US'; decimal: '.' | ','; dmy: boolean; timezone: string; calc: 'auto' | 'manual' };
+
+export type Workbook = {
+  id: string; name: string; revision: number; settings: WorkbookSettings; created_at: string; updated_at: string;
+  deleted_at: string | null; sheets: SheetMeta[];
+};
+
+export type WorkbookSummary = { id: string; name: string; sheet_count: number; updated_at: string; updated_by: string | null; deleted_at: string | null };
+
+/** Operación del motor (se valida en el servidor). `inverse` de cada respuesta sirve para deshacer. */
+export type Op = { type: string; sheet?: string; [key: string]: unknown };
+
+export type OpsResult = {
+  revision: number; op_id: number; inverse: Op[]; stale: boolean; new_sheet: string | null; refetch: string[];
+  cells: (Cell & { sheet: string })[]; sheets: SheetMeta[];
+};
+
+export type HistoryEntry = { id: number; revision: number; kind: string; by: string | null; at: string; summary: Record<string, number> };
+
+/** Rectángulo inclusivo y normalizado. */
+export type Rect = { r0: number; c0: number; r1: number; c1: number };

@@ -22,6 +22,12 @@ describe('demo API (serverless demo build only)', () => {
     await expect(handleDemo('PATCH', '/organizations/current/members/m-1', { role: 'admin' })).rejects.toMatchObject({ code: 'members.last_owner' });
   });
 
+  it('spreadsheets say they need the server version instead of pretending to save', async () => {
+    await handleDemo('POST', '/auth/login', { email: DEMO_EMAIL, password: DEMO_PASSWORD });
+    await expect(handleDemo('GET', '/workbooks', undefined)).rejects.toMatchObject({ status: 503, code: 'demo.server_only' });
+    await expect(handleDemo('POST', '/workbooks/wb-1/ops', { ops: [] })).rejects.toMatchObject({ code: 'demo.server_only' });
+  });
+
   it('a viewer cannot manage members', async () => {
     await handleDemo('POST', '/auth/login', { email: DEMO_EMAIL, password: DEMO_PASSWORD });
     await handleDemo('POST', '/auth/switch-organization', { organization_id: 'org-demo-2' });

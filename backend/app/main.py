@@ -30,6 +30,7 @@ from app.api import (
     reality,
     reports,
     system,
+    workbooks,
 )
 from app.config import get_settings, production_problems
 from app.db import get_engine
@@ -169,6 +170,7 @@ def create_app() -> FastAPI:
     app.include_router(automations.router)
     app.include_router(billing.router)
     app.include_router(invoices.router)
+    app.include_router(workbooks.router)
     app.include_router(account.router)
     return app
 

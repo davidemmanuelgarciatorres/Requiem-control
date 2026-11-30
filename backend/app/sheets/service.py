@@ -1,0 +1,343 @@
+"""Libros de REQUIEM Spreadsheet: ciclo de vida, aplicación de operaciones por revisión e historial."""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app import audit
+from app.errors import ApiError, not_found
+from app.models import User, Workbook, WorkbookOp, WorkbookSheet
+from app.sheets.ops import Applier, OpsIn, batch_kind
+from app.sheets.refs import Rect
+
+MAX_WORKBOOKS = 500  # por organización (incluye la papelera)
+MAX_READ_CELLS = 50_000  # celdas por lectura de ventana
+DEFAULT_SETTINGS = {"locale": "es-MX", "decimal": ".", "dmy": True, "timezone": "America/Mexico_City", "calc": "auto"}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def sheet_out(s: WorkbookSheet) -> dict[str, Any]:
+    return {
+        "id": str(s.id),
+        "name": s.name,
+        "position": s.position,
+        "color": s.color,
+        "hidden": s.hidden,
+        **Applier.meta(s),
+    }
+
+
+def live_sheets(db: Session, workbook_id: uuid.UUID) -> list[WorkbookSheet]:
+    return list(
+        db.execute(
+            select(WorkbookSheet)
+            .where(WorkbookSheet.workbook_id == workbook_id, WorkbookSheet.deleted_at.is_(None))
+            .order_by(WorkbookSheet.position)
+        ).scalars()
+    )
+
+
+def workbook_out(db: Session, wb: Workbook) -> dict[str, Any]:
+    return {
+        "id": str(wb.id),
+        "name": wb.name,
+        "revision": wb.revision,
+        "settings": {**DEFAULT_SETTINGS, **(wb.settings or {})},
+        "created_at": wb.created_at.isoformat(),
+        "updated_at": wb.updated_at.isoformat(),
+        "deleted_at": wb.deleted_at.isoformat() if wb.deleted_at else None,
+        "sheets": [sheet_out(s) for s in live_sheets(db, wb.id)],
+    }
+
+
+def get(
+    db: Session, org_id: uuid.UUID, workbook_id: uuid.UUID, *, trashed: bool = False, lock: bool = False
+) -> Workbook:
+    q = select(Workbook).where(Workbook.id == workbook_id, Workbook.organization_id == org_id)
+    if lock:
+        q = q.with_for_update()
+    wb = db.execute(q).scalar_one_or_none()
+    if wb is None or (wb.deleted_at is not None) != trashed:
+        raise not_found("workbook")
+    return wb
+
+
+def list_workbooks(db: Session, org_id: uuid.UUID, *, trash: bool = False) -> list[dict[str, Any]]:
+    sheets = (
+        select(WorkbookSheet.workbook_id, func.count().label("n"))
+        .where(WorkbookSheet.deleted_at.is_(None))
+        .group_by(WorkbookSheet.workbook_id)
+        .subquery()
+    )
+    q = (
+        select(Workbook, sheets.c.n, User.full_name)
+        .outerjoin(sheets, sheets.c.workbook_id == Workbook.id)
+        .outerjoin(User, User.id == Workbook.updated_by)
+        .where(Workbook.organization_id == org_id)
+        .where(Workbook.deleted_at.is_not(None) if trash else Workbook.deleted_at.is_(None))
+        .order_by(Workbook.updated_at.desc())
+        .limit(MAX_WORKBOOKS)
+    )
+    return [
+        {
+            "id": str(wb.id),
+            "name": wb.name,
+            "sheet_count": n or 0,
+            "updated_at": wb.updated_at.isoformat(),
+            "updated_by": who,
+            "deleted_at": wb.deleted_at.isoformat() if wb.deleted_at else None,
+        }
+        for wb, n, who in db.execute(q).all()
+    ]
+
+
+def _check_quota(db: Session, org_id: uuid.UUID) -> None:
+    n = db.execute(select(func.count()).select_from(Workbook).where(Workbook.organization_id == org_id)).scalar_one()
+    if n >= MAX_WORKBOOKS:
+        raise ApiError(422, "workbook.too_many", "La organización llegó al máximo de libros.", {"limit": MAX_WORKBOOKS})
+
+
+def clean_name(name: str | None, fallback: str = "Libro sin título") -> str:
+    clean = " ".join((name or "").split())[:160]
+    return clean or fallback
+
+
+def create(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, name: str | None) -> Workbook:
+    _check_quota(db, org_id)
+    wb = Workbook(
+        organization_id=org_id,
+        name=clean_name(name),
+        settings=dict(DEFAULT_SETTINGS),
+        revision=0,
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    db.add(wb)
+    db.flush()
+    db.add(
+        WorkbookSheet(
+            workbook_id=wb.id,
+            organization_id=org_id,
+            position=0,
+            name="Hoja 1",
+            col_widths={},
+            row_heights={},
+            hidden_rows=[],
+            hidden_cols=[],
+            merges=[],
+        )
+    )
+    audit.record(
+        db, "workbook.create", organization_id=org_id, user_id=user_id, target_type="workbook", target_id=wb.id
+    )
+    db.flush()
+    return wb
+
+
+def update(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None, settings: dict[str, Any] | None) -> None:
+    if name is not None:
+        old = wb.name
+        wb.name = clean_name(name, wb.name)
+        audit.record(
+            db,
+            "workbook.rename",
+            organization_id=wb.organization_id,
+            user_id=user_id,
+            target_type="workbook",
+            target_id=wb.id,
+            details={"from": old, "to": wb.name},
+        )
+    if settings is not None:
+        wb.settings = {**DEFAULT_SETTINGS, **(wb.settings or {}), **settings}
+    wb.updated_at, wb.updated_by = _now(), user_id
+
+
+def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -> Workbook:
+    _check_quota(db, wb.organization_id)
+    copy = Workbook(
+        organization_id=wb.organization_id,
+        name=clean_name(name, f"Copia de {wb.name}"[:160]),
+        settings=dict(wb.settings or {}),
+        revision=0,
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    db.add(copy)
+    db.flush()
+    for s in live_sheets(db, wb.id):
+        new = WorkbookSheet(
+            workbook_id=copy.id,
+            organization_id=wb.organization_id,
+            position=s.position,
+            name=s.name,
+            color=s.color,
+            hidden=s.hidden,
+            **Applier.meta(s),
+        )
+        db.add(new)
+        db.flush()
+        db.execute(
+            text(
+                "INSERT INTO sheet_cells (sheet_id, organization_id, row, col, input, value, style) "
+                "SELECT :new, organization_id, row, col, input, value, style FROM sheet_cells WHERE sheet_id = :old"
+            ),
+            {"new": new.id, "old": s.id},
+        )
+    audit.record(
+        db,
+        "workbook.duplicate",
+        organization_id=wb.organization_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=copy.id,
+        details={"source": str(wb.id)},
+    )
+    db.flush()
+    return copy
+
+
+def trash(db: Session, wb: Workbook, user_id: uuid.UUID) -> None:
+    wb.deleted_at = _now()
+    audit.record(
+        db,
+        "workbook.trash",
+        organization_id=wb.organization_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=wb.id,
+    )
+
+
+def restore(db: Session, wb: Workbook, user_id: uuid.UUID) -> None:
+    wb.deleted_at = None
+    wb.updated_at = _now()
+    audit.record(
+        db,
+        "workbook.restore",
+        organization_id=wb.organization_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=wb.id,
+    )
+
+
+def purge(db: Session, wb: Workbook, user_id: uuid.UUID) -> None:
+    audit.record(
+        db,
+        "workbook.purge",
+        organization_id=wb.organization_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=wb.id,
+        details={"name": wb.name},
+    )
+    db.delete(wb)
+
+
+def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[str, Any]:
+    """Aplica un lote. `wb` debe estar bloqueado (FOR UPDATE). Devuelve la revisión, la inversa y los cambios."""
+    stale = body.base_revision is not None and body.base_revision < wb.revision
+    if stale:
+        # Edición en paralelo (otra pestaña o persona): los cambios de celdas se combinan (gana el último); los de
+        # estructura no, porque moverían las celdas de la otra persona.
+        later = db.execute(
+            select(WorkbookOp.kind).where(WorkbookOp.workbook_id == wb.id, WorkbookOp.revision > body.base_revision)
+        ).scalars()
+        if "structure" in set(later) or batch_kind(body.ops) == "structure":
+            raise ApiError(
+                409, "workbook.conflict", "El libro cambió mientras editabas. Se recargará.", {"revision": wb.revision}
+            )
+    applier = Applier(db, wb)
+    for op in body.ops:
+        applier.apply(op)
+    applier.check_limits()
+    wb.revision += 1
+    wb.updated_at, wb.updated_by = _now(), user_id
+    record = WorkbookOp(
+        workbook_id=wb.id,
+        organization_id=wb.organization_id,
+        revision=wb.revision,
+        user_id=user_id,
+        kind=body.kind if body.kind != "edit" else batch_kind(body.ops),
+        ops=[op.model_dump(mode="json", exclude_unset=True) | {"type": op.type} for op in body.ops],
+        inverse=applier.inverse,
+    )
+    db.add(record)
+    db.flush()
+    sheets = [sheet_out(s) for s in applier.live()]
+    return {
+        "revision": wb.revision,
+        "op_id": record.id,
+        "inverse": applier.inverse,
+        "stale": stale,
+        "new_sheet": str(applier.new_sheet) if applier.new_sheet else None,
+        "refetch": sorted(str(s) for s in applier.refetch) if not stale else [s["id"] for s in sheets],
+        "cells": [
+            {"sheet": str(sheet_id), "r": r, "c": c, "i": st["input"], "v": st["value"], "s": st["style"]}
+            for (sheet_id, r, c), st in applier.changed.items()
+        ],
+        "sheets": sheets,
+    }
+
+
+def read_cells(db: Session, wb: Workbook, sheet_id: uuid.UUID, rect: Rect) -> dict[str, Any]:
+    sheet = db.execute(
+        select(WorkbookSheet).where(
+            WorkbookSheet.id == sheet_id, WorkbookSheet.workbook_id == wb.id, WorkbookSheet.deleted_at.is_(None)
+        )
+    ).scalar_one_or_none()
+    if sheet is None:
+        raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+    if rect.area > MAX_READ_CELLS * 20:  # ventanas razonables; las celdas vacías no cuentan
+        raise ApiError(422, "sheet.read_too_large", "Pide un rango más pequeño.")
+    rows = db.execute(
+        text(
+            "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s AND row BETWEEN :r0 AND :r1 "
+            "AND col BETWEEN :c0 AND :c1 ORDER BY row, col LIMIT :lim"
+        ),
+        {"s": sheet.id, "r0": rect.r0, "r1": rect.r1, "c0": rect.c0, "c1": rect.c1, "lim": MAX_READ_CELLS + 1},
+    ).all()
+    used = db.execute(
+        text("SELECT max(row), max(col) FROM sheet_cells WHERE sheet_id = :s AND input IS NOT NULL"), {"s": sheet.id}
+    ).one()
+    return {
+        "revision": wb.revision,
+        "range": rect.to_list(),
+        "truncated": len(rows) > MAX_READ_CELLS,
+        "used": [used[0], used[1]] if used[0] is not None else None,
+        "cells": [{"r": x.row, "c": x.col, "i": x.input, "v": x.value, "s": x.style} for x in rows[:MAX_READ_CELLS]],
+    }
+
+
+def history(db: Session, wb: Workbook, limit: int = 50) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(
+            WorkbookOp.id, WorkbookOp.revision, WorkbookOp.kind, WorkbookOp.ops, WorkbookOp.created_at, User.full_name
+        )
+        .outerjoin(User, User.id == WorkbookOp.user_id)
+        .where(WorkbookOp.workbook_id == wb.id)
+        .order_by(WorkbookOp.revision.desc())
+        .limit(limit)
+    ).all()
+    out = []
+    for op_id, revision, kind, ops, created_at, who in rows:
+        counts: dict[str, int] = {}
+        for o in ops:
+            counts[o["type"]] = counts.get(o["type"], 0) + (len(o.get("cells", [])) or 1)
+        out.append(
+            {
+                "id": op_id,
+                "revision": revision,
+                "kind": kind,
+                "by": who,
+                "at": created_at.isoformat(),
+                "summary": counts,
+            }
+        )
+    return out
