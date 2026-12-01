@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { json, mockSignedIn, OWNER_PERMS, session } from '../../test/mockApi';
 import { renderApp } from '../../test/renderApp';
-import type { OpsResult, SheetMeta, Workbook } from './model/types';
+import type { ImportReport, OpsResult, SheetMeta, Workbook } from './model/types';
 
 const SHEET: SheetMeta = {
   id: 's-1', name: 'Hoja 1', position: 0, color: null, hidden: false, row_count: 1000, col_count: 26, frozen_rows: 0, frozen_cols: 0,
@@ -84,6 +84,32 @@ describe('workbook page', () => {
     expect(bodies[1]!.ops).toEqual([{ type: 'set_cells', sheet: 's-1', cells: [{ r: 2, c: 3, input: '=SUMA(D1:D2)' }] }]);
   });
 
+  it('downloads the current sheet as CSV from the File menu', async () => {
+    const asked: string[] = [];
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }),
+      'GET /api/workbooks/wb-1/export?format=csv&sheet=s-1': () => {
+        asked.push('csv');
+        return { status: 200, body: 'Producto' };
+      },
+    }, editor);
+    URL.createObjectURL = vi.fn(() => 'blob:hoja');
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    await user.click(await screen.findByRole('button', { name: 'Archivo' }));
+    await user.click(within(screen.getByRole('menu', { name: 'Archivo' })).getByRole('menuitem', { name: 'Descargar' }));
+    const dialog = screen.getByRole('dialog', { name: 'Descargar' });
+    await user.click(within(dialog).getByRole('radio', { name: /CSV/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Descargar' }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(asked).toEqual(['csv']);
+    expect(await screen.findByText('Descargado: descarga')).toBeInTheDocument();
+    click.mockRestore();
+  });
+
   it('options that are not available yet are disabled and say so', async () => {
     mockSignedIn({ 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) }, editor);
     const user = userEvent.setup();
@@ -106,6 +132,43 @@ describe('workbook page', () => {
     expect(screen.getByRole('button', { name: 'Negrita' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Agregar hoja' })).not.toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-readonly', 'true');
+  });
+
+  it('imports a file from the list, explains what was kept and opens the new workbook', async () => {
+    const report: ImportReport = {
+      format: 'xlsx', sheets: [{ name: 'Ventas', cells: 120, formulas: 8, hidden: false }], details: {},
+      warnings: [
+        { code: 'charts', count: 2, sheets: ['Ventas'], items: [] },
+        { code: 'unknown_functions', count: 1, sheets: ['Ventas'], items: ['FOOBAR'] },
+      ],
+      checked: 7, unverified: 1, mismatch_count: 1,
+      mismatches: [{ sheet: 'Ventas', cell: 'B5', formula: '=SUM(B2:B3)', file: '999', requiem: '1200.65' }],
+    };
+    let sent: unknown = null;
+    const imported = { ...WB, id: 'wb-9', name: 'Ventas 2026' };
+    mockSignedIn({
+      'GET /api/workbooks': json(200, []),
+      'POST /api/workbooks/import': (body) => {
+        sent = body;
+        return { status: 201, body: { workbook: imported, report } };
+      },
+      'GET /api/workbooks/wb-9': json(200, imported),
+      'GET /api/workbooks/wb-9/sheets/s-1/cells?r0=0&c0=0&r1=99&c1=25': json(200, { revision: 0, cells: [], used: null, truncated: false }),
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets');
+    await user.click(await screen.findByRole('button', { name: 'Importar' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importar archivo' });
+    await user.upload(within(dialog).getByLabelText('Archivo'), new File(['x'], 'Ventas 2026.xlsx'));
+    await user.click(within(dialog).getByRole('button', { name: 'Importar' }));
+    expect(await within(dialog).findByText('Se importaron 1 hoja con 120 celdas y 8 fórmulas.')).toBeInTheDocument();
+    expect((sent as FormData).get('file')).toBeInstanceOf(File);
+    expect(within(dialog).getByText(/En 1 de 7 fórmulas, REQUIEM calcula un resultado distinto/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Archivo: 999 · REQUIEM: 1200.65')).toBeInTheDocument();
+    expect(within(dialog).getByText('Gráficos (2): todavía no están disponibles; no se importaron.')).toBeInTheDocument();
+    expect(within(dialog).getByText('FOOBAR')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Abrir libro' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ventas 2026' })).toBeInTheDocument();
   });
 
   it('the workbook list shows books and creates a new one', async () => {

@@ -1,0 +1,316 @@
+"""Importar un archivo a un libro nuevo y exportar un libro (o una hoja) a un archivo."""
+
+import math
+import re
+import uuid
+from typing import Any
+from urllib.parse import quote
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app import audit, entitlements
+from app.config import get_settings
+from app.errors import ApiError
+from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
+from app.models import SheetCell, Workbook, WorkbookSheet
+from app.sheets import service as books
+from app.sheets.calc.engine import CALC_VERSION, parse_formula
+from app.sheets.calc.functions import VOLATILE, lookup
+from app.sheets.calc.parser import calls_in
+from app.sheets.files import delimited, xlsx_read, xlsx_write
+from app.sheets.files.model import MAX_LIST, BookData, SheetData
+from app.sheets.ops import Applier
+from app.sheets.refs import a1
+
+MAX_EXPORT_CELLS = 1_000_000  # celdas con contenido por exportación a XLSX
+MAX_DELIMITED_FIELDS = 5_000_000  # filas × columnas de una hoja exportada a CSV/TSV
+_EXTENSIONS = {"xlsx": "xlsx", "xlsm": "xlsx", "xltx": "xlsx", "xltm": "xlsx", "csv": "csv", "tsv": "tsv", "txt": "csv"}
+MEDIA = {
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "csv": "text/csv; charset=utf-8",
+    "tsv": "text/tab-separated-values; charset=utf-8",
+}
+
+
+# ---- importar
+
+
+def _split_name(filename: str) -> tuple[str, str]:
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    stem, dot, ext = base.rpartition(".")
+    return (stem, ext.lower()) if dot else (base, "")
+
+
+def read_file(content: bytes, filename: str) -> BookData:
+    """Detecta el formato por el contenido (la extensión solo tiene que coincidir) y lee el archivo."""
+    if not content:
+        raise ApiError(422, "import.empty", "El archivo está vacío.")
+    stem, ext = _split_name(filename)
+    kind = _EXTENSIONS.get(ext)
+    if ext == "ods":
+        raise ApiError(422, "import.unsupported_format", "Los archivos ODS todavía no se pueden importar.")
+    if ext == "xlsb":
+        raise ApiError(422, "import.unsupported_format", "Los libros binarios (.xlsb) no se pueden importar.")
+    if kind is None:
+        raise ApiError(422, "import.unsupported_format", "Formato no admitido. Usa XLSX, CSV o TSV.")
+    if content.startswith(OLE_SIGNATURE):
+        raise ApiError(422, "import.legacy_or_encrypted", "Libro .xls antiguo o protegido con contraseña.")
+    if content.startswith(ZIP_SIGNATURE):
+        if kind != "xlsx":
+            raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
+        return xlsx_read.read_xlsx(content, max_uncompressed=get_settings().max_uncompressed_bytes)
+    if kind == "xlsx":
+        raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
+    return delimited.read_delimited(content, tab=ext == "tsv", sheet_name=stem)
+
+
+_SHEET_BAD = re.compile(r"[\[\]:*?/\\\x00-\x1f]")
+
+
+def safe_sheet_names(names: list[str]) -> list[str]:
+    """Nombres válidos en REQUIEM: hasta 100 caracteres, sin [ ] : * ? / ni barra invertida, únicos sin distinguir
+    mayúsculas. Excel ya los cumple; un archivo dañado o manipulado podría no hacerlo."""
+    out: list[str] = []
+    used: set[str] = set()
+    for i, name in enumerate(names):
+        base = " ".join(_SHEET_BAD.sub(" ", name).split())[:100] or f"Hoja {i + 1}"
+        candidate, n = base, 1
+        while candidate.casefold() in used:
+            n += 1
+            suffix = f" ({n})"
+            candidate = base[: 100 - len(suffix)] + suffix
+        used.add(candidate.casefold())
+        out.append(candidate)
+    return out
+
+
+def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: str, content: bytes) -> dict[str, Any]:
+    """Crea un libro con el contenido del archivo. Todo en una transacción: si algo falla no queda nada a medias."""
+    entitlements.ensure_tool_available(db, org_id, "imports")
+    book = read_file(content, filename)
+    books._check_quota(db, org_id)
+    stem, _ext = _split_name(filename)
+    wb = Workbook(
+        organization_id=org_id,
+        name=books.clean_name(stem),
+        settings={**books.DEFAULT_SETTINGS, **book.settings},
+        revision=0,
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    db.add(wb)
+    db.flush()
+    if all(s.hidden for s in book.sheets):
+        book.sheets[0].hidden = False  # un libro necesita al menos una hoja visible
+    for s, name in zip(book.sheets, safe_sheet_names([s.name for s in book.sheets]), strict=True):
+        if name != s.name:
+            book.report.warn("sheet_names", item=s.name[:40])
+            s.name = name
+    rows: list[WorkbookSheet] = []
+    for pos, s in enumerate(book.sheets):
+        row = WorkbookSheet(
+            workbook_id=wb.id,
+            organization_id=org_id,
+            position=pos,
+            name=s.name,
+            color=s.color,
+            hidden=s.hidden,
+            row_count=s.row_count,
+            col_count=s.col_count,
+            frozen_rows=s.frozen_rows,
+            frozen_cols=s.frozen_cols,
+            col_widths=s.col_widths,
+            row_heights=s.row_heights,
+            hidden_rows=s.hidden_rows,
+            hidden_cols=s.hidden_cols,
+            merges=s.merges,
+        )
+        db.add(row)
+        rows.append(row)
+    db.flush()
+    applier = Applier(db, wb)
+    for row, s in zip(rows, book.sheets, strict=True):
+        states = [{"r": r, "c": c, "input": i, "value": v, "style": st} for (r, c), (i, v, st) in s.cells.items()]
+        if states:
+            applier.write_cells(row, states)
+    applier.recalc.everything = True
+    applier.recalculate()
+    applier.check_limits()
+    wb.calc_version = CALC_VERSION
+    check = _compare(db, rows, book.sheets)
+    entitlements.record_use(db, org_id, "imports")
+    audit.record(
+        db,
+        "workbook.import",
+        organization_id=org_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=wb.id,
+        details={
+            "format": book.report.format,
+            "sheets": len(rows),
+            "cells": sum(len(s.cells) for s in book.sheets),
+            "warnings": [w["code"] for w in book.report.out()],
+        },
+    )
+    db.flush()
+    return {
+        "workbook": books.workbook_out(db, wb),
+        "report": {
+            "format": book.report.format,
+            "sheets": [
+                {"name": s.name, "cells": len(s.cells), "formulas": len(s.cached), "hidden": s.hidden}
+                for s in book.sheets
+            ],
+            "warnings": book.report.out(),
+            "details": book.report.details,
+            **check,
+        },
+    }
+
+
+def _same(ours: dict[str, Any] | None, theirs: dict[str, Any]) -> bool:
+    if ours is None:
+        ours = {"t": "s", "v": ""}
+    if ours.get("t") == "n" and theirs.get("t") == "n":
+        return math.isclose(float(ours.get("v") or 0), float(theirs.get("v") or 0), rel_tol=1e-9, abs_tol=1e-9)
+    if ours.get("t") == "s" and theirs.get("t") == "s":
+        return str(ours["v"]) == str(theirs["v"])
+    return ours == theirs
+
+
+def _shown(value: dict[str, Any] | None) -> str:
+    if value is None:
+        return ""
+    t, v = value.get("t"), value.get("v")
+    if t == "n":
+        return f"{float(v or 0):.15g}"
+    if t == "b":
+        return "TRUE" if v else "FALSE"
+    return str(v)
+
+
+def _unverifiable(name: str) -> bool:
+    """Una función que REQUIEM no conoce, o volátil (HOY, ALEATORIO…), no se puede comparar con el archivo."""
+    fn = lookup(name)
+    return fn is None or fn.name in VOLATILE
+
+
+def _compare(db: Session, rows: list[WorkbookSheet], sheets: list[SheetData]) -> dict[str, Any]:
+    """Compara el resultado de REQUIEM con el que guardó la aplicación que creó el archivo, fórmula por fórmula."""
+    checked = unverified = 0
+    mismatches: list[dict[str, Any]] = []
+    total = 0
+    for row, s in zip(rows, sheets, strict=True):
+        if not s.cached:
+            continue
+        got = {
+            (r, c): (raw, value)
+            for r, c, raw, value in db.execute(
+                select(SheetCell.row, SheetCell.col, SheetCell.input, SheetCell.value).where(
+                    SheetCell.sheet_id == row.id, SheetCell.input.like("=%")
+                )
+            ).all()
+        }
+        for key, theirs in s.cached.items():
+            raw, ours = got.get(key, (None, None))
+            node = parse_formula(raw, ".") if raw else None
+            if theirs is None or node is None or any(_unverifiable(n) for n in calls_in(node)):
+                unverified += 1  # sin resultado guardado, fórmula ilegible, función desconocida o volátil
+                continue
+            checked += 1
+            if not _same(ours, theirs):
+                total += 1
+                if len(mismatches) < MAX_LIST:
+                    mismatches.append(
+                        {
+                            "sheet": s.name,
+                            "cell": a1(*key),
+                            "formula": raw,
+                            "file": _shown(theirs),
+                            "requiem": _shown(ours),
+                        }
+                    )
+    return {"checked": checked, "unverified": unverified, "mismatch_count": total, "mismatches": mismatches}
+
+
+# ---- exportar
+
+_FILENAME_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def disposition(name: str, ext: str) -> str:
+    clean = " ".join(_FILENAME_BAD.sub(" ", name).split())[:120] or "libro"
+    ascii_name = clean.encode("ascii", "ignore").decode() or "libro"
+    return f"attachment; filename=\"{ascii_name}.{ext}\"; filename*=UTF-8''{quote(clean)}.{ext}"
+
+
+def export(
+    db: Session, wb: Workbook, user_id: uuid.UUID, fmt: str, sheet_id: uuid.UUID | None
+) -> tuple[bytes, str, str]:
+    """Devuelve (contenido, tipo MIME, Content-Disposition)."""
+    settings = {**books.DEFAULT_SETTINGS, **(wb.settings or {})}
+    sheets = books.live_sheets(db, wb.id)
+    if fmt == "xlsx":
+        total = db.execute(
+            select(func.count()).select_from(SheetCell).where(SheetCell.sheet_id.in_([s.id for s in sheets]))
+        ).scalar_one()
+        if total > MAX_EXPORT_CELLS:
+            raise ApiError(
+                422, "export.too_large", "El libro es demasiado grande para exportarlo.", {"limit": MAX_EXPORT_CELLS}
+            )
+        data = xlsx_write.build_xlsx(wb.name, settings, [xlsx_write.SheetRows(s, _cells(db, s.id)) for s in sheets])
+        name = wb.name
+    else:
+        sheet = (
+            next((s for s in sheets if s.id == sheet_id), None)
+            if sheet_id
+            else next((s for s in sheets if not s.hidden), sheets[0] if sheets else None)
+        )
+        if sheet is None:
+            raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+        data = delimited.write_delimited(_grid(db, sheet, settings), tab=fmt == "tsv", decimal=settings["decimal"])
+        name = f"{wb.name} - {sheet.name}"
+    audit.record(
+        db,
+        "workbook.export",
+        organization_id=wb.organization_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=wb.id,
+        details={"format": fmt, **({"sheet": str(sheet_id)} if sheet_id else {})},
+    )
+    return data, MEDIA[fmt], disposition(name, fmt)
+
+
+def _cells(db: Session, sheet_id: uuid.UUID) -> list[tuple[int, int, str | None, dict[str, Any] | None, Any]]:
+    return [
+        (r, c, i, v, st)
+        for r, c, i, v, st in db.execute(
+            select(SheetCell.row, SheetCell.col, SheetCell.input, SheetCell.value, SheetCell.style)
+            .where(SheetCell.sheet_id == sheet_id)
+            .order_by(SheetCell.row, SheetCell.col)
+        ).all()
+    ]
+
+
+def _grid(db: Session, sheet: WorkbookSheet, settings: dict[str, Any]) -> list[list[str]]:
+    """La hoja como filas de texto (lo que se ve), de A1 a la última celda con contenido."""
+    used = db.execute(
+        text("SELECT max(row), max(col) FROM sheet_cells WHERE sheet_id = :s AND input IS NOT NULL"),
+        {"s": sheet.id},
+    ).one()
+    if used[0] is None:
+        return []
+    rows, cols = used[0] + 1, used[1] + 1
+    if rows * cols > MAX_DELIMITED_FIELDS:
+        raise ApiError(
+            422, "export.too_large", "La hoja es demasiado grande para exportarla.", {"limit": MAX_DELIMITED_FIELDS}
+        )
+    grid = [[""] * cols for _ in range(rows)]
+    for r, c, raw, value, style in _cells(db, sheet.id):
+        if raw is None:
+            continue
+        grid[r][c] = delimited.display(value, (style or {}).get("nf"), settings)
+    return grid

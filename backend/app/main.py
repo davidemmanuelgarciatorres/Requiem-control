@@ -44,6 +44,10 @@ log = logging.getLogger("requiem")
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 
+# Únicas rutas que reciben archivos (multipart); todo lo demás que cambia datos solo acepta JSON.
+UPLOAD_PATHS = ("/api/datasets/uploads", "/api/me/floaters", "/api/workbooks/import")
+
+
 def _error(status: int, code: str, message: str, extra: dict[str, object] | None = None) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message, **(extra or {})}}, status_code=status)
 
@@ -91,7 +95,7 @@ def create_app() -> FastAPI:
             length = int(request.headers.get("content-length") or 0)
             ctype = request.headers.get("content-type", "")
             # Solo la subida de archivos acepta multipart; todo lo demás, solo JSON.
-            is_upload = request.method == "POST" and request.url.path in ("/api/datasets/uploads", "/api/me/floaters")
+            is_upload = request.method == "POST" and request.url.path in UPLOAD_PATHS
             if is_upload:
                 if not ctype.startswith("multipart/form-data"):
                     return _error(415, "request.unsupported_media_type", "Se requiere multipart/form-data.")

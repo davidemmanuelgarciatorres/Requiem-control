@@ -226,6 +226,53 @@ export type DashboardSummary = {
   reports: { id: string; title: string; created_at: string }[];
 };
 
+/**
+ * Descarga un archivo generado por el servidor (GET con la cookie de sesión). A diferencia de un enlace directo,
+ * los errores llegan como ApiError (p. ej. «demasiado grande») en vez de abrir una página de error.
+ */
+export async function downloadFile(path: string): Promise<{ blob: Blob; filename: string }> {
+  if (__DEMO__) throw new ApiError(0, 'demo.unavailable', 'Not available in the demo');
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, 'network.unreachable', 'Network error');
+  }
+  if (!res.ok) {
+    const data: unknown = await res.json().catch(() => null);
+    const err = (data as { error?: Record<string, unknown> } | null)?.error;
+    if (!err && res.status >= 500) throw new ApiError(0, 'network.unreachable', 'API unavailable');
+    const { code, message, ...extra } = err ?? {};
+    throw new ApiError(res.status, String(code ?? 'http.error'), String(message ?? res.statusText), extra);
+  }
+  return { blob: await res.blob(), filename: filenameFrom(res.headers.get('Content-Disposition')) };
+}
+
+/** Nombre del archivo en Content-Disposition (prefiere filename*, que admite acentos). */
+export function filenameFrom(disposition: string | null): string {
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition ?? '');
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* se usa el nombre simple */
+    }
+  }
+  return /filename="([^"]+)"/i.exec(disposition ?? '')?.[1] ?? 'descarga';
+}
+
+/** Guarda un Blob como archivo en el dispositivo (el navegador decide dónde). */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 /** URL de descarga directa (GET con la cookie de sesión). En la demo no hay servidor: devuelve null. */
 export function downloadUrl(path: string): string | null {
   return __DEMO__ ? null : `/api${path}`;

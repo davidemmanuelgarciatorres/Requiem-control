@@ -424,6 +424,10 @@ class Applier:
         for s in states:
             self.changed[(sheet.id, s["r"], s["c"])] = s
 
+    def write_cells(self, sheet: WorkbookSheet, states: list[dict[str, Any]]) -> None:
+        """Escritura en bloque de celdas ya interpretadas (importar un archivo a un libro nuevo, sin inversa)."""
+        self._write(sheet, states)
+
     def _fit_grid(self, sheet: WorkbookSheet, max_row: int, max_col: int) -> None:
         """Como en Google Sheets: escribir o pegar fuera de la cuadrícula la agranda."""
         if max_row >= sheet.row_count:

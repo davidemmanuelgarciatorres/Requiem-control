@@ -53,3 +53,18 @@ export type TraceResult = {
 };
 
 export type CellError = { r: number; c: number; i: string | null; error: string };
+
+export type ExportFormat = 'xlsx' | 'csv' | 'tsv';
+export type ImportWarning = { code: string; count: number; sheets: string[]; items: string[] };
+export type ImportReport = {
+  format: 'xlsx' | 'csv' | 'tsv';
+  sheets: { name: string; cells: number; formulas: number; hidden: boolean }[];
+  warnings: ImportWarning[];
+  details: { delimiter?: string; encoding?: string; date1904?: boolean };
+  /** Fórmulas comparadas con el resultado que guardó el archivo, sin comparar y distintas. */
+  checked: number;
+  unverified: number;
+  mismatch_count: number;
+  mismatches: { sheet: string; cell: string; formula: string; file: string; requiem: string }[];
+};
+export type ImportResult = { workbook: Workbook; report: ImportReport };

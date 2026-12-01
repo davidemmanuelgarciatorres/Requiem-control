@@ -7,15 +7,17 @@ aislado por organización (RLS) y cada cambio se registra en el historial del li
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_permission
+from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError
 from app.sheets import service
 from app.sheets.calc.functions.catalog import catalog
+from app.sheets.files import service as files
 from app.sheets.ops import OpsIn
 from app.sheets.refs import Rect
 
@@ -61,6 +63,22 @@ def create_workbook(
     return service.workbook_out(db, wb)
 
 
+@router.post("/import", status_code=201)
+def import_workbook(
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Crea un libro con un archivo XLSX (o XLSM, sin sus macros), CSV o TSV y devuelve el informe de importación.
+
+    Cuenta como una importación del plan (igual que en el módulo de Datos)."""
+    limit = get_settings().max_upload_bytes
+    content = file.file.read(limit + 1)  # nunca se lee más de lo permitido
+    if len(content) > limit:
+        raise ApiError(422, "import.too_large", "El archivo supera el tamaño máximo.", {"limit_bytes": limit})
+    return files.import_file(db, ctx.require_org().id, ctx.user.id, file.filename or "libro", content)
+
+
 @router.get("/functions")
 def functions(ctx: AuthContext = Depends(require_permission("data.read"))) -> list[dict[str, Any]]:
     """Funciones que el servidor sabe calcular, con su ayuda en español e inglés."""
@@ -74,6 +92,22 @@ def get_workbook(
     db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     return service.workbook_out(db, service.get(db, ctx.require_org().id, workbook_id))
+
+
+@router.get("/{workbook_id}/export")
+def export_workbook(
+    workbook_id: UUID,
+    fmt: Literal["xlsx", "csv", "tsv"] = Query("xlsx", alias="format"),
+    sheet: UUID | None = None,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> Response:
+    """Descarga el libro como XLSX, o una hoja como CSV o TSV (la primera visible si no se indica)."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    data, media, disposition = files.export(db, wb, ctx.user.id, fmt, sheet)
+    return Response(
+        content=data, media_type=media, headers={"Content-Disposition": disposition, "Cache-Control": "no-store"}
+    )
 
 
 @router.patch("/{workbook_id}")

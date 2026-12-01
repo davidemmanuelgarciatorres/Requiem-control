@@ -12,7 +12,7 @@ import { NUMBER_FORMATS } from './model/numfmt';
 import type { CellStyle, SheetMeta, StylePatch } from './model/types';
 
 /** Comandos que no cambian el libro (los puede usar quien solo tiene permiso de lectura). */
-export const READ_ONLY_OK = new Set(['open', 'recent', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo',
+export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo',
   'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
   'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList']);
 
@@ -120,7 +120,7 @@ function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSw
           }}>
           {MENUS[id].map((item, i) => {
             if ('sep' in item) return <div key={`sep-${i}`} role="separator" className="rc-sheet-menu__sep" />;
-            const pending = !isAvailable(item.phase);
+            const pending = !isAvailable(item);
             const blocked = pending || (readOnly && !READ_ONLY_OK.has(item.id));
             return (
               <button key={item.id} type="button" role="menuitem" disabled={blocked} title={pending ? interpolate(s.pendingHint, { n: item.phase }) : undefined}

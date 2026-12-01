@@ -1,0 +1,70 @@
+"""Libro leído de un archivo, antes de guardarlo: lo comparten todos los formatos de importación."""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+# (entrada, valor, formato): lo mismo que guarda `sheet_cells`. En una fórmula el valor es None hasta recalcular.
+Cell = tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]
+Key = tuple[int, int]
+
+MAX_LIST = 20  # ejemplos por aviso (hojas, funciones, celdas)
+
+
+@dataclass
+class SheetData:
+    name: str
+    hidden: bool = False
+    color: str | None = None
+    cells: dict[Key, Cell] = field(default_factory=dict)
+    # Resultado que guardó la aplicación que creó el archivo, por celda con fórmula (para comparar con REQUIEM).
+    cached: dict[Key, dict[str, Any] | None] = field(default_factory=dict)
+    merges: list[list[int]] = field(default_factory=list)
+    col_widths: dict[str, int] = field(default_factory=dict)
+    row_heights: dict[str, int] = field(default_factory=dict)
+    hidden_rows: list[list[int]] = field(default_factory=list)
+    hidden_cols: list[list[int]] = field(default_factory=list)
+    frozen_rows: int = 0
+    frozen_cols: int = 0
+    row_count: int = 1000
+    col_count: int = 26
+
+
+class Report:
+    """Lo que no se pudo conservar, por tipo. La interfaz lo explica en el idioma de cada persona."""
+
+    def __init__(self, fmt: str) -> None:
+        self.format = fmt
+        self.warnings: dict[str, dict[str, Any]] = {}
+        self.details: dict[str, Any] = {}
+
+    def warn(self, code: str, sheet: str | None = None, n: int = 1, item: str | None = None) -> None:
+        if n <= 0:
+            return
+        w = self.warnings.setdefault(code, {"code": code, "count": 0, "sheets": [], "items": []})
+        w["count"] += n
+        if sheet is not None and sheet not in w["sheets"] and len(w["sheets"]) < MAX_LIST:
+            w["sheets"].append(sheet)
+        if item is not None and item not in w["items"] and len(w["items"]) < MAX_LIST:
+            w["items"].append(item)
+
+    def out(self) -> list[dict[str, Any]]:
+        return sorted(self.warnings.values(), key=lambda w: w["code"])
+
+
+@dataclass
+class BookData:
+    sheets: list[SheetData]
+    report: Report
+    # Configuración regional que se dedujo del archivo (p. ej. coma decimal en un CSV separado por «;»).
+    settings: dict[str, Any] = field(default_factory=dict)
+
+
+def ranges(indexes: list[int]) -> list[list[int]]:
+    """[3, 4, 5, 9] → [[3, 5], [9, 9]] (así se guardan las filas y columnas ocultas)."""
+    out: list[list[int]] = []
+    for i in sorted(set(indexes)):
+        if out and out[-1][1] == i - 1:
+            out[-1][1] = i
+        else:
+            out.append([i, i])
+    return out

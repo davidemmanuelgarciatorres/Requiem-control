@@ -1,10 +1,10 @@
 # REQUIEM Spreadsheet — documentación técnica
 
-Última actualización: 2026-12-01 · Estado: **Fases 1 (Núcleo) y 2 (Cálculo) terminadas y probadas** · Siguiente: Fase 3 (Compatibilidad)
+Última actualización: 2026-12-01 · Estado: **Fases 1 (Núcleo) y 2 (Cálculo) terminadas y probadas · Fase 3 (Compatibilidad) en desarrollo: importar y exportar XLSX, CSV y TSV listo**
 
 Especificación principal: «Documento maestro — REQUIEM Spreadsheet, Data Intelligence & Business Automation».
-El documento llegó **cortado en la sección 14.1 («Automatizaciones … Generación de re…»)**: lo que falta de la
-sección 14 en adelante se pidió al propietario y no se ha inventado.
+El documento llegó en dos partes; con las secciones 14 a 28 (recibidas el 2026-12-01) está **completo**. La
+sección 8 de este archivo relaciona cada sección nueva con el plan.
 
 ## 1. Diagnóstico (Fase 0)
 
@@ -46,7 +46,7 @@ Cada motor tiene una responsabilidad y se comunica por interfaces internas (oper
 | 11 | Security & Permissions Engine | ✅ Base | RLS por organización en las 4 tablas, permisos en el servidor, límites |
 | 12 | Audit Engine | ✅ Base | Auditoría de libros + historial de cambios por revisión (`workbook_ops`) |
 | 13 | Integration Engine | ⏳ | Reutilizará `app/integrations` |
-| 14 | Import & Export Engine | ⏳ Fase 3 | — |
+| 14 | Import & Export Engine | 🟡 Fase 3 en desarrollo | `backend/app/sheets/files/` (XLSX, XLSM sin macros, CSV y TSV: importar y exportar), `frontend/src/features/spreadsheet/FileDialogs.tsx`. Pendiente en la fase: ODS, nombres definidos, impresión y otros formatos |
 
 ### 2.1 Modelo de datos (migración `0019_spreadsheet_core`)
 
@@ -111,6 +111,8 @@ de Excel (1,048,576 × 16,384).
 | `POST /api/workbooks/{id}/ops` | `data.write` |
 | `GET /api/workbooks/functions` (catálogo bilingüe: nombre, categoría, sintaxis, descripción) | `data.read` |
 | `GET /api/workbooks/{id}/sheets/{sid}/trace?r&c` (precedentes y dependientes de una celda) · `GET …/sheets/{sid}/errors` (celdas con error, máximo 500) | `data.read` |
+| `POST /api/workbooks/import` (multipart, campo `file`): crea un libro con un XLSX/XLSM/CSV/TSV y devuelve `{workbook, report}`. Cuenta como importación del plan | `data.write` + límite mensual `imports` |
+| `GET /api/workbooks/{id}/export?format=xlsx\|csv\|tsv[&sheet={sid}]`: descarga con `Content-Disposition` (nombre con acentos en `filename*`) | `data.read` |
 
 ### 2.4 Interfaz (`frontend/src/features/spreadsheet/`)
 
@@ -126,6 +128,7 @@ de Excel (1,048,576 × 16,384).
 | `useClipboard.ts` + `model/clipboard.ts` + `model/paste.ts` | Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets (TSV y tabla HTML) |
 | `model/numfmt.ts`, `model/a1.ts`, `model/style.ts` | Formatos numéricos de Excel, direcciones A1, combinar formatos |
 | `FormulaAssist.tsx` + `model/formula.ts` | Ayuda al escribir fórmulas en la celda y en la barra: sugerencias de funciones (flechas, Tab/Enter, Escape), sintaxis de la función actual y F4 (relativa ↔ absoluta). Solo la muestra el campo que tiene el foco |
+| `FileDialogs.tsx` | «Importar archivo» (con el informe de lo conservado y la comparación de fórmulas) y «Descargar» (XLSX, CSV, TSV); antes de descargar espera a que se guarden los cambios pendientes |
 | `FormulaDialogs.tsx` + `useFunctions.ts` | «Insertar función» (búsqueda por nombre o descripción, categorías, recientes), «Comprobar errores» y «Precedentes y dependientes»; catálogo de funciones en memoria |
 
 Lo que no está disponible aparece desactivado con la etiqueta «Próximamente» (la interfaz nunca muestra
@@ -160,6 +163,47 @@ con `sheet.recalc_too_large`) · un rango que lee una función puede tener hasta
 escribieron; los códigos de error se muestran como en Excel en español e inglés (`#DIV/0!`, `#N/A`…), con su
 explicación en la interfaz.
 
+### 2.6 Importar y exportar (Import & Export Engine, Fase 3)
+
+Archivos en `backend/app/sheets/files/`:
+
+| Archivo | Responsabilidad |
+|---|---|
+| `model.py` | `BookData`/`SheetData`: el libro leído de un archivo antes de guardarlo (lo comparten todos los formatos) y el informe |
+| `xlsx_read.py` | XLSX y XLSM (sin sus macros) → `BookData`: valores, fórmulas, formatos (incluidos los colores del tema de Office con su aclarado/oscurecido), combinadas, anchos y altos, ocultas, inmovilizado, color de pestaña, hojas ocultas |
+| `xlsx_write.py` | Libro → XLSX con las fórmulas en el formato de Excel **y el resultado de cada una** (lo muestran las vistas previas que no calculan, como las del teléfono) |
+| `formulas.py` | Traducción de fórmulas: al importar se quitan los prefijos `_xlfn.`/`_xlws.`; al exportar se pasan al inglés, con `,`, punto decimal y `_xlfn.` en las funciones de Excel 2010 o posteriores; nombres de hoja recortados a 31 caracteres (límite de Excel) y referencias renombradas |
+| `delimited.py` | CSV/TSV: importar como si se escribiera en cada celda; exportar los valores como se ven |
+| `service.py` | Importar a un libro nuevo (una transacción), comparar fórmulas y exportar |
+
+**Importar** crea un libro nuevo (nombre = nombre del archivo). Después del recálculo con el motor de REQUIEM se compara
+cada fórmula con el resultado que guardó la aplicación que creó el archivo: el informe dice cuántas coinciden, cuáles no
+(con ambos resultados) y cuáles no se pudieron comparar (sin resultado guardado, volátiles o con funciones desconocidas).
+También lista lo que no se importó: macros, gráficos, imágenes, tablas dinámicas, validaciones, formatos condicionales,
+comentarios, hipervínculos, protección, filtros, configuración de impresión, grupos, nombres definidos, vínculos a otros
+libros, fuentes no disponibles, etc. Nada se descarta en silencio.
+
+**Seguridad:** el formato se detecta por el contenido (la extensión solo tiene que coincidir); paquete OOXML real, sin
+cifrar, con límite de entradas y de compresión (anti «zip bomb»); las macros nunca se ejecutan ni se guardan; no se
+siguen vínculos externos; XML leído con expat ≥ 2.4 (protegido contra expansión de entidades). Al exportar CSV/TSV, un
+texto que empieza con `=` `+` `-` `@` se escribe con apóstrofo (inyección de fórmulas), salvo los números con formato.
+
+**Permisos y plan:** importar requiere `data.write` y cuenta como una importación del plan (el mismo límite mensual que
+el módulo de Datos, verificado en el servidor); exportar requiere `data.read` (un Observador puede descargar) y no
+consume el límite de exportaciones de reportes. Ambas acciones quedan en la auditoría (`workbook.import`,
+`workbook.export`).
+
+**Límites:** 10 MB por archivo (`MAX_UPLOAD_BYTES`), 100 MB descomprimido (`MAX_UNCOMPRESSED_BYTES`), 200 hojas,
+200,000 celdas por hoja, 100,000 fórmulas recalculadas; exportar XLSX hasta 1,000,000 de celdas y CSV/TSV hasta
+5,000,000 de campos.
+
+**Verificación independiente:** las pruebas abren el XLSX exportado con LibreOffice (instalado en el entorno), que lo
+recalcula con su propio motor y lo guarda; al importarlo de vuelta, todas las fórmulas coinciden. Además, los 359 casos
+de funciones se calculan en LibreOffice: coinciden todos salvo diferencias documentadas en la prueba (LibreOffice se
+aparta de Excel en `0^0`, MROUND con signos distintos, el 29/02/1900, CONTAR.SI con texto…; exporta otros códigos de
+error; su perfil está en inglés; su versión 24.2 no tiene BUSCARX/COINCIDIRX). Si LibreOffice no está instalado, esas
+dos pruebas se omiten.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -173,7 +217,8 @@ explicación en la interfaz.
 | Hipervínculos | ⏳ Fase 4 (la función HIPERVINCULO ya muestra su texto) |
 | Fórmulas | ✅ cálculo en el servidor, 190 funciones, recálculo incremental, referencias relativas/absolutas/mixtas y entre hojas, errores de Excel, modo manual |
 | Ayuda al escribir fórmulas | ✅ sugerencias, sintaxis, F4, insertar función, autosuma, mostrar fórmulas, comprobar errores; 🟡 precedentes/dependientes como lista (sin flechas) |
-| Nombres definidos | ⏳ Fase 3 |
+| Nombres definidos | 🔧 Fase 3 (siguiente iteración) |
+| Importar y exportar | ✅ XLSX (y XLSM sin macros), CSV, TSV · 🔧 ODS, otros formatos e impresión |
 | Guardado | ✅ automático por cambio, con estado visible (Guardado / Guardando / Sin conexión / Error) |
 | Recuperación | ✅ deshacer/rehacer, papelera de libros, hojas eliminadas recuperables con deshacer, reintento sin conexión |
 | Historial | ✅ lista de cambios por revisión (versiones restaurables: Fase 11) |
@@ -181,28 +226,29 @@ explicación en la interfaz.
 
 ## 4. Registro de funciones (menús)
 
-Estados: ✅ implementada y probada · 🟡 implementada parcialmente · ⏳ pendiente (fase del plan) · ⛔ bloqueada por
-dependencia externa. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
+Estados (sección 27.2 del documento maestro): ✅ probado (implementado y con pruebas) · 🟡 implementado
+parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del plan) · ⛔ bloqueado · 🔌 requiere integración
+externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡 2 · ⏳ 167
+Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 121 · 🟡 2 · 🔧 20 · ⏳ 151
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
 | Archivo | Nuevo libro | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Abrir | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Recientes | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Archivo | Importar | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Archivo | Importar | ✅ Implementada | pytest (XLSX con formatos, colores del tema, fórmulas, combinadas y tamaños; XLSM sin macros; CSV y TSV; archivos rechazados; límite del plan; permisos) + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Guardar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Guardar como | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Guardar una copia | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Cambiar nombre | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Archivo | Exportar | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Archivo | Descargar | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Archivo | Exportar | ✅ Implementada | pytest (fórmulas al formato de Excel con _xlfn., resultado guardado, formatos, nombres de hoja largos; CSV/TSV con protección contra inyección) + LibreOffice abre y recalcula igual + unitaria + e2e (escritorio y teléfono) (descarga real y reimportación) |
+| Archivo | Descargar | ✅ Implementada | mismo diálogo que «Exportar»: pytest + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Compartir | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Archivo | Publicar | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Archivo | Imprimir | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Archivo | Vista previa de impresión | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Archivo | Imprimir | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Archivo | Vista previa de impresión | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Archivo | Información | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Historial de cambios | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Versiones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -298,21 +344,21 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡
 | Insertar | Formulario | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Insertar | Símbolo | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Insertar | Ecuación | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Encabezado | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Insertar | Pie de página | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Insertar | Encabezado | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Insertar | Pie de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Insertar | Chips inteligentes | ⏳ Pendiente · Fase 8 (Bases de datos) | — |
 | Insertar | Elementos interactivos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Diseño de página | Temas | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Diseño de página | Colores | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Diseño de página | Fuentes | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Diseño de página | Efectos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Márgenes | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Orientación de página | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Tamaño de papel | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Área de impresión | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Saltos de página | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Escala | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Ajustar a página | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Márgenes | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Orientación de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Tamaño de papel | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Área de impresión | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Saltos de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Escala | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Diseño de página | Ajustar a página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Diseño de página | Fondo | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Diseño de página | Líneas de cuadrícula | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Diseño de página | Encabezados de filas y columnas | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
@@ -333,8 +379,8 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡
 | Fórmulas | Ingeniería | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
 | Fórmulas | Información | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
 | Fórmulas | Bases de datos | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
-| Fórmulas | Administrador de nombres | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Fórmulas | Definir nombre | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Fórmulas | Administrador de nombres | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Fórmulas | Definir nombre | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Fórmulas | Referencia absoluta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
 | Fórmulas | Referencia relativa | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
 | Fórmulas | Referencia mixta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
@@ -348,8 +394,8 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡
 | Fórmulas | Calcular hoja | ✅ Implementada | pytest + unitaria (comando). Recalcula el libro completo (en Excel, solo la hoja activa): el resultado de la hoja es el mismo. |
 | Fórmulas | Cálculo automático | ✅ Implementada | pytest + unitaria (comando) |
 | Fórmulas | Cálculo manual | ✅ Implementada | pytest (modo manual: solo se recalcula con «Calcular ahora») + unitaria (comando) |
-| Datos | Obtener datos | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Datos | Importar datos | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Datos | Obtener datos | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Datos | Importar datos | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Datos | Transformar datos | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Actualizar conexiones | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Ordenar | ⏳ Pendiente · Fase 4 (Análisis) | — |
@@ -392,9 +438,9 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡
 | Revisar | Permisos | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Historial de cambios | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Revisar | Inspeccionar documento | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Vista | Vista normal | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Vista | Vista de impresión | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Vista | Vista previa de saltos de página | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Vista | Vista normal | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Vista | Vista de impresión | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Vista | Vista previa de saltos de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Vista | Vistas personalizadas | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Vista | Acercar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Alejar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
@@ -445,9 +491,16 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡
 | Desarrollador | Eventos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Desarrollador | Depuración | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Desarrollador | Registros | ⏳ Pendiente · Fase 10 (Automatización) | — |
-| Desarrollador | Importar XML | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
-| Desarrollador | Exportar XML | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Desarrollador | Importar XML | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Desarrollador | Exportar XML | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
 | Desarrollador | Complementos | ⏳ Pendiente · Fase 10 (Automatización) | — |
+| IA | Panel de IA | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Fórmula con lenguaje natural | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Analizar con IA | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Limpiar datos con IA | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Generar informe con IA | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Explicar con IA | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Cambios hechos por IA | ⏳ Pendiente · Fase 6 (IA) | — |
 | Formato | Temas | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Formato | Formato de número | ✅ Implementada | pytest + unitaria |
 | Formato | Negrita | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
@@ -518,11 +571,31 @@ Parciales:
 | pytest | `backend/tests/test_formula_parser.py` (17) | Tokens que conservan cada carácter, precedencia de Excel, fórmulas inválidas, comillas en nombres de hoja, normalización, desplazamiento al copiar/rellenar, insertar/eliminar, mover, renombrar y eliminar hojas, reubicar una fórmula cortada |
 | pytest | `backend/tests/test_formula_functions.py` (368) | 366 casos (fórmula → resultado de Excel): operadores, conversiones y **al menos un caso por cada una de las 190 funciones**, en inglés y en español; coma decimal; booleanos en inglés y zona horaria |
 | pytest | `backend/tests/test_spreadsheet_formulas.py` (7) | Cadenas entre hojas, ciclos, un lote que actualiza todo; insertar/eliminar filas y columnas ajusta fórmulas en todas las hojas y se deshace exacto; renombrar y eliminar hojas; rellenar, cortar y pegar con referencias; volátiles, modo manual, recálculo y libros duplicados; límite de recálculo que rechaza el lote entero; catálogo, precedentes/dependientes y celdas con error |
-| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx` | Direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| pytest | `backend/tests/test_spreadsheet_files.py` (12) | Traducción de fórmulas y nombres de hoja; archivos manipulados (nombres de hoja repetidos o largos, combinadas encimadas); importar XLSX con valores, fechas, fórmulas, formatos, colores del tema, combinadas, tamaños, ocultas, inmovilizado y todo lo que no se importa en el informe; XLSM sin macros; archivos rechazados sin dejar nada a medias; límite del plan y permisos; exportar XLSX (fórmulas, resultados guardados, formatos) y reimportarlo idéntico; resultado alterado en el archivo detectado; CSV/TSV (coma decimal, Windows-1252, protección contra inyección); límites; **LibreOffice** abre y recalcula igual, y los casos de funciones coinciden salvo diferencias documentadas |
+| pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
+| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Archivos:** descargar el libro como XLSX y la hoja como CSV (descarga real del navegador), volver a importar el XLSX, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
-## 6. Limitaciones conocidas (Fases 1 y 2)
+## 6. Limitaciones conocidas (Fases 1, 2 y 3 en curso)
+
+Importar y exportar:
+
+- Se importa siempre a un libro nuevo; importar a hojas del libro abierto («Datos → Importar datos») llega en una
+  siguiente iteración. ODS, nombres definidos, impresión y PDF, y los formatos TXT, JSON, XML, HTML y SQL están en
+  desarrollo en esta fase; los libros `.xls` antiguos y los binarios `.xlsb` no se pueden importar (se pide guardarlos
+  como `.xlsx`).
+- No se importan: gráficos, imágenes, tablas dinámicas (quedan sus valores), validaciones, formatos condicionales,
+  comentarios, hipervínculos (queda el texto), filtros, protección, grupos y configuración de impresión; el informe
+  los cuenta. Las fuentes que REQUIEM no tiene se cambian por la predeterminada; texto girado, «reducir hasta ajustar»
+  y rellenos degradados no se aplican.
+- La hoja de REQUIEM es oscura: el texto negro automático de Excel se conserva solo sobre celdas con relleno; los
+  colores muy oscuros elegidos en Excel pueden leerse mal sobre el fondo oscuro.
+- Las filas sin alto propio toman el alto de REQUIEM (24 px), un poco más altas que en Excel (20 px).
+- Al exportar, los nombres de hoja de más de 31 caracteres se recortan (límite de Excel); las fórmulas que REQUIEM no
+  puede leer se guardan como texto y las referencias a hojas que no existen como `#REF!`.
+- Exportar a CSV/TSV escribe los valores como se ven (con su formato), igual que Excel y Google Sheets.
+
 
 Cálculo:
 
@@ -551,9 +624,43 @@ Núcleo:
 - Las vistas (zoom, líneas de cuadrícula, encabezados, barra de fórmulas, mostrar fórmulas) no se guardan entre visitas.
 - En la demostración sin servidor el módulo muestra «disponible en la versión con servidor».
 
-## 7. Próxima fase: Fase 3 — Compatibilidad
+## 7. Siguiente iteración: Fase 3 — ODS, nombres definidos, impresión y otros formatos
 
-Importar y exportar XLSX (valores, fórmulas, formatos, combinadas, anchos/altos, inmovilizar, varias hojas), CSV y
-ODS; nombres definidos (Administrador de nombres) y su uso en fórmulas; configuración de página e impresión. Se
-reutilizará `openpyxl` (ya es dependencia de REQUIEM) y se probará con archivos reales creados por Excel y Google
-Sheets, con un informe de lo que no se pudo importar en vez de perderlo en silencio.
+1. **ODS** (LibreOffice/OpenOffice): importar y exportar con la biblioteca estándar de Python (el formato es XML en un
+   ZIP), con fórmulas OpenFormula ↔ Excel; se verificará con LibreOffice.
+2. **Nombres definidos**: Administrador de nombres, «Definir nombre», su uso en fórmulas y su importación/exportación.
+3. **Configuración de página e impresión** (márgenes, orientación, tamaño, área de impresión, ajustar a página,
+   encabezado y pie), vista previa e impresión o PDF desde el navegador; exportar TXT, JSON, XML, HTML y SQL; importar
+   a hojas del libro abierto. Al terminar: reporte completo de la Fase 3.
+
+## 8. Documento maestro completo: secciones 14 a 28
+
+| Sección | Qué pide | Dónde queda en el plan |
+|---|---|---|
+| 14 Automation Engine | Macros, scripts, eventos, tareas programadas, condiciones, importaciones/exportaciones, reportes, notificaciones, aprobaciones y flujos; constructor con disparador, condición, acción, parámetros, permisos, confirmación, registro, resultado y manejo de errores | Fase 10. Se reutilizan `app/automations.py` y `app/worker.py` (ya tienen disparadores, aprobación y registro); menú Automatizar ya listado como pendiente |
+| 15 Agent Integration | 8 agentes (financiero, datos, inventario, ventas, reportes, pronóstico, auditoría, operaciones) con identidad, permisos, límites, historial, aprobación y errores; lo sensible exige autorización humana | Fase 10 (agentes dentro de la hoja). REQUIEM Control ya tiene el motor de agentes con aprobaciones (`app/agents`) |
+| 16 Collaboration Engine | Equipos, roles (propietario, editor, lector, comentador), permisos por hoja, rango y columna, edición simultánea, cursores, comentarios, menciones, versiones, comparar, restaurar, bloqueo | Fase 11. Hoy: revisión por libro, conflictos, historial y rangos de la organización |
+| 17 Seguridad y auditoría | Autenticación, roles, aislamiento, validación, registro, secretos, cifrado, respaldos, detección de operaciones sospechosas, registro de IA y agentes, reversión, retención | Base ya en REQUIEM Control (RLS, CSRF, 2FA, auditoría, límites); lo específico de la hoja (permisos finos, retención) en la Fase 11 |
+| 18 Integration Engine | Gmail, Drive, Sheets, Forms, Calendar, Outlook, OneDrive, SharePoint, Teams, PostgreSQL, MySQL, SQL Server, APIs, ERP, CRM, POS | Google (Gmail/Drive/Sheets) ya existe en REQUIEM Control; el resto 🔌 requiere integración externa (credenciales de cada servicio) y se conectará con interfaz documentada, sin simularlo |
+| 19 Formatos | XLSX, XLS, CSV, ODS, TSV, TXT, JSON, XML, HTML, PDF, SQL; macros y conexiones identificadas con advertencia | Fase 3: XLSX, CSV, TSV ✅; ODS, TXT, JSON, XML, HTML, SQL y PDF 🔧; XLS (formato binario antiguo): se pide guardarlo como XLSX; las macros se identifican y se avisa |
+| 20 Funciones exclusivas | Voz, historial de IA, comparar versiones, recuperar datos borrados, detectar fórmulas incorrectas, explicar dependencias, apps internas, formularios, reportes, dashboards, permisos por columna, datos sensibles, validación automática, tareas programadas, aprobaciones, agentes autorizados, modelo empresarial, diccionario y linaje de datos, auditoría, real vs. proyectado, incertidumbre, simulación de decisiones | Ya hay base: detectar fórmulas incorrectas y explicar dependencias (🟡, Fase 2), recuperar datos (deshacer y papelera), auditoría; real vs. proyectado, incertidumbre y simulación existen en el Business Reality Engine de REQUIEM Control y se conectarán en la Fase 9; el resto en sus fases (6 IA, 7 BI, 10 automatización, 11 colaboración) |
+| 21 Experiencia de usuario | Interfaz oscura y modular; menús incluido **Menú IA**; panel lateral de IA; adaptable a teléfono | Menú IA agregado (opciones «Próximamente», Fase 6); panel lateral de IA en la Fase 6; teléfono ✅ (pruebas Pixel 7) |
+| 22 Priorización | Fases 1–11 | Coincide con este plan |
+| 23 Requisitos de calidad | Funciones operativas, validación, errores, persistencia, pruebas, compatibilidad, seguridad, rendimiento, diseño adaptable, accesibilidad, documentación | Se aplican a cada iteración (pytest, Vitest, Playwright con axe en escritorio y teléfono) |
+| 24 Criterios de aceptación | 10 condiciones para considerar implementada una función | Son la definición de «✅ probado» del registro (sección 4) |
+| 25 Definición del producto | Hojas + análisis + datos + IA + BI + simulación + automatización | Objetivo general |
+| 26 Escalabilidad | Arquitectura modular, APIs internas, versionado, migraciones, extensiones, nuevos motores, agentes, proveedores de IA, formatos e idiomas | Motores separados por paquete (`sheets/calc`, `sheets/files`…), migraciones Alembic, proveedores de IA intercambiables en `app/ai_gateway.py`, textos en `i18n` |
+| 27 Documentación y mantenimiento | Documentación por módulo; inventario con 7 estados; mantenimiento | Este archivo; estados del registro alineados con 27.2 (sección 4); mantenimiento abajo |
+| 28 Visión | Módulos que comparten organizaciones, usuarios, roles, permisos, datos, integraciones, agentes, automatizaciones, auditoría y seguridad | La hoja usa la misma organización, rangos, permisos, auditoría y límites del plan que el resto de REQUIEM Control |
+
+## 9. Instalación y mantenimiento (sección 27 del documento maestro)
+
+- **Instalación:** no requiere nada adicional a REQUIEM Control (sin dependencias nuevas en las fases 1 a 3). Las
+  migraciones `0019` y `0020` se aplican con `alembic upgrade head`. LibreOffice es opcional y solo se usa en pruebas.
+- **Variables de entorno:** `MAX_UPLOAD_BYTES` (10 MB) y `MAX_UNCOMPRESSED_BYTES` (100 MB) limitan los archivos que
+  se importan; el resto usa la configuración general de REQUIEM Control.
+- **Mantenimiento:** si cambia el motor de cálculo, subir `CALC_VERSION` (`app/sheets/calc/engine.py`): cada libro se
+  recalcula al abrirse. Al agregar una función: registrarla, documentarla en `catalog.py`, agregar al menos un caso en
+  `test_formula_functions.py` y, si es de Excel 2010 o posterior, agregarla a `FUTURE_FUNCTIONS`
+  (`app/sheets/files/formulas.py`). Al habilitar una opción de menú: cambiar su fase o `READY_EARLY` en `menus.ts`,
+  con su comando y sus pruebas (una prueba exige que toda opción disponible haga algo).

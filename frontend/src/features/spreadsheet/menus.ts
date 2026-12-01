@@ -7,7 +7,7 @@
 /** Última fase terminada del plan de REQUIEM Spreadsheet. */
 export const CURRENT_PHASE = 2;
 
-export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'format', 'tools', 'extensions', 'help'] as const;
+export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'ai', 'format', 'tools', 'extensions', 'help'] as const;
 export type MenuId = (typeof MENU_IDS)[number];
 export type MenuItem = { id: string; phase: number; shortcut?: string } | { sep: true };
 
@@ -87,6 +87,11 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(10, 'formControls', 'buttons', 'checkboxControl', 'optionButtons', 'comboBoxes', 'listBoxes', 'scrollBars', 'spinners', 'labels', 'textBoxes'), sep,
     ...at(10, 'properties', 'events', 'debug', 'logs'), ...at(3, 'xmlImport', 'xmlExport'), ...at(10, 'addins'),
   ],
+  // Menú IA (documento maestro, 21.2 y 21.3): consultar, analizar, modificar con autorización y generar.
+  ai: [
+    ...at(6, 'aiAssistant', 'aiFormula', 'aiAnalyze', 'aiClean', 'aiReport'), sep,
+    ...at(6, 'aiExplain', 'aiHistory'),
+  ],
   format: [
     ...at(4, 'themes'), ...at(1, 'numberFormat', 'bold', 'italic', 'underline', 'strike', 'alignLeft', 'alignCenter', 'alignRight', 'wrap'),
     ...at(4, 'orientation'), ...at(1, 'merge', 'unmerge'), ...at(4, 'conditionalFormat', 'alternatingColors'), ...at(1, 'clearFormats'),
@@ -96,9 +101,12 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   help: [...at(1, 'helpLink', 'shortcuts'), ...at(2, 'functionList'), ...at(1, 'reportProblem')],
 };
 
-export const isAvailable = (phase: number) => phase <= CURRENT_PHASE;
+/** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
+export const READY_EARLY: ReadonlySet<string> = new Set(['import', 'export', 'download']);
+
+export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);
 
 /** Ids de los comandos disponibles hoy (en cualquier menú): todos deben estar implementados. */
 export const AVAILABLE_COMMANDS: string[] = [
-  ...new Set(Object.values(MENUS).flat().filter((i): i is { id: string; phase: number } => 'id' in i && isAvailable(i.phase)).map((i) => i.id)),
+  ...new Set(Object.values(MENUS).flat().filter((i): i is { id: string; phase: number } => 'id' in i && isAvailable(i)).map((i) => i.id)),
 ];

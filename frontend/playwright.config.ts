@@ -15,6 +15,9 @@ export default defineConfig({
     baseURL: 'http://localhost:4173',
     trace: 'off',
     locale: 'es-MX',
+    // Idioma del sistema en UTF-8, como en cualquier computadora o teléfono: sin él, Chromium descarta los nombres
+    // de archivo con acentos al descargar («Libro sin título.xlsx» → «download»).
+    launchOptions: { env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } },
   },
   webServer: [
     {

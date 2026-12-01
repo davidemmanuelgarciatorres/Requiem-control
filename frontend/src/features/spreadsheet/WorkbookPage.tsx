@@ -12,6 +12,7 @@ import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
 import { availableHandlers, type CommandContext } from './commands';
 import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
+import { ExportDialog, ImportDialog } from './FileDialogs';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
@@ -27,7 +28,7 @@ import { blockCount, useWorkbook } from './useWorkbook';
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'export' }
   | { kind: 'functions'; family?: string }
   | null;
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
@@ -736,6 +737,13 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'settings' && <SettingsDialog settings={wb.settings} readOnly={readOnly} onSave={saveSettings} onClose={closeDialog} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
       {dialog?.kind === 'functions' && <FunctionDialog fns={fns} initialFamily={dialog.family} onInsert={insertFunction} onClose={closeDialog} />}
+      {dialog?.kind === 'import' && (
+        <ImportDialog onClose={closeDialog} onOpen={(res) => { setDialog(null); navigate(`/sheets/${res.workbook.id}`); }} />
+      )}
+      {dialog?.kind === 'export' && (
+        <ExportDialog workbookId={id} sheetId={sheet.id} beforeExport={() => wbs.saved()} onClose={closeDialog}
+          onDone={(file) => { setDialog(null); notify(interpolate(s.exportDone, { file })); }} />
+      )}
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'trace' && (
         <TraceDialog workbookId={id} sheetId={sheet.id} r={target.r} c={target.c} onGo={goToRange} onClose={closeDialog} />

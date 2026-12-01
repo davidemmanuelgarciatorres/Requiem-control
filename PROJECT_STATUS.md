@@ -1,10 +1,10 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-12-01 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1 y 2 de 11 terminadas); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-12-01 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1 y 2 de 11 terminadas; Fase 3 en curso: importar y exportar XLSX, CSV y TSV listo); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
 
-### REQUIEM Spreadsheet — Fases 1 (núcleo) y 2 (cálculo) (detalle y registro de funciones en SPREADSHEET.md)
+### REQUIEM Spreadsheet — Fases 1 (núcleo), 2 (cálculo) y 3 en curso (detalle y registro de funciones en SPREADSHEET.md)
 | Funcionalidad | Cómo se verificó |
 |---|---|
 | Libros con papelera, hojas (agregar, renombrar, duplicar, mover, ocultar, color, eliminar), celdas dispersas en PostgreSQL con RLS; la hoja nunca se baja completa (bloques visibles) | pytest (incluye aislamiento entre organizaciones y Observador sin edición) + e2e escritorio y Pixel 7 |
@@ -14,7 +14,8 @@
 | Ayuda al escribir: sugerencias de funciones, sintaxis, F4, «Insertar función», Autosuma, mostrar fórmulas, comprobar errores, precedentes y dependientes (lista, sin flechas) | unitarias + e2e escritorio y Pixel 7 con axe |
 | Formato completo de celda, bordes, combinar, insertar/eliminar/ocultar/redimensionar filas y columnas, inmovilizar, deshacer/rehacer exactos, historial por revisión, conflictos entre ventanas | pytest + unitarias + e2e |
 | Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets; pegado especial (con fórmulas: valores calculados o referencias ajustadas); pincel de formato; rellenar | pytest + unitarias + e2e (teclado real) |
-| 14 menús con 287 entradas (algunas se repiten en varios menús): 120 disponibles (2 de ellas parciales) y 167 marcadas «Próximamente» y desactivadas; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
+| Importar XLSX (y XLSM sin macros), CSV y TSV a un libro nuevo con informe de lo que no se conservó y comparación de cada fórmula con el resultado guardado en el archivo; descargar el libro como XLSX (fórmulas con su resultado) y una hoja como CSV/TSV protegido contra inyección | pytest (incluye LibreOffice como verificador independiente) + unitarias + e2e escritorio y Pixel 7 con descarga real y reimportación |
+| 15 menús (se agregó «IA», documento maestro 21.2) con 294 entradas: 123 disponibles (2 parciales), 20 de la fase en curso y 151 de fases siguientes marcadas «Próximamente»; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
 
 
 ### Business Reality Engine

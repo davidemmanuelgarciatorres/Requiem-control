@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
@@ -223,6 +224,68 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     await expect(cell(page, 'E1')).toHaveText('30');
     await expect(cell(page, 'A4')).toHaveText('90');
     await expect(cell(page, 'F1')).toHaveText('#DIV/0!');
+    expect(errors).toEqual([]);
+  });
+
+  test('download as XLSX and CSV, then import the XLSX back: same values and every formula checked', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Producto');
+    await typeIn(page, 'B1', 'Monto');
+    await typeIn(page, 'A2', 'Martillo');
+    await typeIn(page, 'B2', '1200.5');
+    await typeIn(page, 'A3', 'Taladro');
+    await typeIn(page, 'B3', '$300.00');
+    await typeIn(page, 'B4', '=SUMA(B2:B3)');
+    await typeIn(page, 'B5', '=SI(B4>1000;"alto";"bajo")');
+    await expect(cell(page, 'B4')).toHaveText('1500.5');
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Descargar el libro completo como XLSX.
+    await menu(page, 'Archivo').click();
+    await page.getByRole('menuitem', { name: 'Descargar' }).click();
+    const dl = page.getByRole('dialog', { name: 'Descargar' });
+    const axeDl = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeDl.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    const [xlsx] = await Promise.all([page.waitForEvent('download'), dl.getByRole('button', { name: 'Descargar' }).click()]);
+    expect(xlsx.suggestedFilename()).toBe('Libro sin título.xlsx');
+    const xlsxPath = test.info().outputPath('libro.xlsx');
+    await xlsx.saveAs(xlsxPath);
+    await expect(page.getByText('Descargado: Libro sin título.xlsx')).toBeVisible();
+
+    // La hoja actual como CSV: valores como se ven.
+    await menu(page, 'Archivo').click();
+    await page.getByRole('menuitem', { name: 'Exportar' }).click();
+    await page.getByRole('dialog', { name: 'Descargar' }).getByRole('radio', { name: /CSV/ }).check();
+    const [csv] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('dialog', { name: 'Descargar' }).getByRole('button', { name: 'Descargar' }).click(),
+    ]);
+    expect(csv.suggestedFilename()).toBe('Libro sin título - Hoja 1.csv');
+    const text = await readFile((await csv.path())!, 'utf-8');
+    expect(text.replace('﻿', '').split('\r\n').slice(0, 5)).toEqual(['Producto,Monto', 'Martillo,1200.5', 'Taladro,$300.00', ',1500.5', ',alto']);
+
+    // Importar el XLSX descargado: libro nuevo, mismas cifras, y cada fórmula coincide con el resultado guardado.
+    await page.getByRole('link', { name: 'Volver a mis libros' }).click();
+    await page.getByRole('button', { name: 'Importar' }).click();
+    const imp = page.getByRole('dialog', { name: 'Importar archivo' });
+    await imp.getByLabel('Archivo').setInputFiles(xlsxPath);
+    await imp.getByRole('button', { name: 'Importar' }).click();
+    await expect(imp.getByText('Se importaron 1 hoja con 8 celdas y 2 fórmulas.')).toBeVisible();
+    await expect(imp.getByText('Comprobado: 2 fórmulas dan el mismo resultado que guardó el archivo.')).toBeVisible();
+    const axeImp = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeImp.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await imp.getByRole('button', { name: 'Abrir libro' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'libro' })).toBeVisible();
+    await expect(cell(page, 'B4')).toHaveText('1500.5');
+    await expect(cell(page, 'B5')).toHaveText('alto');
+    await expect(cell(page, 'B3')).toHaveText('$300.00');
+    await goTo(page, 'B4');
+    await expect(page.getByRole('textbox', { name: 'Barra de fórmulas' })).toHaveValue('=SUM(B2:B3)');
     expect(errors).toEqual([]);
   });
 

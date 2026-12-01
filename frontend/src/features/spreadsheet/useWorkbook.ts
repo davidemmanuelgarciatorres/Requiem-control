@@ -289,6 +289,15 @@ export function useWorkbook(id: string) {
 
   const loadedCells = useCallback((sheet: string) => cells.current.get(sheet) ?? NO_CELLS, []);
   const pending = useCallback(() => queue.current.length, []);
+  /** Espera a que se guarden los cambios pendientes (p. ej. antes de descargar). false si no se logra a tiempo. */
+  const saved = useCallback(async (timeoutMs = 15_000) => {
+    const until = Date.now() + timeoutMs;
+    while (queue.current.length > 0) {
+      if (Date.now() > until) return false;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return true;
+  }, []);
 
   const sheets: SheetMeta[] = useMemo(() => [...(wb?.sheets ?? [])].sort((a, b) => a.position - b.position), [wb]);
 
@@ -296,7 +305,7 @@ export function useWorkbook(id: string) {
     wb, setWb, error, sheets, version, epoch, save, lastError, loadError, notice, busy: shifting > 0,
     clearNotice: () => setNotice(null), clearError: () => setLastError(null),
     ensure, isLoaded, getCell, send, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
-    pending, loadedCells,
+    pending, saved, loadedCells,
   };
 }
 

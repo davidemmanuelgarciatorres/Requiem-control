@@ -269,6 +269,22 @@
 .rc-fn-syntax { margin: 0; font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.8125rem; color: var(--rc-text-secondary); overflow-wrap: anywhere; }
 .rc-fn-syntax b { color: var(--rc-accent); }
 
+/* --- Importar y descargar ------------------------------------------------------------ */
+.rc-sheet-import { display: grid; gap: var(--rc-space-2); font-size: var(--rc-fs-sm); }
+.rc-sheet-import p { margin: 0; }
+.rc-sheet-import__ok { color: var(--rc-success); }
+.rc-sheet-import__warn { color: var(--rc-warning); }
+.rc-sheet-import code { font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.rc-sheet-choices { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.rc-sheet-choices legend { margin-bottom: 4px; padding: 0; }
+.rc-sheet-choice {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; cursor: pointer;
+  border: 1px solid var(--rc-glass-border); border-radius: 8px; font-size: var(--rc-fs-sm);
+}
+.rc-sheet-choice.is-on { border-color: rgba(184, 240, 204, 0.55); background: var(--rc-accent-soft); }
+.rc-sheet-choice input { margin-top: 3px; accent-color: var(--rc-accent); }
+.rc-sheet-choice > span { display: grid; gap: 2px; min-width: 0; }
+
 /* --- Lista de libros ------------------------------------------------------------- */
 .rc-sheet-book { align-items: center; }
 .rc-sheet-book__icon { color: var(--rc-accent); flex-shrink: 0; }

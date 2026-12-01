@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Copy, FileSpreadsheet, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Copy, FileSpreadsheet, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useAuth } from '../../app/auth';
 import { usePreferences } from '../../app/preferences';
 import { Card } from '../../components/ui/Card';
@@ -13,6 +13,7 @@ import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { PromptDialog } from './Chrome';
 import { ConfirmDialog } from './Dialogs';
+import { ImportDialog } from './FileDialogs';
 import type { WorkbookSummary } from './model/types';
 
 /** Ruta /sheets: los libros de la organización y su papelera. */
@@ -33,6 +34,7 @@ export function WorkbooksPage() {
   const [dialog, setDialog] = useState<
     | { kind: 'rename'; item: WorkbookSummary }
     | { kind: 'purge'; item: WorkbookSummary }
+    | { kind: 'import' }
     | null
   >(null);
 
@@ -68,6 +70,11 @@ export function WorkbooksPage() {
             {canWrite && !trash && !demo && (
               <button type="button" className="rc-btn rc-btn--primary rc-btn--sm" onClick={create} disabled={busy}>
                 <Plus size={14} aria-hidden="true" /> {s.newBook}
+              </button>
+            )}
+            {canWrite && !trash && !demo && (
+              <button type="button" className="rc-btn rc-btn--glass rc-btn--sm" onClick={() => setDialog({ kind: 'import' })} disabled={busy}>
+                <Upload size={14} aria-hidden="true" /> {s.importButton}
               </button>
             )}
             {!demo && (
@@ -148,6 +155,9 @@ export function WorkbooksPage() {
       {dialog?.kind === 'purge' && (
         <ConfirmDialog message={interpolate(s.purgeConfirm, { name: dialog.item.name })} onClose={() => setDialog(null)}
           onOk={() => void run(() => sheetsApi.purge(dialog.item.id))} />
+      )}
+      {dialog?.kind === 'import' && (
+        <ImportDialog onClose={() => { setDialog(null); load(); }} onOpen={(res) => navigate(`/sheets/${res.workbook.id}`)} />
       )}
     </>
   );

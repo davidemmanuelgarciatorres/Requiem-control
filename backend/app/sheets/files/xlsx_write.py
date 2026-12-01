@@ -1,0 +1,260 @@
+"""Escritura de un libro de REQUIEM como XLSX (todas las hojas).
+
+Se conservan valores, fórmulas (traducidas al formato de Excel), el resultado de cada fórmula (para que las vistas
+previas que no calculan, como las del teléfono, lo muestren), formatos, combinadas, anchos y altos, filas y columnas
+ocultas, inmovilizado, color de pestaña y hojas ocultas. Excel y LibreOffice recalculan al abrir.
+"""
+
+import io
+import json
+import re
+from collections.abc import Iterable
+from typing import Any
+
+from openpyxl import Workbook as XWorkbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell.cell import Cell as XCell
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet import _writer as sheet_writer
+from openpyxl.xml.functions import Element, SubElement
+
+from app.sheets.calc.lexer import is_formula
+from app.sheets.files.formulas import excel_sheet_names, to_excel
+
+DEFAULT_COL_PX = 100
+DEFAULT_ROW_PX = 24
+EXCEL_ERRORS = frozenset({"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"})
+_BASE_FONT = ("Calibri", 11)  # fuente predeterminada de Excel para las celdas con formato propio
+_VA = {"middle": "center", "top": "top", "bottom": "bottom"}
+
+# ---- resultado guardado de cada fórmula
+#
+# openpyxl escribe las fórmulas sin su resultado. Para guardarlo, el escritor de celdas se envuelve: si la hoja trae
+# `_requiem_results` y la celda es una fórmula con resultado, se escribe <f> y <v> con su tipo; en cualquier otro caso
+# se usa el escritor original sin cambios (otras exportaciones de REQUIEM no se ven afectadas).
+
+_writer_module: Any = sheet_writer  # openpyxl no declara `write_cell` en sus tipos
+_original_write_cell = _writer_module.write_cell
+
+
+def _write_cell(xf: Any, worksheet: Any, cell: XCell, styled: bool | None = None) -> None:
+    results = getattr(worksheet, "_requiem_results", None)
+    formula = _raw_value(cell)
+    if not results or cell.data_type != "f" or not isinstance(formula, str):
+        _original_write_cell(xf, worksheet, cell, styled)
+        return
+    result = results.get((cell.row, cell.column))
+    if result is None:
+        _original_write_cell(xf, worksheet, cell, styled)
+        return
+    attrs = {"r": cell.coordinate}
+    if styled:
+        attrs["s"] = f"{cell.style_id}"
+    kind, text = result
+    if kind != "n":
+        attrs["t"] = kind
+    el = Element("c", attrs)
+    SubElement(el, "f").text = formula[1:]
+    SubElement(el, "v").text = text
+    xf.write(el)
+
+
+def _raw_value(cell: XCell) -> Any:
+    internals: Any = cell
+    return internals._value
+
+
+if getattr(_writer_module.write_cell, "__name__", "") != "_write_cell":
+    _writer_module.write_cell = _write_cell
+
+
+def _result(value: dict[str, Any] | None) -> tuple[str, str] | None:
+    """(tipo, texto) del resultado como va en <v>: n número, str texto, b lógico, e error."""
+    if not value:
+        return None
+    t, v = value.get("t"), value.get("v")
+    if t == "n":
+        return "n", repr(float(v or 0))
+    if t == "b":
+        return "b", "1" if v else "0"
+    if t == "e":
+        return ("e", str(v)) if v in EXCEL_ERRORS else ("e", "#VALUE!")
+    return "str", _clean(str(v if v is not None else ""))
+
+
+def _clean(text: str) -> str:
+    return ILLEGAL_CHARACTERS_RE.sub("", text)
+
+
+# ---- libro
+
+
+class SheetRows:
+    """Una hoja leída de la base para exportarla."""
+
+    def __init__(self, sheet: Any, cells: Iterable[tuple[int, int, str | None, dict[str, Any] | None, Any]]) -> None:
+        self.sheet = sheet
+        self.cells = cells
+
+
+def build_xlsx(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> bytes:
+    book = XWorkbook()
+    book.remove(book.worksheets[0])
+    decimal = settings.get("decimal", ".")
+    names = excel_sheet_names([s.sheet.name for s in sheets])
+    styles: dict[str, dict[str, Any]] = {}
+    for rows in sheets:
+        s = rows.sheet
+        ws = book.create_sheet(title=names[s.name])
+        ws.sheet_state = "hidden" if s.hidden else "visible"
+        if s.color:
+            ws.sheet_properties.tabColor = s.color[1:].upper()
+        ws.sheet_format.defaultColWidth = round(DEFAULT_COL_PX / 7, 4)
+        ws.sheet_format.defaultRowHeight = DEFAULT_ROW_PX * 0.75
+        ws.sheet_format.customHeight = True
+        results: dict[tuple[int, int], tuple[str, str]] = {}
+        for r, c, raw, value, style in rows.cells:
+            cell = ws.cell(row=r + 1, column=c + 1)
+            if raw is not None and is_formula(raw):
+                formula = to_excel(raw, decimal, names)
+                if formula is None:  # fórmula que REQUIEM no puede leer: se conserva como texto
+                    _text(cell, raw)
+                else:
+                    cell.value = "=" + _clean(formula)
+                    if (res := _result(value)) is not None:
+                        results[(r + 1, c + 1)] = res
+            else:
+                _constant(cell, value, raw)
+            if style:
+                _apply_style(cell, style, styles)
+        sheet_internals: Any = ws
+        sheet_internals._requiem_results = results
+        for col, px in (s.col_widths or {}).items():
+            ws.column_dimensions[get_column_letter(int(col) + 1)].width = round(int(px) / 7, 4)
+        for row, px in (s.row_heights or {}).items():
+            ws.row_dimensions[int(row) + 1].height = round(int(px) * 0.75, 2)
+        for a, b in s.hidden_cols or []:
+            for c in range(a, b + 1):
+                ws.column_dimensions[get_column_letter(c + 1)].hidden = True
+        for a, b in s.hidden_rows or []:
+            for r in range(a, b + 1):
+                ws.row_dimensions[r + 1].hidden = True
+        for r0, c0, r1, c1 in s.merges or []:  # después de las celdas: Excel solo conserva la de arriba a la izquierda
+            ws.merge_cells(start_row=r0 + 1, start_column=c0 + 1, end_row=r1 + 1, end_column=c1 + 1)
+        if s.frozen_rows or s.frozen_cols:
+            ws.freeze_panes = ws.cell(row=s.frozen_rows + 1, column=s.frozen_cols + 1)
+    if not book.worksheets:
+        book.create_sheet(title="Hoja 1")
+    if all(ws.sheet_state != "visible" for ws in book.worksheets):
+        book.worksheets[0].sheet_state = "visible"
+    book.active = next(i for i, ws in enumerate(book.worksheets) if ws.sheet_state == "visible")
+    book.calculation.fullCalcOnLoad = True  # Excel recalcula al abrir (HOY(), AHORA()… quedan al día)
+    book.properties.creator = "REQUIEM Control"
+    book.properties.title = name
+    buf = io.BytesIO()
+    book.save(buf)
+    return buf.getvalue()
+
+
+def _text(cell: XCell, text: str) -> None:
+    cell.value = _clean(text)
+    cell.data_type = "s"  # aunque empiece con «=» o parezca un error, es texto
+
+
+def _constant(cell: XCell, value: dict[str, Any] | None, raw: str | None) -> None:
+    if value is None:
+        if raw:
+            _text(cell, raw)
+        return
+    t, v = value.get("t"), value.get("v")
+    if t == "n":
+        n = float(v or 0)
+        cell.value = int(n) if n.is_integer() and abs(n) < 2**53 else n
+    elif t == "b":
+        cell.value = bool(v)
+    elif t == "e" and v in EXCEL_ERRORS:
+        cell.value = v
+        cell.data_type = "e"
+    else:
+        _text(cell, str(v if v is not None else ""))
+
+
+def _apply_style(cell: XCell, style: dict[str, Any], cache: dict[str, dict[str, Any]]) -> None:
+    key = json.dumps(style, sort_keys=True)
+    parts = cache.get(key)
+    if parts is None:
+        parts = cache[key] = _style_parts(style)
+    for attr, obj in parts.items():
+        setattr(cell, attr, obj)
+
+
+def _style_parts(st: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    font_keys = ("b", "i", "u", "s", "ff", "fs", "fc")
+    if any(k in st for k in font_keys):
+        out["font"] = Font(
+            name=st.get("ff") or _BASE_FONT[0],
+            size=st.get("fs") or _BASE_FONT[1],
+            bold=bool(st.get("b")),
+            italic=bool(st.get("i")),
+            underline=st.get("u"),
+            strike=bool(st.get("s")),
+            color=st["fc"][1:].upper() if st.get("fc") else None,
+        )
+    if st.get("bg"):
+        out["fill"] = PatternFill("solid", fgColor=st["bg"][1:].upper())
+    if any(k in st for k in ("ha", "va", "wr", "ind")):
+        out["alignment"] = Alignment(
+            horizontal=st.get("ha"),
+            vertical=_VA.get(st.get("va") or "bottom"),
+            wrap_text=bool(st.get("wr")) or None,
+            indent=st.get("ind") or 0,
+        )
+    sides = {}
+    for key, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
+        if b := st.get(key):
+            sides[side] = Side(style=b.get("s", "thin"), color=str(b.get("c", "#000000"))[1:].upper())
+    if sides:
+        out["border"] = Border(
+            top=sides.get("top"), bottom=sides.get("bottom"), left=sides.get("left"), right=sides.get("right")
+        )
+    if st.get("nf"):
+        out["number_format"] = excel_code(st["nf"])
+    return out
+
+
+def excel_code(code: str) -> str:
+    """En español la hoja acepta «aaaa» para el año (como Excel en español); en el archivo va «yyyy»."""
+    plain = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code).lower()
+    if "a" not in plain or not any(ch in plain for ch in "dmhs"):
+        return code
+    out, i, quoted = [], 0, False
+    upper = code.upper()
+    while i < len(code):
+        ch = code[i]
+        if ch == '"':
+            quoted = not quoted
+        elif ch == "\\" and i + 1 < len(code):
+            out.append(code[i : i + 2])
+            i += 2
+            continue
+        elif ch == "[" and not quoted:
+            end = code.find("]", i)
+            end = len(code) - 1 if end < 0 else end
+            out.append(code[i : end + 1])
+            i = end + 1
+            continue
+        elif not quoted and ch in "aA":
+            if upper.startswith("AM/PM", i):
+                out.append(code[i : i + 5])
+                i += 5
+                continue
+            if upper.startswith("A/P", i):
+                out.append(code[i : i + 3])
+                i += 3
+                continue
+            ch = "y"
+        out.append(ch)
+        i += 1
+    return "".join(out)

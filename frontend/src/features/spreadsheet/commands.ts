@@ -19,7 +19,7 @@ export type CommandContext = {
   go: (path: string) => void;
   newWindow: () => void;
   ask: (label: string, initial: string, onOk: (value: string) => void) => void;
-  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat') => void;
+  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'export') => void;
   notify: (message: string) => void;
   zoom: (z: number | ((z: number) => number)) => void;
   zoomToSelection: () => void;
@@ -72,6 +72,9 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     saveCopy: () => ctx.workbook.duplicate(false),
     rename: () => ctx.workbook.rename(),
     info: () => ctx.dialog('info'),
+    import: () => ctx.dialog('import'),
+    export: () => ctx.dialog('export'),
+    download: () => ctx.dialog('export'),
     history: () => ctx.dialog('history'),
     settings: () => ctx.dialog('settings'),
     trash: () => ctx.workbook.trash(),
