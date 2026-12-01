@@ -68,7 +68,7 @@ def _ai_costs(db: Session, org_id: Any) -> dict[str, Any]:
 
 @router.get("/status")
 def system_status(
-    ctx: AuthContext = Depends(require_permission("org.update")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("org.update")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     s = get_settings()
     try:

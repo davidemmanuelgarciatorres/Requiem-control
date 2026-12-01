@@ -19,6 +19,6 @@ def finance_overview(
     period_a: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     period_b: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     return finance.overview(db, ctx.require_org().id, dataset_id, period_a, period_b)

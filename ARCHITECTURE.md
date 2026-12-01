@@ -120,7 +120,9 @@ Módulos previstos en `backend/app/` para fases siguientes (se crearán al imple
    activo, y en POST/PATCH/DELETE compara `X-CSRF-Token` con el token de la sesión (tiempo constante).
 3. `set_tenant_context`: `set_config('app.current_user_id' / 'app.current_org_id', …, true)` con alcance de transacción.
 4. Se carga la membresía en la organización activa → rol → permisos. `require_permission("…")` protege cada endpoint.
-5. Una transacción por petición: commit al final o rollback ante error.
+5. Una transacción por petición: commit al final o rollback ante error. El commit ocurre **antes** de enviar la
+   respuesta (`Depends(get_db, scope="function")` en todas las rutas, verificado por `tests/test_db_scope.py`):
+   el cliente nunca recibe «guardado» de algo que aún no está en la base, y su siguiente petición siempre lo ve.
 
 ### Modelo de datos
 ```

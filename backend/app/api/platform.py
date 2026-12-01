@@ -42,7 +42,7 @@ def me(ctx: AuthContext = Depends(get_auth)) -> dict[str, bool]:
 
 @router.get("/organizations")
 def organizations(
-    _: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)
+    _: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     rows = db.execute(text("SELECT * FROM platform_overview()")).mappings().all()
     return [
@@ -70,7 +70,7 @@ def set_plan(
     body: PlanIn,
     request: Request,
     ctx: AuthContext = Depends(require_platform_admin),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, str]:
     ids = {r[0] for r in db.execute(text("SELECT * FROM all_organization_ids()")).all()}
     if org_id not in ids:
@@ -92,7 +92,9 @@ def set_plan(
 
 
 @router.get("/payments")
-def payments(_: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def payments(
+    _: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db, scope="function")
+) -> list[dict[str, Any]]:
     rows = transfers.platform_list(db)
     # Estado de la factura de cada pago confirmado (sin datos fiscales; solo si los capturó o no).
     inv = {
@@ -116,7 +118,9 @@ def invoicing_status(_: AuthContext = Depends(require_platform_admin)) -> dict[s
 
 @router.post("/payments/{payment_id}/invoice")
 def issue_invoice(
-    payment_id: UUID, ctx: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)
+    payment_id: UUID,
+    ctx: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Emite el CFDI de un pago ya confirmado (decisión de quien opera; nunca automática). Idempotente."""
     return invoicing.invoice_out(invoicing.issue(db, payment_id, ctx.user.id))
@@ -129,7 +133,10 @@ class DecideIn(BaseModel):
 
 @router.post("/payments/{payment_id}")
 def decide_payment(
-    payment_id: UUID, body: DecideIn, ctx: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)
+    payment_id: UUID,
+    body: DecideIn,
+    ctx: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Confirmar SOLO después de ver el depósito en tu banco. Atómico: no se puede confirmar dos veces."""
     out = transfers.decide(db, payment_id, ctx.user.id, body.confirm)
@@ -139,7 +146,9 @@ def decide_payment(
 
 
 @router.get("/metrics")
-def metrics(_: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db)) -> dict[str, Any]:
+def metrics(
+    _: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db, scope="function")
+) -> dict[str, Any]:
     """Últimos 30 días: visitas a páginas públicas, sitios de origen, registros y organizaciones que pagan."""
     visits = db.execute(
         text("SELECT day, sum(count) FROM page_visits WHERE day >= current_date - 29 GROUP BY day ORDER BY day")

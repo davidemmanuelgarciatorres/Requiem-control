@@ -39,7 +39,14 @@ def side_session_factory() -> sessionmaker[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """Dependencia de FastAPI: una sesión/transacción por petición."""
+    """Dependencia de FastAPI: una sesión/transacción por petición.
+
+    Se declara SIEMPRE como `Depends(get_db, scope="function")`: así el commit ocurre antes de enviar la respuesta.
+    Con el alcance predeterminado ("request"), FastAPI confirma DESPUÉS de responder: el cliente podía recibir
+    «creado» o «guardado» y su siguiente petición no encontrar los datos (o un commit fallido quedar como éxito).
+    Una prueba (`tests/test_db_scope.py`) revisa todas las rutas. Todas deben usar el mismo alcance: FastAPI separa
+    la caché de dependencias por alcance y, con alcances mezclados, una petición abriría dos transacciones.
+    """
     db = _session_factory()()
     try:
         yield db

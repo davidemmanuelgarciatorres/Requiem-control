@@ -37,7 +37,9 @@ def _csv_response(text: str, filename: str) -> Response:
 
 @router.post("/api/reports", response_model=ReportOut, status_code=201)
 def create_report(
-    body: ReportCreateIn, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    body: ReportCreateIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     r = reports.create_from_execution(
         db, org=ctx.require_org(), user_id=ctx.user.id, execution_id=body.execution_id, title=body.title
@@ -47,7 +49,7 @@ def create_report(
 
 @router.get("/api/reports", response_model=list[ReportSummaryOut])
 def list_reports(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Report)
@@ -60,7 +62,9 @@ def list_reports(
 
 @router.get("/api/reports/{report_id}", response_model=ReportOut)
 def get_report(
-    report_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    report_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     r = reports.get(db, ctx.require_org().id, report_id)
     return {**_summary(r), "content": r.content, "comparison": reports.comparison(db, r)}
@@ -71,7 +75,7 @@ def delete_report(
     report_id: UUID,
     response: Response,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     r = reports.get(db, ctx.require_org().id, report_id)
     db.delete(r)
@@ -89,7 +93,9 @@ def delete_report(
 
 @router.get("/api/reports/{report_id}/export.csv")
 def export_report(
-    report_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    report_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     r = reports.get(db, ctx.require_org().id, report_id)
     entitlements.ensure_tool_available(db, r.organization_id, "exports")
@@ -108,7 +114,9 @@ def export_report(
 
 @router.get("/api/datasets/{dataset_id}/export.csv")
 def export_dataset(
-    dataset_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    dataset_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     ds, _ = ingestion.get_dataset(db, ctx.require_org().id, dataset_id)
     keys = [c["key"] for c in ds.columns]
@@ -133,7 +141,7 @@ def export_dataset(
 
 @router.get("/api/dashboard/summary")
 def dashboard_summary(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     """Indicadores del panel calculados con los datos reales de la organización (sin datos de demostración)."""
     org = ctx.require_org()

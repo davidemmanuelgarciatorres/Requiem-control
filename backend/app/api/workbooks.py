@@ -44,14 +44,18 @@ class WorkbookPatch(BaseModel):
 
 @router.get("")
 def list_workbooks(
-    trash: bool = False, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    trash: bool = False,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
     return service.list_workbooks(db, ctx.require_org().id, trash=trash)
 
 
 @router.post("", status_code=201)
 def create_workbook(
-    body: WorkbookIn, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    body: WorkbookIn,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     wb = service.create(db, ctx.require_org().id, ctx.user.id, body.name)
     return service.workbook_out(db, wb)
@@ -65,7 +69,9 @@ def functions(ctx: AuthContext = Depends(require_permission("data.read"))) -> li
 
 @router.get("/{workbook_id}")
 def get_workbook(
-    workbook_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    workbook_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     return service.workbook_out(db, service.get(db, ctx.require_org().id, workbook_id))
 
@@ -75,7 +81,7 @@ def update_workbook(
     workbook_id: UUID,
     body: WorkbookPatch,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
     settings = body.settings.model_dump(exclude_none=True) if body.settings else None
@@ -88,7 +94,7 @@ def duplicate_workbook(
     workbook_id: UUID,
     body: WorkbookIn,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     wb = service.get(db, ctx.require_org().id, workbook_id)
     return service.workbook_out(db, service.duplicate(db, wb, ctx.user.id, body.name))
@@ -99,7 +105,7 @@ def delete_workbook(
     workbook_id: UUID,
     permanent: bool = False,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> None:
     """Primero va a la papelera; `permanent=true` borra uno que ya está en la papelera."""
     org = ctx.require_org()
@@ -111,7 +117,9 @@ def delete_workbook(
 
 @router.post("/{workbook_id}/restore")
 def restore_workbook(
-    workbook_id: UUID, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    workbook_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     wb = service.get(db, ctx.require_org().id, workbook_id, trashed=True, lock=True)
     service.restore(db, wb, ctx.user.id)
@@ -127,7 +135,7 @@ def read_cells(
     r1: int = Query(ge=0),
     c1: int = Query(ge=0),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     wb = service.get(db, ctx.require_org().id, workbook_id)
     try:
@@ -142,7 +150,7 @@ def apply_ops(
     workbook_id: UUID,
     body: OpsIn,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
     return service.apply(db, wb, ctx.user.id, body)
@@ -153,7 +161,7 @@ def history(
     workbook_id: UUID,
     limit: int = Query(default=50, ge=1, le=200),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
     return service.history(db, service.get(db, ctx.require_org().id, workbook_id), limit)
 
@@ -165,7 +173,7 @@ def trace(
     r: int = Query(ge=0),
     c: int = Query(ge=0),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Precedentes (lo que lee la fórmula de la celda) y dependientes (las fórmulas que leen la celda)."""
     return service.trace(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
@@ -176,7 +184,7 @@ def errors(
     workbook_id: UUID,
     sheet_id: UUID,
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
     """Celdas con error de la hoja (Fórmulas → Comprobar errores)."""
     return service.cell_errors(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)

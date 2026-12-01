@@ -65,7 +65,7 @@ def _get_execution(db: Session, org_id: UUID, execution_id: UUID) -> AgentExecut
 
 @router.get("", response_model=AgentsOut)
 def list_agents(
-    ctx: AuthContext = Depends(require_permission("org.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("org.read")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     org = ctx.require_org()
     active = runner.active_agent_ids(db, org.id)
@@ -121,7 +121,7 @@ def set_activation(
     body: ActivationIn,
     response: Response,
     ctx: AuthContext = Depends(require_permission("agents.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     runner.set_activation(db, org_id=ctx.require_org().id, user_id=ctx.user.id, agent_id=agent_id, active=body.active)
     response.status_code = 204
@@ -135,7 +135,7 @@ def run_agent(
     background: BackgroundTasks,
     response: Response,
     ctx: AuthContext = Depends(require_permission("agents.run")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     execution, created = runner.create_execution(
@@ -164,7 +164,7 @@ def run_agent(
 def list_executions(
     limit: int = Query(20, ge=1, le=100),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
     org = ctx.require_org()
     rows = db.execute(
@@ -178,14 +178,18 @@ def list_executions(
 
 @router.get("/executions/{execution_id}", response_model=ExecutionOut)
 def get_execution(
-    execution_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    execution_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     return _execution_out(db, _get_execution(db, ctx.require_org().id, execution_id))
 
 
 @router.post("/executions/{execution_id}/cancel", response_model=ExecutionOut)
 def cancel(
-    execution_id: UUID, ctx: AuthContext = Depends(require_permission("agents.run")), db: Session = Depends(get_db)
+    execution_id: UUID,
+    ctx: AuthContext = Depends(require_permission("agents.run")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     e = _get_execution(db, ctx.require_org().id, execution_id)
     runner.cancel_execution(db, e, ctx.user.id)
@@ -196,7 +200,7 @@ def cancel(
 def list_approvals(
     status: str | None = Query(None, pattern=r"^(pending|approved|rejected|executed|failed|cancelled)$"),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[Approval]:
     q = select(Approval).where(Approval.organization_id == ctx.require_org().id)
     if status:
@@ -210,7 +214,7 @@ def decide(
     body: DecisionIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("approvals.decide")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Approval:
     return approvals_service.decide(
         db,

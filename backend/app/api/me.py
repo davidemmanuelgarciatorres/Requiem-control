@@ -31,7 +31,9 @@ def _list(db: Session, ctx: AuthContext) -> list[UserFloater]:
 
 
 @router.get("/floaters", response_model=FloatersOut)
-def get_floaters(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_floaters(
+    ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
+) -> dict[str, Any]:
     return {
         "preferences": _prefs(ctx),
         "images": [FloaterOut.model_validate(f, from_attributes=True) for f in _list(db, ctx)],
@@ -41,7 +43,10 @@ def get_floaters(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get
 
 @router.post("/floaters", response_model=FloaterOut, status_code=201)
 async def add_floater(
-    request: Request, file: UploadFile = File(...), ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    request: Request,
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UserFloater:
     used = {f.position for f in _list(db, ctx)}
     free = [p for p in range(MAX_FLOATERS) if p not in used]
@@ -70,7 +75,9 @@ async def add_floater(
 
 
 @router.get("/floaters/{floater_id}/image")
-def floater_image(floater_id: UUID, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> Response:
+def floater_image(
+    floater_id: UUID, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
+) -> Response:
     f = db.execute(
         select(UserFloater).where(UserFloater.id == floater_id, UserFloater.user_id == ctx.user.id)
     ).scalar_one_or_none()
@@ -83,7 +90,10 @@ def floater_image(floater_id: UUID, ctx: AuthContext = Depends(get_auth), db: Se
 
 @router.delete("/floaters/{floater_id}", status_code=204)
 def delete_floater(
-    floater_id: UUID, response: Response, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    floater_id: UUID,
+    response: Response,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     f = db.execute(
         select(UserFloater).where(UserFloater.id == floater_id, UserFloater.user_id == ctx.user.id)
@@ -97,7 +107,7 @@ def delete_floater(
 
 @router.put("/preferences/floaters", response_model=FloaterPreferences)
 def set_floater_preferences(
-    body: FloaterPreferences, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    body: FloaterPreferences, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
 ) -> FloaterPreferences:
     prefs = dict(ctx.user.ui_preferences or {})
     prefs["floaters"] = body.model_dump()

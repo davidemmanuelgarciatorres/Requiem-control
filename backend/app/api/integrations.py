@@ -30,7 +30,9 @@ class SheetImportIn(BaseModel):
 
 
 @router.get("")
-def status(ctx: AuthContext = Depends(require_permission("org.read")), db: Session = Depends(get_db)) -> dict[str, Any]:
+def status(
+    ctx: AuthContext = Depends(require_permission("org.read")), db: Session = Depends(get_db, scope="function")
+) -> dict[str, Any]:
     org = ctx.require_org()
     integ = google.get(db, org.id)
     missing = google.missing_configuration()
@@ -56,7 +58,7 @@ def status(ctx: AuthContext = Depends(require_permission("org.read")), db: Sessi
 def connect(
     body: ConnectIn,
     ctx: AuthContext = Depends(require_permission("integrations.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, str]:
     url = google.start(db, org_id=ctx.require_org().id, user_id=ctx.user.id, services=body.services)
     return {"authorization_url": url}
@@ -69,7 +71,7 @@ def callback(
     code: str | None = Query(default=None, max_length=2000),
     error: str | None = Query(default=None, max_length=200),
     ctx: AuthContext = Depends(get_auth),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> RedirectResponse:
     """Google redirige aquí al navegador. Siempre se termina en /integrations con el resultado (sin datos sensibles)."""
     org = ctx.require_org()
@@ -98,7 +100,7 @@ def callback(
 def disconnect(
     response: Response,
     ctx: AuthContext = Depends(require_permission("integrations.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     google.disconnect(db, org_id=ctx.require_org().id, user_id=ctx.user.id)
     response.status_code = 204
@@ -109,14 +111,16 @@ def disconnect(
 def spreadsheets(
     q: str | None = Query(default=None, max_length=100),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
     return google.list_spreadsheets(db, ctx.require_org().id, q)
 
 
 @router.get("/google/sheets/{spreadsheet_id}")
 def spreadsheet(
-    spreadsheet_id: str, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    spreadsheet_id: str,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     if not spreadsheet_id.replace("-", "").replace("_", "").isalnum():
         raise ApiError(422, "request.invalid", "Identificador inválido.")
@@ -128,7 +132,7 @@ def import_sheet(
     body: SheetImportIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Convierte la pestaña en CSV y la pasa por el MISMO flujo seguro de importación."""
     org = ctx.require_org()
@@ -151,13 +155,13 @@ def import_sheet(
 
 @router.get("/google/drive/recent")
 def drive(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     return google.drive_recent(db, ctx.require_org().id)
 
 
 @router.get("/google/gmail/recent")
 def gmail(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     return google.gmail_recent(db, ctx.require_org().id)

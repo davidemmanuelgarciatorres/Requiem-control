@@ -90,7 +90,7 @@ def send_verification(db: Session, user: User, background: BackgroundTasks) -> N
 # --- Contraseña -------------------------------------------------------------------------------
 @router.post("/api/auth/password/forgot", status_code=202)
 def forgot(
-    body: ForgotIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)
+    body: ForgotIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db, scope="function")
 ) -> dict[str, bool]:
     """Siempre responde igual, exista o no la cuenta (no revela qué correos están registrados)."""
     ip = client_ip(request)
@@ -114,7 +114,7 @@ def forgot(
 
 @router.post("/api/auth/password/reset")
 def reset(
-    body: ResetIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)
+    body: ResetIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db, scope="function")
 ) -> dict[str, bool]:
     ip = client_ip(request)
     if not token_limiter.hit(f"token:{ip}"):
@@ -139,7 +139,7 @@ def change(
     request: Request,
     background: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, bool]:
     user = ctx.user
     if not verify_password(user.password_hash, body.current_password):
@@ -163,7 +163,7 @@ def change(
 
 # --- Verificación de correo -----------------------------------------------------------------------
 @router.post("/api/auth/email/verify")
-def verify_email(body: TokenIn, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
+def verify_email(body: TokenIn, request: Request, db: Session = Depends(get_db, scope="function")) -> dict[str, bool]:
     if not token_limiter.hit(f"token:{client_ip(request)}"):
         raise ApiError(429, "auth.rate_limited", "Demasiados intentos. Espera un momento.")
     user = accounts.consume(db, body.token, "email_verify")
@@ -176,7 +176,7 @@ def verify_email(body: TokenIn, request: Request, db: Session = Depends(get_db))
 
 @router.post("/api/auth/email/resend", status_code=202)
 def resend(
-    background: BackgroundTasks, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    background: BackgroundTasks, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, bool]:
     if ctx.user.email_verified_at is not None:
         return {"accepted": False}
@@ -189,7 +189,7 @@ def resend(
 # --- Invitaciones ----------------------------------------------------------------------------------
 @router.get("/api/organizations/current/invitations")
 def list_invitations(
-    ctx: AuthContext = Depends(require_permission("members.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("members.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Invitation, Role.code)
@@ -216,7 +216,7 @@ def create_invitation(
     request: Request,
     background: BackgroundTasks,
     ctx: AuthContext = Depends(require_permission("members.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     from app.api.organizations import _assert_can_manage
 
@@ -277,7 +277,7 @@ def revoke_invitation(
     invitation_id: UUID,
     response: Response,
     ctx: AuthContext = Depends(require_permission("members.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     inv = db.execute(
@@ -302,7 +302,7 @@ def revoke_invitation(
 
 @router.get("/api/invitations/preview")
 def preview(
-    request: Request, token: str = Query(min_length=10, max_length=200), db: Session = Depends(get_db)
+    request: Request, token: str = Query(min_length=10, max_length=200), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, object]:
     if not token_limiter.hit(f"token:{client_ip(request)}"):
         raise ApiError(429, "auth.rate_limited", "Demasiados intentos. Espera un momento.")
@@ -313,7 +313,9 @@ def preview(
 
 
 @router.post("/api/invitations/accept")
-def accept(body: TokenIn, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> dict[str, str]:
+def accept(
+    body: TokenIn, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
+) -> dict[str, str]:
     org_id = accounts.accept_invitation(db, body.token, ctx.user.id)
     if org_id is None:
         raise ApiError(400, "invitation.invalid", "La invitación no es válida, ya caducó o es para otro correo.")
@@ -325,7 +327,9 @@ def accept(body: TokenIn, ctx: AuthContext = Depends(get_auth), db: Session = De
 
 # --- Sesiones activas ---------------------------------------------------------------------------------
 @router.get("/api/auth/sessions")
-def list_sessions(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_sessions(
+    ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
+) -> list[dict[str, Any]]:
     rows = db.execute(
         select(UserSession)
         .where(UserSession.user_id == ctx.user.id, UserSession.expires_at > datetime.now(UTC))
@@ -346,7 +350,10 @@ def list_sessions(ctx: AuthContext = Depends(get_auth), db: Session = Depends(ge
 
 @router.delete("/api/auth/sessions/{session_id}", status_code=204)
 def revoke_session(
-    session_id: UUID, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    session_id: UUID,
+    request: Request,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     if session_id == ctx.session.id:
         raise ApiError(409, "auth.current_session", "Para cerrar esta sesión usa «Cerrar sesión».")
@@ -369,7 +376,7 @@ def revoke_session(
 
 @router.post("/api/auth/sessions/revoke-others")
 def revoke_others(
-    request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, int]:
     n = db.execute(
         delete(UserSession)
@@ -398,7 +405,7 @@ def transfer_leadership(
     body: TransferIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("org.delete")),  # solo el Líder
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, str]:
     org = ctx.require_org()
     target = db.execute(
@@ -442,7 +449,7 @@ def _require_crypto() -> None:
 
 
 @router.post("/api/auth/mfa/setup")
-def mfa_setup(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> dict[str, str]:
+def mfa_setup(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")) -> dict[str, str]:
     _require_crypto()
     if ctx.user.totp_enabled_at:
         raise ApiError(409, "mfa.already_enabled", "La verificación en dos pasos ya está activa.")
@@ -454,7 +461,10 @@ def mfa_setup(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db
 
 @router.post("/api/auth/mfa/enable")
 def mfa_enable(
-    body: MfaCodeIn, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    body: MfaCodeIn,
+    request: Request,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, list[str]]:
     _require_crypto()
     user = ctx.user
@@ -480,7 +490,10 @@ def mfa_enable(
 
 @router.post("/api/auth/mfa/disable")
 def mfa_disable(
-    body: MfaDisableIn, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    body: MfaDisableIn,
+    request: Request,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, bool]:
     user = ctx.user
     if not user.totp_enabled_at:

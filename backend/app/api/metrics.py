@@ -27,7 +27,7 @@ class VisitIn(BaseModel):
 
 
 @router.post("/visit", status_code=204)
-def visit(body: VisitIn, request: Request, db: Session = Depends(get_db)) -> None:
+def visit(body: VisitIn, request: Request, db: Session = Depends(get_db, scope="function")) -> None:
     if not visit_limiter.hit(f"visit:{client_ip(request) or '?'}"):  # la IP solo se usa como hash efímero del límite
         return
     path = body.path if body.path in PATHS else "other"

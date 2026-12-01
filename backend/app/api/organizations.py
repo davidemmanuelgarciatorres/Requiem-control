@@ -48,7 +48,9 @@ router = APIRouter(prefix="/api/organizations", tags=["organizations"])
 
 
 @router.get("", response_model=list[OrganizationOut])
-def list_mine(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> list[OrganizationOut]:
+def list_mine(
+    ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
+) -> list[OrganizationOut]:
     members = memberships_of(db, ctx.user.id)
     orgs = organizations_by_id(db, [m.organization_id for m in members])
     return [org_out(orgs[m.organization_id]) for m in members if m.organization_id in orgs]
@@ -56,7 +58,10 @@ def list_mine(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db
 
 @router.post("", response_model=SessionOut, status_code=201)
 def create(
-    body: OrganizationCreateIn, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    body: OrganizationCreateIn,
+    request: Request,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> SessionOut:
     org = create_organization(
         db, ctx.user, body.name, country=body.country, currency=body.currency, ip=client_ip(request)
@@ -80,7 +85,7 @@ def update_current(
     body: OrganizationUpdateIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("org.update")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> OrganizationOut:
     org = ctx.require_org()
     changes = body.model_dump(exclude_none=True)
@@ -106,7 +111,7 @@ def delete_current(
     request: Request,
     response: Response,
     ctx: AuthContext = Depends(require_permission("org.delete")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     if body.confirm_slug != org.slug:
@@ -143,7 +148,7 @@ def _assert_can_manage(ctx: AuthContext, target_rank: int) -> None:
 
 @router.get("/current/members", response_model=list[MemberOut])
 def list_members(
-    ctx: AuthContext = Depends(require_permission("members.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("members.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[MemberOut]:
     org = ctx.require_org()
     rows = db.query(OrganizationMember).filter_by(organization_id=org.id).order_by(OrganizationMember.created_at)
@@ -155,7 +160,7 @@ def add_member(
     body: MemberAddIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("members.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> MemberOut:
     org = ctx.require_org()
     role = system_role(db, body.role)
@@ -194,7 +199,7 @@ def update_member(
     body: MemberUpdateIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("members.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> MemberOut:
     org = ctx.require_org()
     m = _member_or_404(db, org.id, member_id)
@@ -225,7 +230,7 @@ def remove_member(
     request: Request,
     response: Response,
     ctx: AuthContext = Depends(require_permission("members.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     m = _member_or_404(db, org.id, member_id)
@@ -261,7 +266,7 @@ def count_datasets(db: Session, org_id: UUID) -> int:
 
 @router.get("/current/subscription", response_model=SubscriptionOut)
 def subscription(
-    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db, scope="function")
 ) -> SubscriptionOut:
     org = ctx.require_org()
     sub = db.execute(select(Subscription).where(Subscription.organization_id == org.id)).scalar_one()
@@ -287,7 +292,7 @@ def audit_logs(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(require_permission("audit.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[AuditLogOut]:
     org = ctx.require_org()
     rows = db.execute(
@@ -302,7 +307,9 @@ def audit_logs(
 
 @router.get("/current/export")
 def export(
-    request: Request, ctx: AuthContext = Depends(require_permission("org.export")), db: Session = Depends(get_db)
+    request: Request,
+    ctx: AuthContext = Depends(require_permission("org.export")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Exportación de los datos de la organización (portabilidad)."""
     org = ctx.require_org()
@@ -325,7 +332,7 @@ plans_router = APIRouter(prefix="/api/plans", tags=["plans"])
 
 
 @plans_router.get("", response_model=list[PlanOut])
-def list_plans(db: Session = Depends(get_db)) -> list[PlanOut]:
+def list_plans(db: Session = Depends(get_db, scope="function")) -> list[PlanOut]:
     rows = db.execute(select(Plan).where(Plan.is_public.is_(True)).order_by(Plan.price_cents)).scalars()
     rate = get_settings().usd_mxn_rate
     out = []

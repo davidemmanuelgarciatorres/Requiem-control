@@ -33,7 +33,7 @@ async def upload(
     file: UploadFile = File(...),
     sheet: str | None = Form(None),
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     limit = get_settings().max_upload_bytes
     content = await file.read(limit + 1)  # nunca se lee más de lo permitido
@@ -54,7 +54,7 @@ async def upload(
 
 @router.get("/uploads", response_model=list[UploadSummaryOut])
 def list_uploads(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     org = ctx.require_org()
     rows = db.execute(
@@ -78,7 +78,9 @@ def list_uploads(
 
 @router.get("/uploads/{upload_id}", response_model=UploadPreviewOut)
 def get_upload(
-    upload_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    upload_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     up = service.get_upload(db, ctx.require_org().id, upload_id)
     return service.preview(db, up, service.load_table(up))
@@ -100,7 +102,9 @@ def refresh_from_source(db: Session, ds: Any, user_id: Any) -> Any:
 
 @router.post("/{dataset_id}/refresh")
 def refresh_dataset(
-    dataset_id: UUID, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    dataset_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     ds, _ = service.get_dataset(db, org.id, dataset_id)
@@ -118,7 +122,7 @@ def load_samples(
     body: SamplesIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, list[str]]:
     """Datos de ejemplo (marcados «(ejemplo)») para probar o enseñar la app. No cuentan como importaciones."""
     from app import samples
@@ -136,7 +140,7 @@ def choose_sheet(
     upload_id: UUID,
     body: SheetIn,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Libros de Excel con varias hojas: vuelve a leer el archivo ya subido con la hoja elegida."""
     up = service.get_upload(db, ctx.require_org().id, upload_id)
@@ -156,7 +160,7 @@ def discard_upload(
     request: Request,
     response: Response,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     up = service.get_upload(db, org.id, upload_id)
@@ -182,7 +186,7 @@ def confirm(
     body: ConfirmImportIn,
     request: Request,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     entitlements.ensure_tool_available(db, org.id, "imports")
@@ -201,14 +205,16 @@ def confirm(
 
 @router.get("", response_model=list[DatasetSummaryOut])
 def list_datasets(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     return service.list_datasets(db, ctx.require_org().id)
 
 
 @router.get("/{dataset_id}", response_model=DatasetOut)
 def get_dataset(
-    dataset_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    dataset_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     ds, filename = service.get_dataset(db, ctx.require_org().id, dataset_id)
     return {**service.dataset_summary(ds, filename), "columns": ds.columns, "report": ds.report}
@@ -220,7 +226,7 @@ def get_rows(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     ds, _ = service.get_dataset(db, ctx.require_org().id, dataset_id)
     rows = db.execute(
@@ -245,7 +251,7 @@ def delete_dataset(
     request: Request,
     response: Response,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     ds, _ = service.get_dataset(db, org.id, dataset_id)

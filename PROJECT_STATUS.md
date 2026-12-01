@@ -36,6 +36,7 @@
 | Actualizar desde Google Sheets (bajo demanda y antes de cada automatización); si cambian los encabezados o se acabó el cupo de importaciones, avisa y no analiza datos viejos | pytest (Google simulado) + unitarias |
 | Conteo anónimo de visitas (sin cookies, IP ni identificadores; respeta «No rastrear») y métricas de 30 días en el panel interno | pytest + unitarias + e2e (escritorio y móvil, con axe) |
 | Facturas CFDI con Facturapi: datos fiscales del cliente, emisión por el operador con confirmación, sin duplicados (idempotencia y recuperación si se corta la red), descargas PDF/XML; **apagada sin `FACTURAPI_KEY`** | pytest con Facturapi simulado según su SDK oficial (incluye aislamiento en la base) + unitarias |
+| Cada petición confirma su transacción antes de responder (antes, FastAPI confirmaba después de enviar la respuesta: una petición inmediata podía no ver lo recién guardado, por ejemplo una sesión recién creada) | pytest (todas las rutas) + e2e |
 | Revisión de seguridad final: análisis estático, dependencias, secretos, RLS; corregidos: panel interno con correo verificado, topes por cuenta (contraseña) y por persona (2FA), IP real detrás de proxies, bloqueo por ráfagas, `cryptography` actualizada | pytest (incluye regresión del bloqueo) + prueba real con nginx + prueba de carga (`scripts/load_test.py`, resultados en SECURITY.md) |
 
 ### IA: enrutamiento y control de costos

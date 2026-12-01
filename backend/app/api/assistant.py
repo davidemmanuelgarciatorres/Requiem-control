@@ -39,7 +39,9 @@ def _out(m: AssistantMessage) -> dict[str, Any]:
 
 @router.post("/messages", status_code=201)
 def ask(
-    body: AskIn, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    body: AskIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     question = body.question.strip()
     if not question:
@@ -70,7 +72,7 @@ def ask(
 
 @router.get("/conversations")
 def conversations(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     org = ctx.require_org()
     first = (
@@ -106,7 +108,9 @@ def conversations(
 
 @router.get("/conversations/{conversation_id}")
 def conversation(
-    conversation_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    conversation_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
     rows = (
         db.execute(
@@ -131,7 +135,7 @@ def delete_conversation(
     conversation_id: UUID,
     response: Response,
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     res = db.execute(
         delete(AssistantMessage).where(

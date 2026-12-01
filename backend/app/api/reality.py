@@ -37,7 +37,7 @@ class Strict(BaseModel):
 # --- Modelo del negocio --------------------------------------------------------------------------------------
 @router.get("/api/reality/model")
 def get_model(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     org = ctx.require_org()
     state = bmodel.build_state(db, org.id)
@@ -66,7 +66,9 @@ def get_model(
 
 @router.put("/api/reality/profile")
 def put_profile(
-    body: dict[str, Any], ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    body: dict[str, Any],
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     try:
@@ -87,7 +89,9 @@ class EntityIn(Strict):
 
 @router.post("/api/reality/entities", status_code=201)
 def add_entity(
-    body: EntityIn, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    body: EntityIn,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     if len(str(body.attributes)) > 2000:
@@ -106,7 +110,9 @@ def add_entity(
 
 @router.delete("/api/reality/entities/{entity_id}", status_code=204)
 def delete_entity(
-    entity_id: UUID, ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    entity_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     e = db.execute(
         select(BusinessEntity).where(
@@ -121,7 +127,7 @@ def delete_entity(
 
 @router.post("/api/reality/snapshots", status_code=201)
 def snapshot(
-    ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.write")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     s = bmodel.take_snapshot(db, ctx.require_org().id, ctx.user.id)
     return {"version": s.version, "created_at": s.created_at.isoformat() if s.created_at else None}
@@ -129,7 +135,9 @@ def snapshot(
 
 @router.get("/api/reality/snapshots/{version}")
 def get_snapshot(
-    version: int, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    version: int,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     s = db.execute(
         select(BusinessSnapshot).where(
@@ -144,7 +152,7 @@ def get_snapshot(
 # --- Simulaciones ------------------------------------------------------------------------------------------
 @router.get("/api/simulations/templates")
 def templates(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     org = ctx.require_org()
     state = bmodel.build_state(db, org.id)
@@ -281,7 +289,9 @@ def _get_sim(db: Session, org_id: UUID, sim_id: UUID) -> Simulation:
 
 @router.post("/api/simulations", status_code=201)
 def create_simulation(
-    body: SimulationIn, ctx: AuthContext = Depends(require_permission("agents.run")), db: Session = Depends(get_db)
+    body: SimulationIn,
+    ctx: AuthContext = Depends(require_permission("agents.run")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     if body.template not in sim_engine.TEMPLATES:
@@ -314,7 +324,7 @@ def create_simulation(
 
 @router.get("/api/simulations")
 def list_simulations(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Simulation)
@@ -339,7 +349,7 @@ def get_simulation(
     sim_id: UUID,
     version: int | None = None,
     ctx: AuthContext = Depends(require_permission("data.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     return _sim_out(db, _get_sim(db, ctx.require_org().id, sim_id), version)
 
@@ -349,7 +359,7 @@ def recalculate(
     sim_id: UUID,
     body: RecalcIn,
     ctx: AuthContext = Depends(require_permission("agents.run")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     sim = _get_sim(db, org.id, sim_id)
@@ -370,7 +380,9 @@ def recalculate(
 
 @router.delete("/api/simulations/{sim_id}", status_code=204)
 def delete_simulation(
-    sim_id: UUID, ctx: AuthContext = Depends(require_permission("agents.manage")), db: Session = Depends(get_db)
+    sim_id: UUID,
+    ctx: AuthContext = Depends(require_permission("agents.manage")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     sim = _get_sim(db, ctx.require_org().id, sim_id)
     db.delete(sim)
@@ -416,7 +428,7 @@ def create_plan(
     sim_id: UUID,
     body: PlanIn,
     ctx: AuthContext = Depends(require_permission("agents.run")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     sim = _get_sim(db, org.id, sim_id)
@@ -446,7 +458,7 @@ def create_plan(
 
 @router.get("/api/decision-plans")
 def list_plans(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     rows = db.execute(
         select(DecisionPlan)
@@ -461,7 +473,9 @@ def list_plans(
 
 @router.get("/api/decision-plans/{plan_id}")
 def get_plan(
-    plan_id: UUID, ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    plan_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     return _plan_out(db, planning.get_plan(db, ctx.require_org().id, plan_id))
 
@@ -471,7 +485,7 @@ def edit_plan(
     plan_id: UUID,
     body: dict[str, Any],
     ctx: AuthContext = Depends(require_permission("agents.run")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     plan = planning.get_plan(db, ctx.require_org().id, plan_id)
     if len(str(body)) > 50_000:
@@ -494,7 +508,7 @@ def recalc_plan(
     plan_id: UUID,
     body: RecalcIn,
     ctx: AuthContext = Depends(require_permission("agents.run")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Cambia supuestos del plan: nueva versión de la simulación y se recalculan las secciones financieras
     (las tareas editadas por la persona se conservan)."""
@@ -524,7 +538,9 @@ def recalc_plan(
 
 @router.post("/api/decision-plans/{plan_id}/approve")
 def approve_plan(
-    plan_id: UUID, ctx: AuthContext = Depends(require_permission("approvals.decide")), db: Session = Depends(get_db)
+    plan_id: UUID,
+    ctx: AuthContext = Depends(require_permission("approvals.decide")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     plan = planning.approve_plan(db, planning.get_plan(db, ctx.require_org().id, plan_id), ctx.user.id)
     return _plan_out(db, plan)
@@ -539,7 +555,7 @@ def set_status(
     plan_id: UUID,
     body: StatusIn,
     ctx: AuthContext = Depends(require_permission("approvals.decide")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     plan = planning.get_plan(db, ctx.require_org().id, plan_id)
     if plan.status in ("completed", "abandoned"):
@@ -568,7 +584,7 @@ def request_action(
     plan_id: UUID,
     body: ActionIn,
     ctx: AuthContext = Depends(require_permission("agents.run")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     plan = planning.get_plan(db, ctx.require_org().id, plan_id)
     planning.request_action(db, plan, body.action_type, ctx.user.id, ctx.user.preferred_language, body.task_id)
@@ -585,7 +601,7 @@ def decide_action(
     body: DecisionIn,
     request: Request,
     ctx: AuthContext = Depends(get_auth),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     a = db.execute(
@@ -610,7 +626,7 @@ def record_outcome(
     plan_id: UUID,
     body: OutcomeIn,
     ctx: AuthContext = Depends(require_permission("data.write")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     plan = planning.get_plan(db, ctx.require_org().id, plan_id)
     planning.record_outcome(db, plan, body.month, body.model_dump(exclude={"month"}), ctx.user.id)

@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/billing", tags=["billing"])
 
 @router.get("/status")
 def status(
-    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     sub = billing.current(db, ctx.require_org().id)
     return {
@@ -34,7 +34,7 @@ def status(
 
 @router.get("/transfer")
 def transfer_status(
-    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     """Pago por transferencia (SPEI): datos bancarios, montos y solicitudes de esta organización."""
     return transfers.status(db, ctx.require_org().id)
@@ -47,7 +47,9 @@ class TransferIn(BaseModel):
 
 @router.post("/transfer", status_code=201)
 def transfer_request(
-    body: TransferIn, ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db)
+    body: TransferIn,
+    ctx: AuthContext = Depends(require_permission("billing.manage")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     transfers.request(db, org.id, ctx.user.id, body.months)
@@ -56,7 +58,7 @@ def transfer_request(
 
 @router.post("/trial")
 def start_trial(
-    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, str]:
     """Prueba gratis de Premium (14 días, una por organización, sin tarjeta y sin cobro al terminar)."""
     ends = growth.start_trial(db, ctx.require_org(), ctx.user.id)
@@ -65,7 +67,7 @@ def start_trial(
 
 @router.post("/checkout")
 def checkout(
-    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, str]:
     org = ctx.require_org()
     url = billing.checkout(db, org_id=org.id, user_email=str(ctx.user.email))
@@ -82,13 +84,13 @@ def checkout(
 
 @router.post("/portal")
 def portal(
-    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.manage")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, str]:
     return {"url": billing.portal(db, org_id=ctx.require_org().id)}
 
 
 @router.post("/webhook/stripe")
-async def stripe_webhook(request: Request, db: Session = Depends(get_db)) -> dict[str, str]:
+async def stripe_webhook(request: Request, db: Session = Depends(get_db, scope="function")) -> dict[str, str]:
     """Llamado por Stripe (sin sesión). La firma se verifica antes de leer el contenido."""
     payload = await request.body()
     if len(payload) > 512 * 1024:

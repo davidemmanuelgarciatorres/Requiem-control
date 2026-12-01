@@ -91,7 +91,11 @@ def send_verification(db: Session, user: User, background: BackgroundTasks) -> N
 
 @router.post("/register", response_model=SessionOut, status_code=201)
 def register(
-    body: RegisterIn, request: Request, response: Response, background: BackgroundTasks, db: Session = Depends(get_db)
+    body: RegisterIn,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db, scope="function"),
 ) -> SessionOut:
     ip = client_ip(request)
     if not register_limiter.hit(f"register:{ip}"):
@@ -139,7 +143,9 @@ def register(
 
 
 @router.post("/login", response_model=SessionOut)
-def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)) -> SessionOut:
+def login(
+    body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db, scope="function")
+) -> SessionOut:
     ip = client_ip(request)
     email = str(body.email).lower()
     if not login_limiter.hit(f"login:{ip}:{email}") or not login_account_limiter.hit(f"login-account:{email}"):
@@ -197,7 +203,9 @@ class MfaLoginIn(BaseModel):
 
 
 @router.post("/login/mfa", response_model=SessionOut)
-def login_mfa(body: MfaLoginIn, request: Request, response: Response, db: Session = Depends(get_db)) -> SessionOut:
+def login_mfa(
+    body: MfaLoginIn, request: Request, response: Response, db: Session = Depends(get_db, scope="function")
+) -> SessionOut:
     from app.api.account import check_second_factor
 
     ip = client_ip(request)
@@ -224,7 +232,10 @@ def login_mfa(body: MfaLoginIn, request: Request, response: Response, db: Sessio
 
 @router.post("/logout", status_code=204)
 def logout(
-    request: Request, response: Response, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    request: Request,
+    response: Response,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     audit.record(
         db,
@@ -240,12 +251,14 @@ def logout(
 
 
 @router.get("/me", response_model=SessionOut)
-def me(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> SessionOut:
+def me(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")) -> SessionOut:
     return build_session_out(db, ctx)
 
 
 @router.patch("/me", response_model=SessionOut)
-def update_me(body: UpdateMeIn, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)) -> SessionOut:
+def update_me(
+    body: UpdateMeIn, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db, scope="function")
+) -> SessionOut:
     if body.full_name is not None:
         ctx.user.full_name = body.full_name
     if body.preferred_language is not None:
@@ -256,7 +269,10 @@ def update_me(body: UpdateMeIn, ctx: AuthContext = Depends(get_auth), db: Sessio
 
 @router.post("/switch-organization", response_model=SessionOut)
 def switch_organization(
-    body: SwitchOrgIn, request: Request, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+    body: SwitchOrgIn,
+    request: Request,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db, scope="function"),
 ) -> SessionOut:
     membership = (
         db.query(OrganizationMember).filter_by(organization_id=body.organization_id, user_id=ctx.user.id).one_or_none()

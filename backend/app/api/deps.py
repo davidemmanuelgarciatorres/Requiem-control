@@ -41,7 +41,7 @@ def client_ip(request: Request) -> str | None:
         return None
 
 
-def get_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext:
+def get_auth(request: Request, db: Session = Depends(get_db, scope="function")) -> AuthContext:
     settings = get_settings()
     token = request.cookies.get(settings.session_cookie_name)
     if not token:

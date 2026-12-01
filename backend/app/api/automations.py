@@ -91,7 +91,7 @@ def _validate(db: Session, org_id: UUID, body: AutomationIn) -> None:
 
 @router.get("")
 def list_automations(
-    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("data.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Automation).where(Automation.organization_id == ctx.require_org().id).order_by(Automation.created_at)
@@ -101,7 +101,9 @@ def list_automations(
 
 @router.post("", status_code=201)
 def create(
-    body: AutomationIn, ctx: AuthContext = Depends(require_permission("agents.manage")), db: Session = Depends(get_db)
+    body: AutomationIn,
+    ctx: AuthContext = Depends(require_permission("agents.manage")),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     _validate(db, org.id, body)
@@ -137,7 +139,7 @@ def update(
     automation_id: UUID,
     body: AutomationIn,
     ctx: AuthContext = Depends(require_permission("agents.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     a = db.execute(
@@ -163,7 +165,7 @@ def delete(
     automation_id: UUID,
     response: Response,
     ctx: AuthContext = Depends(require_permission("agents.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     a = db.execute(

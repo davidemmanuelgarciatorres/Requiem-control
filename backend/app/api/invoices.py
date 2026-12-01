@@ -42,7 +42,7 @@ def _profile_out(p: FiscalProfile | None) -> dict[str, Any] | None:
 
 @router.get("/fiscal-profile")
 def get_fiscal_profile(
-    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db, scope="function")
 ) -> dict[str, Any]:
     org = ctx.require_org()
     return {
@@ -57,7 +57,7 @@ def get_fiscal_profile(
 def put_fiscal_profile(
     body: FiscalProfileIn,
     ctx: AuthContext = Depends(require_permission("billing.manage")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     org = ctx.require_org()
     rfc = invoicing.validate_profile(body.rfc, body.tax_system, body.zip, body.cfdi_use)
@@ -73,7 +73,7 @@ def put_fiscal_profile(
 
 @router.get("/invoices")
 def list_invoices(
-    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db)
+    ctx: AuthContext = Depends(require_permission("billing.read")), db: Session = Depends(get_db, scope="function")
 ) -> list[dict[str, Any]]:
     org = ctx.require_org()
     rows = db.execute(
@@ -91,7 +91,7 @@ def download_invoice(
     invoice_id: UUID,
     fmt: Literal["pdf", "xml"],
     ctx: AuthContext = Depends(require_permission("billing.read")),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     org = ctx.require_org()
     content, media, filename = invoicing.download(db, org.id, invoice_id, fmt)

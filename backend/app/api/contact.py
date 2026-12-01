@@ -33,7 +33,7 @@ def _recipients() -> list[str]:
 
 
 @router.post("", status_code=202)
-def contact(body: ContactIn, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
+def contact(body: ContactIn, request: Request, db: Session = Depends(get_db, scope="function")) -> dict[str, bool]:
     ip = client_ip(request) or "?"
     if body.website:  # un bot llenó el campo oculto: se responde igual, sin enviar nada
         return {"ok": True}
