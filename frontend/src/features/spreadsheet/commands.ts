@@ -23,12 +23,19 @@ export type CommandContext = {
   notify: (message: string) => void;
   zoom: (z: number | ((z: number) => number)) => void;
   zoomToSelection: () => void;
-  toggle: (what: 'gridlines' | 'headings' | 'formulaBar') => void;
+  toggle: (what: 'gridlines' | 'headings' | 'formulaBar' | 'showFormulas') => void;
   fullscreen: () => void;
   selectRange: (text: string) => boolean;
   workbook: { create: () => void; rename: () => void; duplicate: (open: boolean) => void; trash: () => void; save: () => void };
   addSheet: () => void;
   fill: (dir: 'down' | 'right') => void;
+  /** Diálogo «Insertar función» (opcionalmente filtrado por familia o «recientes»). */
+  functions: (family?: string) => void;
+  autosum: () => void;
+  refStyle: (kind: 'absolute' | 'relative' | 'mixed') => void;
+  trace: () => void;
+  errorCheck: () => void;
+  calc: (kind: 'now' | 'auto' | 'manual') => void;
   t: { goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string };
 };
 
@@ -44,8 +51,8 @@ const sizePrompt = (ctx: CommandContext, axis: 'row' | 'col') => {
   });
 };
 
-/** Comandos disponibles en la Fase 1 (los mismos ids que `menus.ts`). */
-export function phase1Handlers(ctx: CommandContext): Record<string, () => void> {
+/** Comandos disponibles (los mismos ids que `menus.ts`; una prueba exige que cada opción disponible tenga el suyo). */
+export function availableHandlers(ctx: CommandContext): Record<string, () => void> {
   const { sheet, rect, active, activeStyle: st } = ctx;
   const s = sheet.id;
   const rows = rect.r1 - rect.r0 + 1;
@@ -137,5 +144,33 @@ export function phase1Handlers(ctx: CommandContext): Record<string, () => void> 
     unfreeze: () => send({ type: 'freeze', sheet: s, rows: 0, cols: 0 }),
     newWindow: () => ctx.newWindow(),
     shortcuts: () => ctx.dialog('shortcuts'),
+    // Fórmulas (fase 2)
+    autosum: () => ctx.autosum(),
+    function: () => ctx.functions(),
+    insertFunction: () => ctx.functions(),
+    functionLibrary: () => ctx.functions(),
+    functionList: () => ctx.functions(),
+    recentFunctions: () => ctx.functions('recent'),
+    fnFinancial: () => ctx.functions('finance'),
+    fnLogical: () => ctx.functions('logic'),
+    fnText: () => ctx.functions('text'),
+    fnDate: () => ctx.functions('date'),
+    fnLookup: () => ctx.functions('lookup'),
+    fnMath: () => ctx.functions('math'),
+    fnStats: () => ctx.functions('stats'),
+    fnEngineering: () => ctx.functions('engineering'),
+    fnInfo: () => ctx.functions('info'),
+    fnDatabase: () => ctx.functions('database'),
+    refAbsolute: () => ctx.refStyle('absolute'),
+    refRelative: () => ctx.refStyle('relative'),
+    refMixed: () => ctx.refStyle('mixed'),
+    tracePrecedents: () => ctx.trace(),
+    traceDependents: () => ctx.trace(),
+    errorCheck: () => ctx.errorCheck(),
+    showFormulas: () => ctx.toggle('showFormulas'),
+    calcNow: () => ctx.calc('now'),
+    calcSheet: () => ctx.calc('now'),
+    calcAuto: () => ctx.calc('auto'),
+    calcManual: () => ctx.calc('manual'),
   };
 }

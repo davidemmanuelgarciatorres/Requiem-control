@@ -1,6 +1,6 @@
 # REQUIEM Spreadsheet — documentación técnica
 
-Última actualización: 2026-11-30 · Estado: **Fase 1 (Núcleo) terminada y probada** · Siguiente: Fase 2 (Cálculo)
+Última actualización: 2026-12-01 · Estado: **Fases 1 (Núcleo) y 2 (Cálculo) terminadas y probadas** · Siguiente: Fase 3 (Compatibilidad)
 
 Especificación principal: «Documento maestro — REQUIEM Spreadsheet, Data Intelligence & Business Automation».
 El documento llegó **cortado en la sección 14.1 («Automatizaciones … Generación de re…»)**: lo que falta de la
@@ -23,7 +23,8 @@ REQUIEM Spreadsheet se construye **dentro** de REQUIEM Control, sin reconstruir 
 | `app/automations.py`, `app/agents`, `app/worker.py` | Fase 10: automatización |
 | `app/integrations` (Google Sheets/Drive) | Motor de integraciones |
 
-**Dependencias nuevas en la Fase 1: ninguna** (ni en el servidor ni en la interfaz).
+**Dependencias nuevas: ninguna** en la Fase 1 ni en la Fase 2 (el motor de cálculo usa solo la biblioteca estándar de
+Python; la interfaz, solo lo que ya tenía REQUIEM).
 
 ## 2. Arquitectura: los 14 motores
 
@@ -33,7 +34,7 @@ Cada motor tiene una responsabilidad y se comunica por interfaces internas (oper
 | # | Motor | Estado | Dónde vive |
 |---|---|---|---|
 | 1 | Spreadsheet Engine | ✅ Fase 1 | `backend/app/sheets/` (`ops.py`, `service.py`, `refs.py`, `values.py`, `styles.py`), `frontend/src/features/spreadsheet/` |
-| 2 | Calculation Engine | ⏳ Fase 2 | Las fórmulas se guardan (texto que empieza con `=`) y se muestran como pendientes; no se calculan |
+| 2 | Calculation Engine | ✅ Fase 2 | `backend/app/sheets/calc/` (lexer, parser, reescritura de referencias, evaluador, 190 funciones, recálculo incremental), `frontend/src/features/spreadsheet/` (`FormulaAssist.tsx`, `FormulaDialogs.tsx`, `model/formula.ts`) |
 | 3 | Data Engine | ⏳ Fase 5 | Reutilizará `app/ingestion` |
 | 4 | Visualization Engine | ⏳ Fase 4 | — |
 | 5 | AI Engine | ⏳ Fase 6 | Reutilizará `app/ai_gateway.py` (requiere clave del proveedor de IA para uso real) |
@@ -58,6 +59,16 @@ Cada motor tiene una responsabilidad y se comunica por interfaces internas (oper
 
 Las cuatro tablas tienen RLS (`organization_id = app_current_org()`) y permisos solo para `requiem_app`.
 
+Migración `0020_spreadsheet_formulas` (Fase 2):
+
+| Tabla / columna | Contenido |
+|---|---|
+| `workbooks.calc_version` | versión del motor con la que se calcularon los valores; si el motor cambia, el libro se recalcula completo al abrirse |
+| `sheet_formulas` | una fila por celda con fórmula (hoja, fila, columna) y si es volátil (índice parcial para encontrar las volátiles) |
+| `sheet_formula_refs` | cada rango que lee cada fórmula (hoja leída y rectángulo `r0,c0,r1,c1`), con índice por hoja y columna: es el grafo de dependencias |
+
+También con RLS por organización y permisos solo para `requiem_app` (incluida la secuencia de `sheet_formula_refs`).
+
 ### 2.2 Operaciones (Spreadsheet Engine)
 
 Todo cambio es un **lote de operaciones** validado (`POST /api/workbooks/{id}/ops`) que se aplica en una transacción
@@ -73,6 +84,13 @@ Excel y lleva las celdas combinadas).
 Al escribir, el servidor interpreta el texto como Excel: números con separadores, moneda (`$1,200.50`), porcentajes,
 negativos entre paréntesis, notación científica, fechas día/mes o ISO (número de serie de Excel), horas, VERDADERO/FALSO
 (español o inglés), errores (`#N/A`…) y el apóstrofo para forzar texto. Pone el formato numérico automático.
+
+**Fórmulas en las operaciones (Fase 2):** copiar, pegar, transponer y rellenar desplazan las referencias relativas
+(las absolutas `$A$1` no); cortar y pegar mueve la fórmula sin cambiarla y **las fórmulas que leían las celdas movidas
+las siguen**; insertar o eliminar filas/columnas ajusta las fórmulas de todas las hojas (una referencia a una fila
+eliminada se vuelve `#REF!`); renombrar una hoja reescribe las fórmulas que la leen y eliminarla deja `#REF!`. Todo
+esto entra en la inversa del lote, así que deshacer devuelve exactamente las fórmulas anteriores. La operación
+`recalc` (`scope`: `all` o `volatile`) recalcula a petición (F9) o al abrir el libro.
 
 **Conflictos:** cada lote lleva la revisión que conoce el navegador. Si otra persona cambió el libro, los cambios de
 celdas se combinan (gana el último) y la respuesta pide volver a leer; los cambios de estructura con revisión
@@ -91,6 +109,8 @@ de Excel (1,048,576 × 16,384).
 | `POST /api/workbooks` · `PATCH /api/workbooks/{id}` · `POST …/duplicate` · `DELETE …` (`?permanent=true` solo desde la papelera) · `POST …/restore` | `data.write` |
 | `GET /api/workbooks/{id}` · `GET …/sheets/{sid}/cells?r0&c0&r1&c1` · `GET …/history` | `data.read` |
 | `POST /api/workbooks/{id}/ops` | `data.write` |
+| `GET /api/workbooks/functions` (catálogo bilingüe: nombre, categoría, sintaxis, descripción) | `data.read` |
+| `GET /api/workbooks/{id}/sheets/{sid}/trace?r&c` (precedentes y dependientes de una celda) · `GET …/sheets/{sid}/errors` (celdas con error, máximo 500) | `data.read` |
 
 ### 2.4 Interfaz (`frontend/src/features/spreadsheet/`)
 
@@ -105,9 +125,40 @@ de Excel (1,048,576 × 16,384).
 | `commands.ts` + `menus.ts` | Inventario de menús con la fase de cada opción y el comando de cada opción disponible |
 | `useClipboard.ts` + `model/clipboard.ts` + `model/paste.ts` | Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets (TSV y tabla HTML) |
 | `model/numfmt.ts`, `model/a1.ts`, `model/style.ts` | Formatos numéricos de Excel, direcciones A1, combinar formatos |
+| `FormulaAssist.tsx` + `model/formula.ts` | Ayuda al escribir fórmulas en la celda y en la barra: sugerencias de funciones (flechas, Tab/Enter, Escape), sintaxis de la función actual y F4 (relativa ↔ absoluta). Solo la muestra el campo que tiene el foco |
+| `FormulaDialogs.tsx` + `useFunctions.ts` | «Insertar función» (búsqueda por nombre o descripción, categorías, recientes), «Comprobar errores» y «Precedentes y dependientes»; catálogo de funciones en memoria |
 
 Lo que no está disponible aparece desactivado con la etiqueta «Próximamente» (la interfaz nunca muestra
 números de fase; la regla la vigila una prueba).
+
+### 2.5 Motor de cálculo (Calculation Engine, Fase 2)
+
+**Todo el cálculo ocurre en el servidor**: el navegador nunca calcula ni inventa un resultado (si una fórmula todavía
+no tiene valor, la celda dice «Calculando…»). Archivos en `backend/app/sheets/calc/`:
+
+| Archivo | Responsabilidad |
+|---|---|
+| `lexer.py` | Tokens que conservan el texto exacto: referencias A1 con `$`, hojas entre comillas (`'Mi hoja'!A1`), columnas y filas completas (`A:A`, `3:5`), nombres de función en español o inglés, separador `,` o `;` y coma decimal según la configuración regional del libro |
+| `parser.py` | Análisis por precedencia (Pratt) con las reglas de Excel: `-2^2 = 4`, `2^3^2 = 64`, `%` posfijo, `&`, comparaciones |
+| `rewrite.py` | Reescritura de referencias a nivel de tokens (copiar, rellenar, insertar/eliminar, mover, renombrar o eliminar hojas) sin reformatear el resto de la fórmula |
+| `xl.py` | Reglas de Excel: códigos de error (`#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#NUM!`, `#N/A`), celda vacía, conversión de tipos, comparación a 15 cifras, fechas del sistema 1900 (incluido el 29/02/1900 que Excel considera válido) |
+| `numfmt.py` | Formatos numéricos de Excel en el servidor (para TEXTO), con el redondeo de Excel |
+| `evaluator.py` + `functions/` | Argumentos perezosos (SI no calcula la rama que no usa), referencias que se leen solo cuando una función las necesita, 190 funciones en 10 categorías (`functions/catalog.py` tiene la ayuda bilingüe de cada una) |
+| `engine.py` | Grafo de dependencias en `sheet_formula_refs` y recálculo incremental |
+
+**Recálculo:** después de cada lote se recalcula **solo** lo que depende de las celdas que cambiaron, en orden
+topológico (Kahn); un cambio de formato no recalcula nada. Las funciones volátiles (HOY, AHORA, ALEATORIO,
+ALEATORIO.ENTRE, INDIRECTO, DESREF) se recalculan en cada lote. Una referencia circular deja `#REF!` en las celdas del
+ciclo (Google Sheets hace lo mismo; Excel muestra 0 con un aviso). En **modo manual** solo se calcula la celda editada;
+sus dependientes esperan a «Calcular ahora» (F9). El libro guarda con qué versión del motor se calculó: si el motor
+cambia, se recalcula completo al abrirlo.
+
+**Límites:** 100,000 fórmulas evaluadas por lote (si un cambio afecta a más, el lote completo se rechaza sin cambios
+con `sheet.recalc_too_large`) · un rango que lee una función puede tener hasta 1,000,000 de celdas con datos (más: `#NUM!`).
+
+**Compatibilidad:** las fórmulas se guardan normalizadas (nombres en mayúsculas, como Excel) y en el idioma en que se
+escribieron; los códigos de error se muestran como en Excel en español e inglés (`#DIV/0!`, `#N/A`…), con su
+explicación en la interfaz.
 
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
@@ -115,12 +166,14 @@ números de fase; la regla la vigila una prueba).
 |---|---|
 | Libros, hojas, celdas, filas, columnas, rangos, selecciones, edición | ✅ |
 | Referencias A1, rangos, columnas/filas completas (`A:A`, `3:3`) y `Hoja!B2` en el cuadro de nombre | ✅ |
-| Copiar y pegar, pegado especial (valores, formato, transpuesto), cortar = mover | 🟡 fórmulas sin ajustar referencias hasta la Fase 2 |
+| Copiar y pegar, pegado especial (valores, formato, transpuesto), cortar = mover | ✅ con ajuste de referencias como Excel |
 | Formatos (fuente, tamaño, negrita, cursiva, subrayado simple/doble, tachado, colores, bordes, alineación, ajuste, sangría, formatos numéricos de Excel) | ✅ |
 | Estilos de celda (galería), validaciones | ⏳ Fase 4 |
 | Comentarios, notas | ⏳ Fase 11 |
-| Hipervínculos | ⏳ Fase 2 |
-| Fórmulas | 🟡 se guardan y se marcan como pendientes; cálculo en la Fase 2 |
+| Hipervínculos | ⏳ Fase 4 (la función HIPERVINCULO ya muestra su texto) |
+| Fórmulas | ✅ cálculo en el servidor, 190 funciones, recálculo incremental, referencias relativas/absolutas/mixtas y entre hojas, errores de Excel, modo manual |
+| Ayuda al escribir fórmulas | ✅ sugerencias, sintaxis, F4, insertar función, autosuma, mostrar fórmulas, comprobar errores; 🟡 precedentes/dependientes como lista (sin flechas) |
+| Nombres definidos | ⏳ Fase 3 |
 | Guardado | ✅ automático por cambio, con estado visible (Guardado / Guardando / Sin conexión / Error) |
 | Recuperación | ✅ deshacer/rehacer, papelera de libros, hojas eliminadas recuperables con deshacer, reintento sin conexión |
 | Historial | ✅ lista de cambios por revisión (versiones restaurables: Fase 11) |
@@ -132,7 +185,7 @@ Estados: ✅ implementada y probada · 🟡 implementada parcialmente · ⏳ pen
 dependencia externa. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 7 · ⏳ 195
+Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 118 · 🟡 2 · ⏳ 167
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
@@ -155,17 +208,17 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 
 | Archivo | Versiones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Archivo | Proteger libro | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Archivo | Inspeccionar documento | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Archivo | Configuración regional y de cálculo | 🟡 Parcial | pytest (configuración regional del libro). El modo de cálculo se guarda pero no tiene efecto hasta la Fase 2. |
+| Archivo | Configuración regional y de cálculo | ✅ Implementada | pytest (configuración regional, modo de cálculo manual y «Calcular ahora») + unitaria (comando) |
 | Archivo | Mover a la papelera | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Cuenta | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Centro de ayuda | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Salir a mis libros | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Inicio | Cortar | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
+| Inicio | Cortar | ✅ Implementada | e2e (escritorio y teléfono) + pytest. Las fórmulas que leían las celdas movidas las siguen. |
 | Inicio | Copiar | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Inicio | Pegar | 🟡 Parcial | e2e (escritorio y teléfono) + pytest. Las fórmulas se pegan tal cual: ajustar referencias relativas llega con el motor de cálculo (Fase 2). |
-| Inicio | Pegar solo valores | 🟡 Parcial | pytest + unitaria. Una celda con fórmula no tiene valor hasta la Fase 2, así que se pega vacía. |
+| Inicio | Pegar | ✅ Implementada | e2e (escritorio y teléfono) + pytest. Ajusta las referencias relativas de las fórmulas, como Excel. |
+| Inicio | Pegar solo valores | ✅ Implementada | pytest + unitaria. Con fórmulas pega el resultado calculado. |
 | Inicio | Pegar solo formato | ✅ Implementada | pytest + unitaria |
-| Inicio | Pegar transpuesto | 🟡 Parcial | pytest + unitaria. Fórmulas tal cual hasta la Fase 2. |
+| Inicio | Pegar transpuesto | ✅ Implementada | pytest + unitaria. Las referencias de las fórmulas se ajustan a su nueva posición. |
 | Inicio | Copiar formato (pincel) | ✅ Implementada | pytest + unitaria |
 | Inicio | Negrita | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Inicio | Cursiva | ✅ Implementada | pytest + unitaria |
@@ -206,14 +259,14 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 
 | Inicio | Mostrar filas | ✅ Implementada | pytest + unitaria |
 | Inicio | Ocultar columnas | ✅ Implementada | pytest + unitaria |
 | Inicio | Mostrar columnas | ✅ Implementada | pytest + unitaria |
-| Inicio | Autosuma | ⏳ Pendiente · Fase 2 (Cálculo) | — |
+| Inicio | Autosuma | ✅ Implementada | e2e (escritorio y teléfono) (una celda: propone el rango de números de arriba o de la izquierda) + unitaria (con un rango: una SUMA debajo de cada columna) |
 | Inicio | Relleno rápido | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Inicio | Buscar | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Inicio | Reemplazar | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Inicio | Ordenar | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Inicio | Filtrar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Rellenar hacia abajo | 🟡 Parcial | pytest + unitaria. Fórmulas tal cual hasta la Fase 2. |
-| Inicio | Rellenar hacia la derecha | 🟡 Parcial | pytest + unitaria. Fórmulas tal cual hasta la Fase 2. |
+| Inicio | Rellenar hacia abajo | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
+| Inicio | Rellenar hacia la derecha | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
 | Inicio | Ir a… | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Inicio | Ir a especial | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Inicio | Seleccionar objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
@@ -235,13 +288,13 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 
 | Insertar | Dibujo | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Insertar | Diagrama | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Insertar | Cuadro de texto | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Hipervínculo | ⏳ Pendiente · Fase 2 (Cálculo) | — |
+| Insertar | Hipervínculo | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Insertar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Insertar | Nota | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Insertar | Casilla de verificación | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Insertar | Lista desplegable | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Función | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Insertar | Función con nombre | ⏳ Pendiente · Fase 2 (Cálculo) | — |
+| Insertar | Función | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
+| Insertar | Función con nombre | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Insertar | Formulario | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Insertar | Símbolo | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Insertar | Ecuación | ⏳ Pendiente · Fase 4 (Análisis) | — |
@@ -267,34 +320,34 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 
 | Diseño de página | Agrupar objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Diseño de página | Desagrupar objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
 | Diseño de página | Panel de selección | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Fórmulas | Insertar función | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Biblioteca de funciones | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Usadas recientemente | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Financieras | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Lógicas | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Texto | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Fecha y hora | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Búsqueda y referencia | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Matemáticas | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Estadísticas | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Ingeniería | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Información | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Bases de datos | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Administrador de nombres | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Definir nombre | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Referencia absoluta | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Referencia relativa | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Referencia mixta | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Rastrear precedentes | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Rastrear dependientes | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Evaluar fórmula | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Comprobar errores | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Mostrar fórmulas | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Ventana de inspección | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Calcular ahora | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Calcular hoja | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Cálculo automático | ⏳ Pendiente · Fase 2 (Cálculo) | — |
-| Fórmulas | Cálculo manual | ⏳ Pendiente · Fase 2 (Cálculo) | — |
+| Fórmulas | Insertar función | ✅ Implementada | e2e (escritorio y teléfono): buscar, ver la sintaxis e insertar + unitaria |
+| Fórmulas | Biblioteca de funciones | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
+| Fórmulas | Usadas recientemente | ✅ Implementada | unitaria (comando). Las recientes se recuerdan en este navegador. |
+| Fórmulas | Financieras | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Lógicas | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Texto | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Fecha y hora | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Búsqueda y referencia | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Matemáticas | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Estadísticas | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Ingeniería | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Información | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Bases de datos | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
+| Fórmulas | Administrador de nombres | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Fórmulas | Definir nombre | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
+| Fórmulas | Referencia absoluta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
+| Fórmulas | Referencia relativa | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
+| Fórmulas | Referencia mixta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
+| Fórmulas | Rastrear precedentes | 🟡 Parcial | e2e (escritorio y teléfono) + pytest. Lista de precedentes y dependientes con botón «Ir»; todavía no dibuja flechas sobre la hoja como Excel. |
+| Fórmulas | Rastrear dependientes | 🟡 Parcial | pytest + unitaria (comando); mismo diálogo que «Rastrear precedentes» (e2e). Sin flechas sobre la hoja. |
+| Fórmulas | Evaluar fórmula | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Fórmulas | Comprobar errores | ✅ Implementada | e2e (escritorio y teléfono) + pytest (explica cada error y lleva a la celda) |
+| Fórmulas | Mostrar fórmulas | ✅ Implementada | e2e (escritorio y teléfono) + unitaria |
+| Fórmulas | Ventana de inspección | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Fórmulas | Calcular ahora | ✅ Implementada | pytest (recálculo completo) + unitaria (comando). Atajo F9. |
+| Fórmulas | Calcular hoja | ✅ Implementada | pytest + unitaria (comando). Recalcula el libro completo (en Excel, solo la hoja activa): el resultado de la hoja es el mismo. |
+| Fórmulas | Cálculo automático | ✅ Implementada | pytest + unitaria (comando) |
+| Fórmulas | Cálculo manual | ✅ Implementada | pytest (modo manual: solo se recalcula con «Calcular ahora») + unitaria (comando) |
 | Datos | Obtener datos | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
 | Datos | Importar datos | ⏳ Pendiente · Fase 3 (Compatibilidad) | — |
 | Datos | Transformar datos | ⏳ Pendiente · Fase 5 (Datos) | — |
@@ -351,7 +404,7 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 
 | Vista | Barra de fórmulas | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Líneas de cuadrícula | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Encabezados de filas y columnas | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
-| Vista | Mostrar fórmulas | ⏳ Pendiente · Fase 2 (Cálculo) | — |
+| Vista | Mostrar fórmulas | ✅ Implementada | e2e (escritorio y teléfono) + unitaria |
 | Vista | Mostrar notas | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Vista | Mostrar comentarios | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Vista | Inmovilizar hasta la celda activa | ✅ Implementada | pytest + unitaria |
@@ -415,19 +468,40 @@ Opciones en menús: 287 (contando repetidas en varios menús) · ✅ 85 · 🟡 
 | Herramientas | Notificaciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Herramientas | Proteger hoja | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Herramientas | Comprobar accesibilidad | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Herramientas | Configuración regional y de cálculo | 🟡 Parcial | pytest (configuración regional del libro). El modo de cálculo se guarda pero no tiene efecto hasta la Fase 2. |
+| Herramientas | Configuración regional y de cálculo | ✅ Implementada | pytest (configuración regional, modo de cálculo manual y «Calcular ahora») + unitaria (comando) |
 | Extensiones | Complementos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Extensiones | Ejecutar macro | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Extensiones | Administrar scripts | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Ayuda | Centro de ayuda | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Ayuda | Atajos de teclado | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
-| Ayuda | Lista de funciones | ⏳ Pendiente · Fase 2 (Cálculo) | — |
+| Ayuda | Lista de funciones | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
 | Ayuda | Reportar un problema | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 
 ### Funciones de cálculo
 
-Ninguna función de hoja de cálculo (SUMA, BUSCARV, etc.) está implementada todavía: es la Fase 2. Hasta entonces
-las fórmulas se guardan tal cual, se muestran subrayadas como pendientes y la celda no tiene valor.
+190 funciones de Excel en el servidor (`backend/app/sheets/calc/functions/`), con nombre en español y en inglés (sin distinguir mayúsculas ni acentos) y ayuda bilingüe (`GET /api/workbooks/functions`). **Cada una tiene al menos un caso en `backend/tests/test_formula_functions.py`** comparado con el resultado documentado de Excel o calculado a mano (errores incluidos). ⚡ = volátil (se recalcula en cada cambio del libro).
+
+Estado: ✅ 186 implementadas y probadas · 🟡 4 parciales · ⏳ 0 · ⛔ 0
+
+| Categoría | N | Funciones (español, inglés entre paréntesis si cambia) | Estado |
+|---|---|---|---|
+| Matemáticas y trigonometría | 44 | ABS, ACOS, ASENO (ASIN), ATAN, ATAN2, MULTIPLO.SUPERIOR (CEILING), MULTIPLO.SUPERIOR.MAT (CEILING.MATH), COMBINAT (COMBIN), COS, GRADOS (DEGREES), REDONDEA.PAR (EVEN), EXP, FACT, MULTIPLO.INFERIOR (FLOOR), MULTIPLO.INFERIOR.MAT (FLOOR.MATH), M.C.D (GCD), ENTERO (INT), M.C.M (LCM), LN, LOG, LOG10, RESIDUO (MOD), REDOND.MULT (MROUND), REDONDEA.IMPAR (ODD), PI, POTENCIA (POWER), PRODUCTO (PRODUCT), COCIENTE (QUOTIENT), RADIANES (RADIANS), ALEATORIO (RAND) ⚡, ALEATORIO.ENTRE (RANDBETWEEN) ⚡, REDONDEAR (ROUND), REDONDEAR.MENOS (ROUNDDOWN), REDONDEAR.MAS (ROUNDUP), SIGNO (SIGN), SENO (SIN), RAIZ (SQRT), SUMA (SUM), SUMAR.SI (SUMIF), SUMAR.SI.CONJUNTO (SUMIFS), SUMAPRODUCTO (SUMPRODUCT), SUMA.CUADRADOS (SUMSQ), TAN, TRUNCAR (TRUNC) | ✅ 44 |
+| Estadísticas | 33 | PROMEDIO (AVERAGE), PROMEDIOA (AVERAGEA), PROMEDIO.SI (AVERAGEIF), PROMEDIO.SI.CONJUNTO (AVERAGEIFS), COEF.DE.CORREL (CORREL), CONTAR (COUNT), CONTARA (COUNTA), CONTAR.BLANCO (COUNTBLANK), CONTAR.SI (COUNTIF), CONTAR.SI.CONJUNTO (COUNTIFS), K.ESIMO.MAYOR (LARGE), MAX, MAX.SI.CONJUNTO (MAXIFS), MEDIANA (MEDIAN), MIN, MIN.SI.CONJUNTO (MINIFS), MODA (MODE), MODA.UNO (MODE.SNGL), PERCENTIL (PERCENTILE), PERCENTIL.INC (PERCENTILE.INC), CUARTIL (QUARTILE), CUARTIL.INC (QUARTILE.INC), JERARQUIA (RANK), JERARQUIA.EQV (RANK.EQ), K.ESIMO.MENOR (SMALL), DESVEST (STDEV), DESVEST.P (STDEV.P), DESVEST.M (STDEV.S), DESVESTP (STDEVP), VAR, VAR.P, VAR.S, VARP | ✅ 33 |
+| Lógicas | 11 | Y (AND), FALSO (FALSE), SI (IF), SI.ERROR (IFERROR), SI.ND (IFNA), SI.CONJUNTO (IFS), NO (NOT), O (OR), CAMBIAR (SWITCH), VERDADERO (TRUE), XO (XOR) | ✅ 11 |
+| Texto | 23 | CARACTER (CHAR), LIMPIAR (CLEAN), CODIGO (CODE), CONCAT, CONCATENAR (CONCATENATE), IGUAL (EXACT), ENCONTRAR (FIND), IZQUIERDA (LEFT), LARGO (LEN), MINUSC (LOWER), EXTRAE (MID), NOMPROPIO (PROPER), REEMPLAZAR (REPLACE), REPETIR (REPT), DERECHA (RIGHT), HALLAR (SEARCH), SUSTITUIR (SUBSTITUTE), T, TEXTO (TEXT), UNIRCADENAS (TEXTJOIN), ESPACIOS (TRIM), MAYUSC (UPPER), VALOR (VALUE) | ✅ 22 · 🟡 1 (TEXT) |
+| Fecha y hora | 21 | FECHA (DATE), SIFECHA (DATEDIF), FECHANUMERO (DATEVALUE), DIA (DAY), DIAS (DAYS), FECHA.MES (EDATE), FIN.MES (EOMONTH), HORA (HOUR), ISO.NUM.DE.SEMANA (ISOWEEKNUM), MINUTO (MINUTE), MES (MONTH), DIAS.LAB (NETWORKDAYS), AHORA (NOW) ⚡, SEGUNDO (SECOND), NSHORA (TIME), HORANUMERO (TIMEVALUE), HOY (TODAY) ⚡, DIASEM (WEEKDAY), NUM.DE.SEMANA (WEEKNUM), DIA.LAB (WORKDAY), AÑO (YEAR) | ✅ 21 |
+| Búsqueda y referencia | 16 | DIRECCION (ADDRESS), ELEGIR (CHOOSE), COLUMNA (COLUMN), COLUMNAS (COLUMNS), BUSCARH (HLOOKUP), HIPERVINCULO (HYPERLINK), INDICE (INDEX), INDIRECTO (INDIRECT) ⚡, BUSCAR (LOOKUP), COINCIDIR (MATCH), DESREF (OFFSET) ⚡, FILA (ROW), FILAS (ROWS), BUSCARV (VLOOKUP), BUSCARX (XLOOKUP), COINCIDIRX (XMATCH) | ✅ 13 · 🟡 3 (HYPERLINK, INDIRECT, XLOOKUP) |
+| Información | 16 | TIPO.DE.ERROR (ERROR.TYPE), ESBLANCO (ISBLANK), ESERR (ISERR), ESERROR (ISERROR), ES.PAR (ISEVEN), ESFORMULA (ISFORMULA), ESLOGICO (ISLOGICAL), ESNOD (ISNA), ESNOTEXTO (ISNONTEXT), ESNUMERO (ISNUMBER), ES.IMPAR (ISODD), ESREF (ISREF), ESTEXTO (ISTEXT), N, NOD (NA), TIPO (TYPE) | ✅ 16 |
+| Financieras | 12 | INT.EFECTIVO (EFFECT), VF (FV), PAGOINT (IPMT), TIR (IRR), TASA.NOMINAL (NOMINAL), NPER, VNA (NPV), PAGO (PMT), PAGOPRIN (PPMT), VA (PV), TASA (RATE), SLN | ✅ 12 |
+| Bases de datos | 7 | BDPROMEDIO (DAVERAGE), BDCONTAR (DCOUNT), BDCONTARA (DCOUNTA), BDEXTRAER (DGET), BDMAX (DMAX), BDMIN (DMIN), BDSUMA (DSUM) | ✅ 7 |
+| Ingeniería | 7 | BIN.A.DEC (BIN2DEC), DEC.A.BIN (DEC2BIN), DEC.A.HEX (DEC2HEX), DEC.A.OCT (DEC2OCT), DELTA, HEX.A.DEC (HEX2DEC), OCT.A.DEC (OCT2DEC) | ✅ 7 |
+
+Parciales:
+
+- **TEXT**: Sin fracciones (`# ?/?`), sin condiciones (`[>100]`) ni horas acumuladas (`[h]`): esas partes del código se ignoran.
+- **INDIRECT**: Solo estilo A1; con el segundo argumento FALSO (estilo F1C1) devuelve #REF!.
+- **XLOOKUP**: Devuelve un valor; devolver una fila o columna completa necesita matrices dinámicas (#VALUE! por ahora).
+- **HYPERLINK**: Muestra el texto; abrir el vínculo desde la celda llega con los hipervínculos (Fase 4).
 
 ### Bloqueadas por dependencia externa
 
@@ -441,26 +515,45 @@ las fórmulas se guardan tal cual, se muestran subrayadas como pendientes y la c
 | Tipo | Archivo | Qué cubre |
 |---|---|---|
 | pytest | `backend/tests/test_spreadsheet.py` (19) | Ciclo de vida, papelera, aislamiento entre organizaciones, Observador sin edición; valores tipados y formatos automáticos; deshacer/rehacer exactos; formatos, combinadas y borrado reversibles; insertar/eliminar filas y columnas con deshacer exacto; hojas; ediciones paralelas y conflictos; límites; operaciones inválidas sin cambios; copiar/pegar/valores/formato/transpuesto/mover/rellenar con deshacer exacto; ida y vuelta de valores a texto |
-| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx` | Direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | Crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| pytest | `backend/tests/test_formula_parser.py` (17) | Tokens que conservan cada carácter, precedencia de Excel, fórmulas inválidas, comillas en nombres de hoja, normalización, desplazamiento al copiar/rellenar, insertar/eliminar, mover, renombrar y eliminar hojas, reubicar una fórmula cortada |
+| pytest | `backend/tests/test_formula_functions.py` (368) | 366 casos (fórmula → resultado de Excel): operadores, conversiones y **al menos un caso por cada una de las 190 funciones**, en inglés y en español; coma decimal; booleanos en inglés y zona horaria |
+| pytest | `backend/tests/test_spreadsheet_formulas.py` (7) | Cadenas entre hojas, ciclos, un lote que actualiza todo; insertar/eliminar filas y columnas ajusta fórmulas en todas las hojas y se deshace exacto; renombrar y eliminar hojas; rellenar, cortar y pegar con referencias; volátiles, modo manual, recálculo y libros duplicados; límite de recálculo que rechaza el lote entero; catálogo, precedentes/dependientes y celdas con error |
+| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx` | Direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
-## 6. Limitaciones conocidas (Fase 1)
+## 6. Limitaciones conocidas (Fases 1 y 2)
 
-- Las fórmulas no se calculan (Fase 2). Al copiar o rellenar, se copian sin ajustar referencias.
-- Al insertar o eliminar filas/columnas, las fórmulas que apuntan a celdas movidas no se ajustan (Fase 2).
+Cálculo:
+
+- Sin matrices dinámicas: una fórmula devuelve un solo valor (un rango donde va un valor es `#VALUE!`; BUSCARX no
+  devuelve filas o columnas completas) y no hay constantes de matriz (`{1;2;3}`).
+- Sin nombres definidos (Administrador de nombres): llegan con la Fase 3. Un nombre desconocido es `#NAME?`.
+- Sin referencias múltiples (uniones como `(A1:B2;D1:E2)`) ni intersecciones con espacio.
+- INDIRECTO solo entiende el estilo A1. TEXTO no aplica fracciones, condiciones (`[>100]`) ni horas acumuladas (`[h]`).
+- Una fórmula que apunta a una hoja que no existe queda en `#REF!` aunque después se cree esa hoja: hay que volver a
+  escribirla (Excel la conserva como vínculo).
+- Las funciones volátiles (HOY, AHORA, ALEATORIO…) se recalculan cuando alguien con permiso de edición cambia o abre
+  el libro; quien solo puede ver el libro ve los últimos valores guardados.
+- «Calcular hoja» recalcula el libro completo. «Rastrear precedentes/dependientes» muestra una lista con «Ir» en vez de
+  flechas sobre la hoja. «Evaluar fórmula» (paso a paso) y la «Ventana de inspección» llegan con la Fase 4.
+- Límite de 100,000 fórmulas recalculadas por cambio; un cambio mayor se rechaza completo, sin dejar nada a medias.
+- Las funciones recientes del diálogo «Insertar función» se recuerdan en el navegador, no en la cuenta.
+
+Núcleo:
+
 - Las estadísticas de la barra de estado se calculan con lo cargado; con selecciones muy grandes (más de 40 bloques)
   no se muestran en vez de mostrar un dato incompleto.
 - Autoajustar ancho/alto lee hasta ~900,000 celdas de la columna o fila; el alto con texto ajustado es una estimación.
 - Una celda combinada que cruza la línea de inmovilizar se dibuja partida (Excel también la muestra así).
 - Dos ventanas con el mismo libro no se actualizan en tiempo real: la otra ventana ve los cambios al recargar o al
   detectar un conflicto (tiempo real: Fase 11).
-- Las vistas (zoom, líneas de cuadrícula, encabezados, barra de fórmulas) no se guardan entre visitas.
+- Las vistas (zoom, líneas de cuadrícula, encabezados, barra de fórmulas, mostrar fórmulas) no se guardan entre visitas.
 - En la demostración sin servidor el módulo muestra «disponible en la versión con servidor».
 
-## 7. Próxima fase: Fase 2 — Cálculo
+## 7. Próxima fase: Fase 3 — Compatibilidad
 
-Parser de fórmulas (español e inglés, separador `;` o `,` según la configuración regional), evaluador en el
-servidor, grafo de dependencias con recálculo incremental, referencias relativas/absolutas/mixtas, entre hojas,
-detección de ciclos y errores de Excel, y ajuste de referencias al copiar, rellenar, insertar y eliminar. Primeras
-familias de funciones con pruebas por función: matemáticas, lógicas, texto, fecha y hora, búsqueda y estadísticas.
+Importar y exportar XLSX (valores, fórmulas, formatos, combinadas, anchos/altos, inmovilizar, varias hojas), CSV y
+ODS; nombres definidos (Administrador de nombres) y su uso en fórmulas; configuración de página e impresión. Se
+reutilizará `openpyxl` (ya es dependencia de REQUIEM) y se probará con archivos reales creados por Excel y Google
+Sheets, con un informe de lo que no se pudo importar en vez de perderlo en silencio.

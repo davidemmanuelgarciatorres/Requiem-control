@@ -1,8 +1,11 @@
 /**
  * Inventario de menús de REQUIEM Spreadsheet (documento maestro, sección 4). Cada opción declara la fase en la que
- * funciona: `phase: 1` está disponible hoy (y DEBE tener su comando, lo verifica una prueba); el resto se muestra
- * desactivado con «Fase N», sin aparentar que funciona.
+ * funciona: las de una fase ya terminada (`phase <= CURRENT_PHASE`) están disponibles y DEBEN tener su comando (lo
+ * verifica una prueba); el resto se muestra desactivado con «Próximamente», sin aparentar que funciona.
  */
+
+/** Última fase terminada del plan de REQUIEM Spreadsheet. */
+export const CURRENT_PHASE = 2;
 
 export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'format', 'tools', 'extensions', 'help'] as const;
 export type MenuId = (typeof MENU_IDS)[number];
@@ -29,7 +32,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(1, 'decimalsMore', 'decimalsLess'), ...at(4, 'cellStyles', 'conditionalFormat', 'formatAsTable'), sep,
     ...at(4, 'insertCells'), ...at(1, 'insertRowAbove', 'insertRowBelow', 'insertColLeft', 'insertColRight'), ...at(4, 'deleteCells'),
     ...at(1, 'deleteRows', 'deleteCols', 'rowHeight', 'colWidth', 'hideRows', 'unhideRows', 'hideCols', 'unhideCols'), sep,
-    ...at(2, 'autosum'), ...at(5, 'flashFill'), ...at(4, 'find', 'replace', 'sort', 'filter'),
+    { id: 'autosum', phase: 2, shortcut: 'Alt+=' }, ...at(5, 'flashFill'), ...at(4, 'find', 'replace', 'sort', 'filter'),
     { id: 'fillDown', phase: 1, shortcut: 'Ctrl+D' }, { id: 'fillRight', phase: 1, shortcut: 'Ctrl+R' },
     { id: 'goTo', phase: 1, shortcut: 'Ctrl+G' }, ...at(4, 'goToSpecial', 'selectObjects'), sep,
     ...at(1, 'clearAll', 'clearContents', 'clearFormats'),
@@ -38,8 +41,8 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(1, 'insertSheet', 'insertRowAbove', 'insertColLeft'), sep,
     ...at(4, 'table', 'pivotTable', 'chart', 'pivotChart'), sep,
     ...at(4, 'image', 'imageInCell', 'imageOverCells', 'shapes', 'icons', 'drawing', 'diagram', 'textBox'), sep,
-    ...at(2, 'link'), ...at(11, 'comment', 'note'), ...at(4, 'checkbox', 'dropdown'), sep,
-    ...at(2, 'function', 'namedFunction'), ...at(10, 'form'), ...at(4, 'symbol', 'equation'), ...at(3, 'header', 'footer'),
+    ...at(4, 'link'), ...at(11, 'comment', 'note'), ...at(4, 'checkbox', 'dropdown'), sep,
+    ...at(2, 'function'), ...at(10, 'namedFunction', 'form'), ...at(4, 'symbol', 'equation'), ...at(3, 'header', 'footer'),
     ...at(8, 'smartChips'), ...at(10, 'interactive'),
   ],
   layout: [
@@ -49,11 +52,11 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(4, 'alignObjects', 'groupObjects', 'ungroupObjects', 'selectionPane'),
   ],
   formulas: [
-    ...at(2, 'insertFunction', 'functionLibrary', 'recentFunctions'), sep,
+    { id: 'insertFunction', phase: 2, shortcut: 'Shift+F3' }, ...at(2, 'functionLibrary', 'recentFunctions'), sep,
     ...at(2, 'fnFinancial', 'fnLogical', 'fnText', 'fnDate', 'fnLookup', 'fnMath', 'fnStats', 'fnEngineering', 'fnInfo', 'fnDatabase'), sep,
-    ...at(2, 'nameManager', 'defineName', 'refAbsolute', 'refRelative', 'refMixed'), sep,
-    ...at(2, 'tracePrecedents', 'traceDependents', 'evaluate', 'errorCheck', 'showFormulas', 'watchWindow'), sep,
-    ...at(2, 'calcNow', 'calcSheet', 'calcAuto', 'calcManual'),
+    ...at(3, 'nameManager', 'defineName'), ...at(2, 'refAbsolute', 'refRelative', 'refMixed'), sep,
+    ...at(2, 'tracePrecedents', 'traceDependents'), ...at(4, 'evaluate'), ...at(2, 'errorCheck'), { id: 'showFormulas', phase: 2, shortcut: 'Ctrl+`' }, ...at(4, 'watchWindow'), sep,
+    { id: 'calcNow', phase: 2, shortcut: 'F9' }, ...at(2, 'calcSheet', 'calcAuto', 'calcManual'),
   ],
   data: [
     ...at(3, 'getData', 'importData'), ...at(5, 'transform', 'refresh'), sep,
@@ -93,5 +96,9 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   help: [...at(1, 'helpLink', 'shortcuts'), ...at(2, 'functionList'), ...at(1, 'reportProblem')],
 };
 
-/** Ids de comandos que la Fase 1 debe implementar (los de `phase: 1` en cualquier menú). */
-export const PHASE1_COMMANDS: string[] = [...new Set(Object.values(MENUS).flat().filter((i): i is { id: string; phase: number } => 'id' in i && i.phase === 1).map((i) => i.id))];
+export const isAvailable = (phase: number) => phase <= CURRENT_PHASE;
+
+/** Ids de los comandos disponibles hoy (en cualquier menú): todos deben estar implementados. */
+export const AVAILABLE_COMMANDS: string[] = [
+  ...new Set(Object.values(MENUS).flat().filter((i): i is { id: string; phase: number } => 'id' in i && isAvailable(i.phase)).map((i) => i.id)),
+];

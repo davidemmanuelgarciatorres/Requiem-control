@@ -1,5 +1,6 @@
 import { api } from '../../lib/api';
-import type { Cell, HistoryEntry, Op, OpsResult, Rect, Workbook, WorkbookSettings, WorkbookSummary } from './model/types';
+import type { FunctionInfo } from './model/formula';
+import type { Cell, CellError, HistoryEntry, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings, WorkbookSummary } from './model/types';
 
 const base = '/workbooks';
 
@@ -18,4 +19,7 @@ export const sheetsApi = {
   ops: (id: string, ops: Op[], baseRevision: number, kind: 'edit' | 'undo' | 'redo' = 'edit') =>
     api<OpsResult>(`${base}/${id}/ops`, { method: 'POST', body: { ops, base_revision: baseRevision, kind } }),
   history: (id: string) => api<HistoryEntry[]>(`${base}/${id}/history`),
+  functions: () => api<FunctionInfo[]>(`${base}/functions`),
+  trace: (id: string, sheet: string, r: number, c: number) => api<TraceResult>(`${base}/${id}/sheets/${sheet}/trace?r=${r}&c=${c}`),
+  errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
 };

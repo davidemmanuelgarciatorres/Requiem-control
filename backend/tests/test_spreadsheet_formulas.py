@@ -212,3 +212,8 @@ def test_function_catalog_and_trace(client):
     assert [p["label"] for p in got["precedents"]] == ["A1:B1", "Nada!A1"] and got["precedents"][1]["sheet"] is None
     deps = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=0&c=0").json()["dependents"]
     assert {(d["name"], d["r"], d["c"]) for d in deps} == {("Hoja 1", 0, 1), ("Hoja 1", 0, 2), ("Hoja 2", 0, 0)}
+    errs = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/errors").json()
+    assert [(e["r"], e["c"], e["error"]) for e in errs] == [(0, 2, "#REF!")]  # «Nada» no es una hoja
+    apply(client, wb, put(s1, (3, 0, "=1/0"), (4, 0, "=NOEXISTE()")))
+    errs = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/errors").json()
+    assert [(e["r"], e["c"], e["error"]) for e in errs] == [(0, 2, "#REF!"), (3, 0, "#DIV/0!"), (4, 0, "#NAME?")]

@@ -224,7 +224,10 @@ OBSERVAR (importación, finanzas, inventario, clientes, perfil)
 Libros → hojas → celdas dispersas (`sheet_cells`, solo lo que tiene contenido o formato) con RLS. Todo cambio es un
 lote de operaciones validado que se aplica en una transacción y devuelve su inversa (deshacer = aplicar la inversa);
 cada lote sube la revisión del libro y queda en `workbook_ops`. La interfaz pide solo los bloques visibles (100×26)
-y dibuja una cuadrícula virtualizada. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+y dibuja una cuadrícula virtualizada. Las fórmulas se calculan solo en el servidor (`app/sheets/calc/`: lexer →
+parser → evaluador con 190 funciones); el grafo de dependencias vive en `sheet_formula_refs` y cada lote recalcula
+solo lo afectado, dentro de la misma transacción. Detalle, los 14 motores y el registro de funciones:
+[SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

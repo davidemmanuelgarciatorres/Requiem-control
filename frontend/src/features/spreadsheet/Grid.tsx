@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
+import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import type { Cell, CellStyle, Rect, SheetMeta, WorkbookSettings } from './model/types';
 import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
@@ -36,7 +38,12 @@ type Props = {
   readOnly: boolean;
   /** Rango copiado (se marca con línea punteada hasta pegar o pulsar Escape). */
   clipRect?: Rect | null;
-  labels: { grid: string; formulaPending: string; cell: (ref: string, value: string) => string };
+  /** Vista «Mostrar fórmulas»: las celdas con fórmula muestran la fórmula en lugar del resultado. */
+  showFormulas?: boolean;
+  /** Funciones del servidor (sugerencias y sintaxis al escribir una fórmula) e idioma de la interfaz. */
+  fns?: FunctionInfo[];
+  lang?: 'es' | 'en';
+  labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
 const BORDER_W: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double' };
@@ -161,9 +168,12 @@ export function Grid(p: Props) {
     const width = merge ? cols.start(merge.c1 + 1) - cols.start(c) : w;
     const height = merge ? rows.start(merge.r1 + 1) - rows.start(r) : h;
     const cell = p.getCell(r, c);
-    const pending = !!cell?.i && cell.i.startsWith('=') && cell.v === null;
-    const text = pending ? (cell?.i ?? '') : cell?.v ? formatValue(cell.v, cell.s?.nf, settings) : cell?.i ?? '';
-    const isNumber = cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i));
+    const formula = !!cell?.i && cell.i.startsWith('=');
+    const pending = formula && cell?.v === null;
+    const asFormula = formula && !!p.showFormulas;
+    const error = cell?.v?.t === 'e' && !asFormula ? cell.v.v : null;
+    const text = asFormula || pending ? (cell?.i ?? '') : cell?.v ? formatValue(cell.v, cell.s?.nf, settings) : cell?.i ?? '';
+    const isNumber = !asFormula && (cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i)));
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
     let spill = 0;
     if (text && !cell?.s?.wr && !isNumber && !merge && (cell?.s?.ha ?? 'left') === 'left') {
@@ -180,8 +190,8 @@ export function Grid(p: Props) {
     };
     return (
       <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
-        aria-selected={contains(sel, r, c)} className={`rc-cell${pending ? ' is-pending' : ''}${merge ? ' is-merged' : ''}`} style={style}
-        title={pending ? p.labels.formulaPending : undefined}>
+        aria-selected={contains(sel, r, c)} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}`}
+        style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
         {text && <span className="rc-cell__text" style={spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined}>{text}</span>}
       </div>
     );
@@ -456,9 +466,20 @@ export function Grid(p: Props) {
     if (!isEditing && wrapRef.current?.contains(document.activeElement)) bodyRef.current?.focus({ preventScroll: true });
   }, [isEditing, fromBar]);
 
+  const assist = useFormulaAssist({
+    value: p.editing?.value ?? '',
+    onChange: (v) => p.editing && p.onEdit({ ...p.editing, value: v }),
+    fns: p.fns ?? [],
+    lang: p.lang ?? 'es',
+    field: editorRef,
+    listId: `rc-fx-cell-${sheet.id}`,
+    label: p.labels.suggestions,
+  });
+
   const onEditorKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const ed = p.editing;
     if (!ed) return;
+    if (assist.onKeyDown(e)) return; // sugerencias de funciones y F4
     if (e.key === 'Escape') {
       e.preventDefault();
       p.onEdit(null);
@@ -491,6 +512,8 @@ export function Grid(p: Props) {
     const top = hh + rows.start(m.r0) - (m.r0 >= fr ? scroll.y : 0);
     return { left, top, minWidth: cols.start(m.c1 + 1) - cols.start(m.c0), minHeight: rows.start(m.r1 + 1) - rows.start(m.r0) };
   })();
+
+  const assistW = Math.max(200, Math.min(400, hw + view.w - 8));
 
   const colHeaders = (from: number, to: number, ox: number) => {
     const out: ReactNode[] = [];
@@ -594,8 +617,20 @@ export function Grid(p: Props) {
       )}
       {p.editing && (
         <textarea ref={editorRef} className="rc-grid-editor" aria-label={a1(active.r, active.c)} value={p.editing.value} spellCheck={false} maxLength={32767}
-          onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey}
+          onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey} onSelect={assist.sync} onClick={assist.sync}
+          onFocus={assist.onFocus} onBlur={assist.onBlur} {...(fromBar ? {} : assist.a11y)}
           style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(activeCell?.s ?? null, false, false) }} />
+      )}
+      {p.editing && !fromBar && assist.panel && (
+        <div className="rc-grid-assist" style={{
+          // Dentro de la hoja: debajo de la celda (o arriba si no cabe) y recorrida a la izquierda si llega al borde.
+          width: assistW, left: Math.max(4, Math.min(editorBox.left, hw + view.w - assistW - 4)),
+          ...(editorBox.top + editorBox.minHeight + 250 > view.h + hh
+            ? { bottom: `calc(100% - ${editorBox.top}px + 2px)` }
+            : { top: editorBox.top + editorBox.minHeight + 2 }),
+        }}>
+          {assist.panel}
+        </div>
       )}
     </div>
   );

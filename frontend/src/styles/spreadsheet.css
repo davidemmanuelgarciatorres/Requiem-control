@@ -113,7 +113,7 @@
 .rc-sheet-palette--small button { width: 22px; height: 22px; display: grid; place-items: center; background: none; color: var(--rc-text-muted); }
 
 /* --- Barra de fórmulas --------------------------------------------------------- */
-.rc-sheet-formulabar { display: flex; align-items: stretch; gap: 6px; flex-shrink: 0; min-width: 0; }
+.rc-sheet-formulabar { position: relative; display: flex; align-items: stretch; gap: 6px; flex-shrink: 0; min-width: 0; }
 .rc-sheet-namebox, .rc-sheet-formula {
   height: 32px; padding: 0 8px; border: 1px solid var(--rc-glass-border); border-radius: 6px;
   background: rgba(255, 255, 255, 0.04); color: var(--rc-text); font: inherit; font-size: var(--rc-fs-sm); min-width: 0;
@@ -181,6 +181,8 @@
 .rc-cell__text { overflow: hidden; text-overflow: clip; min-width: 0; }
 .rc-cell.is-pending { color: var(--rc-text-muted); font-family: 'Roboto Mono', ui-monospace, monospace; }
 .rc-cell.is-pending .rc-cell__text { text-decoration: underline dotted rgba(240, 196, 142, 0.7); text-underline-offset: 3px; }
+.rc-cell.is-error { color: var(--rc-danger); }
+.rc-cell.is-formula { font-family: 'Roboto Mono', ui-monospace, monospace; color: var(--rc-text-secondary); }
 .rc-sel { position: absolute; box-sizing: border-box; z-index: 2; pointer-events: none; border: 1px solid var(--rc-accent); background: rgba(184, 240, 204, 0.07); }
 .rc-sel__active { position: absolute; box-sizing: border-box; z-index: 3; pointer-events: none; border: 2px solid var(--rc-accent); }
 .rc-sel--clip { background: none; border: 2px dashed var(--rc-accent-strong); animation: rc-clip 1.2s linear infinite; }
@@ -220,6 +222,7 @@
 .rc-sheet-status__zoom { flex-shrink: 0; }
 .rc-sheet-status__stats + .rc-sheet-status__zoom { margin-left: 0; }
 .rc-sheet-status__save + .rc-sheet-status__zoom { margin-left: auto; }
+.rc-sheet-status__mode { flex-shrink: 0; padding: 1px 8px; border-radius: 999px; background: var(--rc-warning-soft); color: var(--rc-warning); font-weight: 600; }
 
 /* --- Diálogos ------------------------------------------------------------------ */
 .rc-sheet-modal { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
@@ -237,6 +240,35 @@
 .rc-sheet-shortcuts kbd { font: inherit; font-size: var(--rc-fs-xs); color: var(--rc-accent); }
 .rc-sheet-formats { display: grid; grid-template-columns: 1fr; gap: 2px; max-height: 40dvh; overflow: auto; }
 
+/* --- Fórmulas: sugerencias, sintaxis y diálogos ------------------------------------ */
+.rc-sheet-formulabar__assist { position: absolute; z-index: 40; top: calc(100% + 4px); left: 134px; }
+.rc-grid-assist { position: absolute; z-index: 9; }
+.rc-grid-assist .rc-fx-assist { width: 100%; }
+.rc-fx-assist {
+  /* Sin barra de desplazamiento: como mucho 8 sugerencias de una línea (escribir más letras acota la lista). */
+  width: min(400px, calc(100vw - 24px)); overflow: hidden;
+  padding: 4px; border-radius: var(--rc-radius-md); font-size: var(--rc-fs-sm);
+  background: var(--rc-bg-elevated); border: 1px solid var(--rc-glass-border-strong); box-shadow: var(--rc-shadow-2);
+}
+.rc-fx-assist__list { list-style: none; margin: 0; padding: 0; }
+.rc-fx-assist__list li { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; min-width: 0; white-space: nowrap; }
+.rc-fx-assist__list li:hover, .rc-fx-assist__list li.is-on { background: var(--rc-glass-bg-hover); }
+.rc-fx-assist__list b { flex-shrink: 0; font-family: 'Roboto Mono', ui-monospace, monospace; font-weight: 600; color: var(--rc-text); }
+.rc-fx-assist__list li.is-on b { color: var(--rc-accent); }
+.rc-fx-assist__list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--rc-text-muted); font-size: var(--rc-fs-xs); }
+.rc-fx-assist__syntax { margin: 0; padding: 6px 8px; font-family: 'Roboto Mono', ui-monospace, monospace; color: var(--rc-text-secondary); overflow-wrap: anywhere; }
+.rc-fx-assist__syntax b { color: var(--rc-accent); font-weight: 600; }
+.rc-fx-assist__syntax span { font-family: var(--rc-font); color: var(--rc-text-muted); }
+.rc-fn-filters { flex-wrap: wrap; }
+.rc-fn-filters .rc-input { flex: 1 1 180px; }
+.rc-fn-filters .rc-select { flex: 0 1 auto; max-width: 100%; }
+.rc-fn-list { display: grid; gap: 2px; max-height: 30dvh; overflow: auto; overscroll-behavior: contain; }
+.rc-fn-list b { font-family: 'Roboto Mono', ui-monospace, monospace; font-weight: 600; }
+.rc-fn-detail { display: grid; gap: var(--rc-space-2); padding-top: var(--rc-space-3); border-top: 1px solid var(--rc-glass-border); font-size: var(--rc-fs-sm); }
+.rc-fn-detail p { margin: 0; }
+.rc-fn-syntax { margin: 0; font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.8125rem; color: var(--rc-text-secondary); overflow-wrap: anywhere; }
+.rc-fn-syntax b { color: var(--rc-accent); }
+
 /* --- Lista de libros ------------------------------------------------------------- */
 .rc-sheet-book { align-items: center; }
 .rc-sheet-book__icon { color: var(--rc-accent); flex-shrink: 0; }
@@ -244,5 +276,7 @@
 @media (max-width: 767.98px) {
   .rc-main:has(.rc-sheet-app) { padding: 6px 8px; }
   .rc-sheet-namebox { width: 76px; }
+  .rc-sheet-formulabar__assist { left: 0; right: 0; }
+  .rc-sheet-formulabar__assist .rc-fx-assist { width: 100%; }
   .rc-sheet-status__stats { display: none; }
 }

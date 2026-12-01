@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../i18n/en';
 import { es } from '../../i18n/es';
-import { phase1Handlers, type CommandContext } from './commands';
-import { MENUS, PHASE1_COMMANDS } from './menus';
+import { availableHandlers, type CommandContext } from './commands';
+import { AVAILABLE_COMMANDS, MENUS } from './menus';
 import type { SheetMeta } from './model/types';
 
 const SHEET: SheetMeta = {
@@ -23,7 +23,8 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     redo: spy('redo'), go: spy('go'), newWindow: spy('newWindow'), ask: spy('ask'), dialog: spy('dialog'), notify: spy('notify'), zoom: spy('zoom'),
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
-    addSheet: spy('addSheet'), fill: spy('fill'),
+    addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
+    trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'),
     t: { goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad' },
   };
   return { ctx, calls };
@@ -31,17 +32,17 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
 
 describe('spreadsheet commands', () => {
   it('every menu option marked as available has a handler that does something', () => {
-    const handlers = phase1Handlers(spyContext().ctx);
-    expect(PHASE1_COMMANDS.length).toBeGreaterThan(60);
-    for (const id of PHASE1_COMMANDS) {
+    const handlers = availableHandlers(spyContext().ctx);
+    expect(AVAILABLE_COMMANDS.length).toBeGreaterThan(90);
+    for (const id of AVAILABLE_COMMANDS) {
       const { ctx, calls } = spyContext();
-      const fn = phase1Handlers(ctx)[id];
+      const fn = availableHandlers(ctx)[id];
       expect(fn, id).toBeTypeOf('function');
       fn!();
       expect(calls.length, `${id} no hizo nada`).toBeGreaterThan(0);
     }
     // Y no hay comandos sueltos que ningún menú use.
-    expect(Object.keys(handlers).sort()).toEqual([...PHASE1_COMMANDS].sort());
+    expect(Object.keys(handlers).sort()).toEqual([...AVAILABLE_COMMANDS].sort());
   });
 
   it('every menu option has a label in Spanish and English', () => {
@@ -54,7 +55,7 @@ describe('spreadsheet commands', () => {
 
   it('builds the exact operations for rows, columns, formats and freezing', () => {
     const { ctx } = spyContext();
-    const h = phase1Handlers(ctx);
+    const h = availableHandlers(ctx);
     h.insertRowAbove!();
     h.deleteCols!();
     h.merge!();
@@ -75,13 +76,13 @@ describe('spreadsheet commands', () => {
 
   it('inserting rows with whole columns selected adds one row, not a thousand', () => {
     const { ctx } = spyContext({ r0: 0, c0: 0, r1: 999, c1: 1 });
-    phase1Handlers(ctx).insertRowAbove!();
+    availableHandlers(ctx).insertRowAbove!();
     expect((ctx.send as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual([{ type: 'insert_rows', sheet: 's-1', at: 0, count: 1 }]);
   });
 
   it('size prompts validate the range before resizing', () => {
     const { ctx } = spyContext();
-    phase1Handlers(ctx).colWidth!();
+    availableHandlers(ctx).colWidth!();
     const onOk = (ctx.ask as ReturnType<typeof vi.fn>).mock.calls[0]![2] as (v: string) => void;
     onOk('5'); // demasiado angosta: no se envía
     onOk('150');

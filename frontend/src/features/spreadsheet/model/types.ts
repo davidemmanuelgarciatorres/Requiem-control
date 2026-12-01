@@ -44,3 +44,12 @@ export type HistoryEntry = { id: number; revision: number; kind: string; by: str
 
 /** Rectángulo inclusivo y normalizado. */
 export type Rect = { r0: number; c0: number; r1: number; c1: number };
+
+/** Rastreo de una celda: lo que lee su fórmula y las fórmulas que la leen. */
+export type TraceResult = {
+  formula: string | null;
+  precedents: { sheet: string | null; name: string | null; label: string; range: [number, number, number, number] | null }[];
+  dependents: { sheet: string; name: string; r: number; c: number }[];
+};
+
+export type CellError = { r: number; c: number; i: string | null; error: string };

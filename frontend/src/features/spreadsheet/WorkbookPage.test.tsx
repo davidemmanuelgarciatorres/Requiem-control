@@ -47,6 +47,43 @@ describe('workbook page', () => {
     expect(screen.getByRole('textbox', { name: 'Celda o rango' })).toHaveValue('A2');
   });
 
+  it('AutoSum with numbers selected writes one SUM per column in the first empty row, never over data', async () => {
+    const bodies: { ops: unknown[] }[] = [];
+    const num = (r: number, c: number, v: number) => ({ r, c, i: String(v), v: { t: 'n', v }, s: null });
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      // A1:B2 con números, A3 ocupada (texto) y A4:B4 libres; D1:D2 con números y D3 vacía.
+      [BLOCK]: json(200, {
+        revision: 0, used: [2, 3], truncated: false,
+        cells: [num(0, 0, 1), num(1, 0, 2), num(0, 1, 3), num(1, 1, 4), { r: 2, c: 0, i: 'nota', v: { t: 's', v: 'nota' }, s: null }, num(0, 3, 5), num(1, 3, 6)],
+      }),
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        bodies.push(body as { ops: unknown[] });
+        const res: OpsResult = {
+          revision: bodies.length, op_id: bodies.length, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 3, c: 0, input: null, style: null }] }],
+          stale: false, new_sheet: null, refetch: [], sheets: [SHEET], cells: [],
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    expect(await screen.findByText('nota')).toBeInTheDocument();
+    const box = screen.getByRole('textbox', { name: 'Celda o rango' });
+    await user.clear(box);
+    await user.type(box, 'A1:B2{Enter}');
+    await user.keyboard('{Alt>}={/Alt}');
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    // La fila 3 tiene datos en A3: la suma baja a la fila 4 y sigue sumando solo lo seleccionado.
+    expect(bodies[0]!.ops).toEqual([{ type: 'set_cells', sheet: 's-1', cells: [{ r: 3, c: 0, input: '=SUMA(A1:A2)' }, { r: 3, c: 1, input: '=SUMA(B1:B2)' }] }]);
+    // Si la última fila seleccionada está vacía, la suma va ahí (como Excel).
+    await user.clear(box);
+    await user.type(box, 'D1:D3{Enter}');
+    await user.keyboard('{Alt>}={/Alt}');
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]!.ops).toEqual([{ type: 'set_cells', sheet: 's-1', cells: [{ r: 2, c: 3, input: '=SUMA(D1:D2)' }] }]);
+  });
+
   it('options that are not available yet are disabled and say so', async () => {
     mockSignedIn({ 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) }, editor);
     const user = userEvent.setup();

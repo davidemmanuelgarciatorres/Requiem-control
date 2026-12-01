@@ -5,13 +5,16 @@ import {
 } from 'lucide-react';
 import { usePreferences } from '../../app/preferences';
 import { interpolate } from '../../lib/format';
-import { MENU_IDS, MENUS, type MenuId } from './menus';
+import { useFormulaAssist } from './FormulaAssist';
+import { isAvailable, MENU_IDS, MENUS, type MenuId } from './menus';
+import type { FunctionInfo } from './model/formula';
 import { NUMBER_FORMATS } from './model/numfmt';
 import type { CellStyle, SheetMeta, StylePatch } from './model/types';
 
 /** Comandos que no cambian el libro (los puede usar quien solo tiene permiso de lectura). */
 export const READ_ONLY_OK = new Set(['open', 'recent', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo',
-  'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save']);
+  'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
+  'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList']);
 
 export const PALETTE = ['#F4F7FB', '#B3BCCB', '#8590A3', '#4A5568', '#1F2633', '#030407', '#B8F0CC', '#7DD3FC', '#C4B5FD', '#F9A8D4', '#FCA5A5', '#FCD34D',
   '#22C55E', '#0EA5E9', '#8B5CF6', '#EC4899', '#EF4444', '#F59E0B', '#166534', '#075985', '#5B21B6', '#9D174D', '#991B1B', '#92400E'];
@@ -117,7 +120,7 @@ function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSw
           }}>
           {MENUS[id].map((item, i) => {
             if ('sep' in item) return <div key={`sep-${i}`} role="separator" className="rc-sheet-menu__sep" />;
-            const pending = item.phase !== 1;
+            const pending = !isAvailable(item.phase);
             const blocked = pending || (readOnly && !READ_ONLY_OK.has(item.id));
             return (
               <button key={item.id} type="button" role="menuitem" disabled={blocked} title={pending ? interpolate(s.pendingHint, { n: item.phase }) : undefined}
@@ -290,12 +293,14 @@ export function Toolbar(p: ToolbarProps) {
   );
 }
 
-export function FormulaBar({ address, value, editing, readOnly, onAddress, onFocusEdit, onChange, onCommit, onCancel }: {
+export function FormulaBar({ address, value, editing, readOnly, onAddress, onFocusEdit, onChange, onCommit, onCancel, fns }: {
   address: string; value: string; editing: boolean; readOnly: boolean; onAddress: (text: string) => boolean;
-  onFocusEdit: () => void; onChange: (v: string) => void; onCommit: () => void; onCancel: () => void;
+  onFocusEdit: () => void; onChange: (v: string) => void; onCommit: () => void; onCancel: () => void; fns: FunctionInfo[];
 }) {
-  const { t } = usePreferences();
+  const { t, lang } = usePreferences();
   const s = t.sheets;
+  const formulaRef = useRef<HTMLInputElement>(null);
+  const assist = useFormulaAssist({ value, onChange, fns, lang: lang === 'en' ? 'en' : 'es', field: formulaRef, listId: 'rc-fx-bar', label: s.suggestedFunctions });
   const [addr, setAddr] = useState(address);
   const [bad, setBad] = useState(false);
   const [shown, setShown] = useState(address);
@@ -320,9 +325,15 @@ export function FormulaBar({ address, value, editing, readOnly, onAddress, onFoc
           }
         }} />
       <span className="rc-sheet-fx" aria-hidden="true">fx</span>
-      <input className="rc-sheet-formula" aria-label={s.formulaBar} value={value} readOnly={readOnly} spellCheck={false} maxLength={32767}
-        onFocus={() => !editing && !readOnly && onFocusEdit()} onChange={(e) => onChange(e.target.value)}
+      <input ref={formulaRef} className="rc-sheet-formula" aria-label={s.formulaBar} value={value} readOnly={readOnly} spellCheck={false} maxLength={32767}
+        onFocus={() => {
+          assist.onFocus();
+          if (!editing && !readOnly) onFocusEdit();
+        }}
+        onBlur={assist.onBlur} onChange={(e) => onChange(e.target.value)} onSelect={assist.sync} onClick={assist.sync}
+        {...(editing ? assist.a11y : {})}
         onKeyDown={(e) => {
+          if (editing && assist.onKeyDown(e)) return;
           if (e.key === 'Enter') {
             e.preventDefault();
             onCommit();
@@ -331,6 +342,7 @@ export function FormulaBar({ address, value, editing, readOnly, onAddress, onFoc
             onCancel();
           }
         }} />
+      {editing && assist.panel && <div className="rc-sheet-formulabar__assist">{assist.panel}</div>}
     </div>
   );
 }
@@ -425,13 +437,14 @@ export function SheetTabs({ sheets, activeId, readOnly, onSelect, onAdd, onActio
 
 export type Stats = { count: number; nums: number; sum: number; avg: number; min: number; max: number };
 
-export function StatusBar({ stats, save, zoom }: { stats: Stats | null; save: ReactNode; zoom: number }) {
+export function StatusBar({ stats, save, zoom, mode }: { stats: Stats | null; save: ReactNode; zoom: number; mode?: string | null }) {
   const { t, lang } = usePreferences();
   const s = t.sheets;
   const fmt = (n: number) => new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'es-MX', { maximumFractionDigits: 6 }).format(n);
   return (
     <div className="rc-sheet-status" role="group" aria-label={s.statusBar}>
       <span className="rc-sheet-status__save" role="status">{save}</span>
+      {mode && <span className="rc-sheet-status__mode">{mode}</span>}
       {stats && stats.count > 0 && (
         <span className="rc-sheet-status__stats">
           {stats.nums > 0 && <>{s.sum}: <b>{fmt(stats.sum)}</b> · {s.avg}: <b>{fmt(stats.avg)}</b> · {s.min}: <b>{fmt(stats.min)}</b> · {s.max}: <b>{fmt(stats.max)}</b> · </>}
@@ -448,7 +461,10 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>('.rc-sheet-modal__body input:not([disabled]), .rc-sheet-modal__body select:not([disabled]), .rc-sheet-modal__body button')?.focus();
+    // El foco entra al diálogo: al primer control o, si todavía no hay ninguno (por ejemplo, mientras carga), a «Cerrar».
+    const box = ref.current;
+    (box?.querySelector<HTMLElement>('.rc-sheet-modal__body input:not([disabled]), .rc-sheet-modal__body select:not([disabled]), .rc-sheet-modal__body button')
+      ?? box?.querySelector<HTMLElement>('.rc-sheet-modal__head button'))?.focus();
     return () => prev?.focus?.();
   }, []);
   const trap = (e: KeyboardEvent<HTMLDivElement>) => {

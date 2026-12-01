@@ -10,21 +10,25 @@ import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
-import { phase1Handlers, type CommandContext } from './commands';
+import { availableHandlers, type CommandContext } from './commands';
 import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
+import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { a1, area, contains, key, parseRange, rectLabel, toList } from './model/a1';
+import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import type { Cell, CellStyle, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import { useClipboard } from './useClipboard';
+import { rememberFunction, useFunctions } from './useFunctions';
 import { blockCount, useWorkbook } from './useWorkbook';
 
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' }
+  | { kind: 'functions'; family?: string }
   | null;
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
 
@@ -66,8 +70,10 @@ export function WorkbookRoute() {
 }
 
 function WorkbookPage({ id }: { id: string }) {
-  const { t } = usePreferences();
+  const { t, lang } = usePreferences();
   const s = t.sheets;
+  const fnLang = lang === 'en' ? 'en' : 'es';
+  const fns = useFunctions();
   const { can } = useAuth();
   const navigate = useNavigate();
   const wbs = useWorkbook(id);
@@ -79,7 +85,7 @@ function WorkbookPage({ id }: { id: string }) {
   const [saved, setSaved] = useState<Record<string, Selection>>({});
   const [editing, setEditing] = useState<Editing>(null);
   const [zoom, setZoom] = useState(1);
-  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true });
+  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false });
   const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' } | null>(null);
@@ -372,6 +378,80 @@ function WorkbookPage({ id }: { id: string }) {
 
   // ---- comandos de menús, barra de herramientas, menú contextual y teclado
 
+  // ---- fórmulas
+
+  const autosum = () => {
+    if (!sheet || readOnly) return;
+    const sum = fnLang === 'es' ? 'SUMA' : 'SUM';
+    const r = rect;
+    const onlyMerge = !!activeMerge && area(activeMerge) === area(r) && activeMerge.r0 === r.r0 && activeMerge.c0 === r.c0;
+    if (area(r) > 1 && !onlyMerge) {
+      void sumSelection(sheet, r, sum);
+      return;
+    }
+    const found = autosumRange((rr, cc) => getCell(rr, cc)?.v?.t === 'n', target.r, target.c);
+    setEditing({ value: `=${sum}(${found ? `${a1(found[0], found[1])}:${a1(found[2], found[3])}` : ''})`, mode: 'edit', source: 'cell' });
+  };
+
+  /**
+   * Autosuma con un rango seleccionado, como Excel: una SUMA por columna (o una sola, a la derecha, si la selección es
+   * de una fila). Va en la última fila (o columna) de la selección si está vacía y, si no, en la primera vacía después;
+   * nunca escribe encima de datos.
+   */
+  const sumSelection = async (sh: SheetMeta, r: Rect, sum: string) => {
+    const across = r.r0 === r.r1;
+    const last = across ? r.c1 : r.r1;
+    const limit = Math.min(last + 20, (across ? sh.col_count : sh.row_count) - 1);
+    await ensure(sh.id, across ? { r0: r.r0, c0: last, r1: r.r0, c1: limit } : { r0: last, c0: r.c0, r1: limit, c1: r.c1 });
+    const free = (k: number) => (across ? !cellOf(sh.id, r.r0, k)?.i
+      : Array.from({ length: r.c1 - r.c0 + 1 }, (_, i) => r.c0 + i).every((c) => !cellOf(sh.id, k, c)?.i));
+    let at = free(last) ? last : -1;
+    for (let k = last + 1; at < 0 && k <= limit; k++) if (free(k)) at = k;
+    if (at < 0) return notify(s.autosumNoRoom);
+    const end = at === last ? last - 1 : last;
+    const cells = across
+      ? [{ r: r.r0, c: at, input: `=${sum}(${a1(r.r0, r.c0)}:${a1(r.r0, end)})` }]
+      : Array.from({ length: r.c1 - r.c0 + 1 }, (_, i) => ({ r: at, c: r.c0 + i, input: `=${sum}(${a1(r.r0, r.c0 + i)}:${a1(end, r.c0 + i)})` }));
+    void send([{ type: 'set_cells', sheet: sh.id, cells }]);
+  };
+
+  const refStyle = (kind: 'absolute' | 'relative' | 'mixed') => {
+    if (!sheet || readOnly) return;
+    const raw = activeCell?.i;
+    if (!raw?.startsWith('=')) return notify(s.notAFormula);
+    const next = setAllRefs(raw, kind);
+    if (next !== raw) void send([{ type: 'set_cells', sheet: sheet.id, cells: [{ r: target.r, c: target.c, input: next }] }]);
+  };
+
+  const calc = (kind: 'now' | 'auto' | 'manual') => {
+    if (readOnly) return;
+    if (kind === 'now') {
+      void send([{ type: 'recalc', scope: 'all' }]).then((res) => res && notify(s.calcDone));
+      return;
+    }
+    void sheetsApi.update(id, { settings: { calc: kind } }).then((res) => {
+      wbs.setWb((p) => p && { ...p, settings: res.settings });
+      notify(kind === 'manual' ? s.calcManualOn : s.calcAutoOn);
+    }, fail);
+  };
+
+  const insertFunction = (f: FunctionInfo) => {
+    setDialog(null);
+    rememberFunction(f.name);
+    if (readOnly || !sheet) return;
+    setEditing({ value: `=${fnLang === 'es' ? f.es : f.name}(`, mode: 'edit', source: 'cell' });
+  };
+
+  const goToRange = (sheetTo: string, range: [number, number, number, number]) => {
+    setDialog(null);
+    const r = { r0: range[0], c0: range[1], r1: range[2], c1: range[3] };
+    if (sheetTo !== sheet?.id) switchSheet(sheetTo, fromRect(r));
+    else {
+      setSelection(fromRect(r));
+      focusGrid();
+    }
+  };
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -400,10 +480,16 @@ function WorkbookPage({ id }: { id: string }) {
     workbook,
     addSheet,
     fill,
+    functions: (family) => setDialog({ kind: 'functions', family }),
+    autosum,
+    refStyle,
+    trace: () => setDialog({ kind: 'trace' }),
+    errorCheck: () => setDialog({ kind: 'errors' }),
+    calc,
     t: { goToPrompt: s.goToPrompt, rowHeightPrompt: s.rowHeightPrompt, colWidthPrompt: s.colWidthPrompt, invalidRef: s.invalidRef },
   } : null;
 
-  const raw: Record<string, () => void> = ctx ? { ...phase1Handlers(ctx), undo: wbs.undo, redo: wbs.redo } : {};
+  const raw: Record<string, () => void> = ctx ? { ...availableHandlers(ctx), undo: wbs.undo, redo: wbs.redo } : {};
   // Antes de cualquier comando se guarda lo que se estaba escribiendo (así nada cae en otra celda).
   const handlers: Record<string, () => void> = Object.fromEntries(
     Object.entries(raw).map(([k, fn]) => [k, () => {
@@ -447,6 +533,22 @@ function WorkbookPage({ id }: { id: string }) {
       setSelection(ctrl
         ? { active, anchor: { r: 0, c: r.c0 }, focus: { r: sheet.row_count - 1, c: r.c1 } }
         : { active, anchor: { r: r.r0, c: 0 }, focus: { r: r.r1, c: sheet.col_count - 1 } });
+      return true;
+    }
+    if (e.key === 'F9' && !ctrl) {
+      handlers.calcNow?.();
+      return true;
+    }
+    if (e.key === 'F3' && e.shiftKey) {
+      handlers.insertFunction?.();
+      return true;
+    }
+    if (e.altKey && e.key === '=') {
+      handlers.autosum?.();
+      return true;
+    }
+    if (ctrl && (e.key === '`' || e.code === 'Backquote')) {
+      handlers.showFormulas?.();
       return true;
     }
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
@@ -516,7 +618,10 @@ function WorkbookPage({ id }: { id: string }) {
   }, [sheetId, rect, version, isLoaded, loadedCells]);
 
   const labels = useMemo(
-    () => ({ grid: s.grid, formulaPending: s.formulaPending, cell: (ref: string, value: string) => interpolate(s.cellLabel, { ref, value: value || s.emptyCell }) }),
+    () => ({
+      grid: s.grid, formulaPending: s.formulaPending, suggestions: s.suggestedFunctions, cell: (ref: string, value: string) => interpolate(s.cellLabel, { ref, value: value || s.emptyCell }),
+      error: (code: string) => `${code}: ${errorHelp(s.cellErrors as Record<string, string>, code)}`,
+    }),
     [s],
   );
 
@@ -565,7 +670,7 @@ function WorkbookPage({ id }: { id: string }) {
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
       {view.formulaBar && (
-        <FormulaBar address={address} value={editing ? editing.value : activeCell?.i ?? ''} editing={!!editing} readOnly={blocked}
+        <FormulaBar address={address} value={editing ? editing.value : activeCell?.i ?? ''} editing={!!editing} readOnly={blocked} fns={fns}
           onAddress={selectRange}
           onFocusEdit={() => setEditing({ value: activeCell?.i ?? '', mode: 'edit', source: 'bar' })}
           onChange={(v) => setEditing({ value: v, mode: editing?.mode ?? 'edit', source: editing?.source ?? 'bar' })}
@@ -606,10 +711,11 @@ function WorkbookPage({ id }: { id: string }) {
           editing={editing} onEdit={setEditing} onCommit={commit} onViewport={onViewport} onResize={onResize}
           onAutoFit={(axis, index) => void autoFit(axis, index)} onContextMenu={(x, y, kind) => setMenu({ x, y, target: kind })}
           onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
-          readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels} />
+          readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
+          showFormulas={view.showFormulas} fns={fns} lang={fnLang} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
-      <StatusBar stats={stats} save={saveLabel} zoom={zoom} />
+      <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null} />
       {toast && (
         <div className="rc-sheet-toast" role="status">
           <span>{toast}</span>
@@ -629,6 +735,11 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'history' && <HistoryDialog id={id} onClose={closeDialog} />}
       {dialog?.kind === 'settings' && <SettingsDialog settings={wb.settings} readOnly={readOnly} onSave={saveSettings} onClose={closeDialog} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+      {dialog?.kind === 'functions' && <FunctionDialog fns={fns} initialFamily={dialog.family} onInsert={insertFunction} onClose={closeDialog} />}
+      {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
+      {dialog?.kind === 'trace' && (
+        <TraceDialog workbookId={id} sheetId={sheet.id} r={target.r} c={target.c} onGo={goToRange} onClose={closeDialog} />
+      )}
       {dialog?.kind === 'numberFormat' && (
         <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />
       )}

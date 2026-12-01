@@ -417,3 +417,16 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
         "precedents": precedents,
         "dependents": dependents,
     }
+
+
+def cell_errors(db: Session, wb: Workbook, sheet_id: uuid.UUID, limit: int = 500) -> list[dict[str, Any]]:
+    if sheet_id not in {s.id for s in live_sheets(db, wb.id)}:
+        raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+    rows = db.execute(
+        text(
+            "SELECT row, col, input, value FROM sheet_cells WHERE sheet_id = :s AND value->>'t' = 'e' "
+            "ORDER BY row, col LIMIT :lim"
+        ),
+        {"s": sheet_id, "lim": limit},
+    ).all()
+    return [{"r": x.row, "c": x.col, "i": x.input, "error": x.value["v"]} for x in rows]

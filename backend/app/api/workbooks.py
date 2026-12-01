@@ -169,3 +169,14 @@ def trace(
 ) -> dict[str, Any]:
     """Precedentes (lo que lee la fórmula de la celda) y dependientes (las fórmulas que leen la celda)."""
     return service.trace(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/errors")
+def errors(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Celdas con error de la hoja (Fórmulas → Comprobar errores)."""
+    return service.cell_errors(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)

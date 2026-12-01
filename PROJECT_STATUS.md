@@ -1,17 +1,20 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-11-30 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fase 1 de 11 terminada); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-12-01 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1 y 2 de 11 terminadas); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
 
-### REQUIEM Spreadsheet — Fase 1: núcleo (detalle y registro de funciones en SPREADSHEET.md)
+### REQUIEM Spreadsheet — Fases 1 (núcleo) y 2 (cálculo) (detalle y registro de funciones en SPREADSHEET.md)
 | Funcionalidad | Cómo se verificó |
 |---|---|
 | Libros con papelera, hojas (agregar, renombrar, duplicar, mover, ocultar, color, eliminar), celdas dispersas en PostgreSQL con RLS; la hoja nunca se baja completa (bloques visibles) | pytest (incluye aislamiento entre organizaciones y Observador sin edición) + e2e escritorio y Pixel 7 |
-| Escribir como en Excel: números, moneda, %, fechas, horas, lógicos y errores con formato automático; fórmulas guardadas y marcadas como pendientes (se calculan en la Fase 2) | pytest + unitarias + e2e |
+| Escribir como en Excel: números, moneda, %, fechas, horas, lógicos y errores con formato automático | pytest + unitarias + e2e |
+| Fórmulas calculadas en el servidor: 190 funciones de Excel en español e inglés (186 completas, 4 parciales documentadas), referencias relativas/absolutas/mixtas y entre hojas, errores de Excel, recálculo incremental por dependencias, volátiles, modo manual y F9, ciclos detectados | pytest (al menos un caso por función, 368 en total) + e2e |
+| Las fórmulas se ajustan al copiar, pegar, rellenar, cortar, insertar/eliminar filas y columnas, renombrar o eliminar hojas, y deshacer las devuelve exactas | pytest |
+| Ayuda al escribir: sugerencias de funciones, sintaxis, F4, «Insertar función», Autosuma, mostrar fórmulas, comprobar errores, precedentes y dependientes (lista, sin flechas) | unitarias + e2e escritorio y Pixel 7 con axe |
 | Formato completo de celda, bordes, combinar, insertar/eliminar/ocultar/redimensionar filas y columnas, inmovilizar, deshacer/rehacer exactos, historial por revisión, conflictos entre ventanas | pytest + unitarias + e2e |
-| Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets; pegado especial; pincel de formato; rellenar | pytest + unitarias + e2e (teclado real) |
-| 14 menús con 287 entradas (algunas se repiten en varios menús): 92 disponibles (7 de ellas parciales) y 195 marcadas «Próximamente» y desactivadas; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
+| Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets; pegado especial (con fórmulas: valores calculados o referencias ajustadas); pincel de formato; rellenar | pytest + unitarias + e2e (teclado real) |
+| 14 menús con 287 entradas (algunas se repiten en varios menús): 120 disponibles (2 de ellas parciales) y 167 marcadas «Próximamente» y desactivadas; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
 
 
 ### Business Reality Engine
