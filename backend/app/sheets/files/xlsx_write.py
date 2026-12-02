@@ -18,8 +18,12 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet import _writer as sheet_writer
+from openpyxl.worksheet.page import PageMargins
+from openpyxl.worksheet.pagebreak import Break
+from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.xml.functions import Element, SubElement
 
+from app.sheets import page
 from app.sheets.calc.lexer import is_formula
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 
@@ -147,6 +151,8 @@ def build_xlsx(
             ws.merge_cells(start_row=r0 + 1, start_column=c0 + 1, end_row=r1 + 1, end_column=c1 + 1)
         if s.frozen_rows or s.frozen_cols:
             ws.freeze_panes = ws.cell(row=s.frozen_rows + 1, column=s.frozen_cols + 1)
+        if s.page_setup:
+            _page_setup(ws, page.load(s.page_setup))
     _defined_names(book, sheets, names, decimal, defined or [])
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")
@@ -159,6 +165,43 @@ def build_xlsx(
     buf = io.BytesIO()
     book.save(buf)
     return buf.getvalue()
+
+
+def _page_setup(ws: Any, setup: page.PageSetup) -> None:
+    """Diseño de página de la hoja en el formato de Excel (lo usan Excel y LibreOffice al imprimir)."""
+    ps = ws.page_setup
+    ps.orientation = setup.orientation
+    ps.paperSize = page.EXCEL_PAPER[setup.paper]
+    if setup.fit:
+        ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        ps.fitToWidth, ps.fitToHeight = setup.fit_width, setup.fit_height
+    else:
+        ps.scale = setup.scale
+    m = setup.margins
+    ws.page_margins = PageMargins(
+        left=m.left, right=m.right, top=m.top, bottom=m.bottom, header=m.header, footer=m.footer
+    )
+    po = ws.print_options
+    po.gridLines, po.headings = setup.gridlines or None, setup.headings or None
+    po.horizontalCentered, po.verticalCentered = setup.center_h or None, setup.center_v or None
+    if setup.print_area:
+        r0, c0, r1, c1 = setup.print_area
+        ws.print_area = f"{get_column_letter(c0 + 1)}{r0 + 1}:{get_column_letter(c1 + 1)}{r1 + 1}"
+    if setup.title_rows:
+        ws.print_title_rows = f"{setup.title_rows[0] + 1}:{setup.title_rows[1] + 1}"
+    if setup.title_cols:
+        ws.print_title_cols = (
+            f"{get_column_letter(setup.title_cols[0] + 1)}:{get_column_letter(setup.title_cols[1] + 1)}"
+        )
+    for hf, src in ((ws.oddHeader, setup.header), (ws.oddFooter, setup.footer)):
+        for part in ("left", "center", "right"):
+            text = _clean(getattr(src, part))
+            if text:
+                getattr(hf, part).text = text
+    for r in setup.row_breaks:
+        ws.row_breaks.append(Break(id=r))
+    for c in setup.col_breaks:
+        ws.col_breaks.append(Break(id=c))
 
 
 def _defined_names(

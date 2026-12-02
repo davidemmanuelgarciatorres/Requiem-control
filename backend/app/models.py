@@ -684,6 +684,7 @@ class WorkbookSheet(Base):
     hidden_rows: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
     hidden_cols: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
     merges: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
+    page_setup: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

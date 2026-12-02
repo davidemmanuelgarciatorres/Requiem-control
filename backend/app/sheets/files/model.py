@@ -27,6 +27,7 @@ class SheetData:
     frozen_cols: int = 0
     row_count: int = 1000
     col_count: int = 26
+    page_setup: dict[str, Any] = field(default_factory=dict)  # app.sheets.page (solo lo distinto a lo predeterminado)
 
 
 @dataclass

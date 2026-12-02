@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import values
+from app.sheets import page, values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
@@ -173,11 +173,19 @@ class SheetMeta(BaseModel):
     hidden_rows: list[list[int]] = Field(max_length=10_000)
     hidden_cols: list[list[int]] = Field(max_length=10_000)
     merges: list[list[int]] = Field(max_length=10_000)
+    page_setup: dict[str, Any] | None = None  # (las inversas guardadas antes de la configuración de página no la traen)
 
 
 class SheetMetaSet(_SheetOp):
     type: Literal["sheet_meta"]
     meta: SheetMeta
+
+
+class PageSetupOp(_SheetOp):
+    """Configuración de página completa de la hoja (Diseño de página). La inversa es la anterior."""
+
+    type: Literal["page_setup"]
+    setup: page.PageSetup
 
 
 class SheetAdd(BaseModel):
@@ -297,6 +305,7 @@ Op = Annotated[
     | NamePut
     | NameDelete
     | NamesRestore
+    | PageSetupOp
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -342,6 +351,32 @@ def _shift_index(i: int, at: int, count: int, insert: bool) -> int | None:
     if i < at:
         return i
     return None if i < at + count else i - count
+
+
+def _shift_page_setup(raw: dict[str, Any] | None, axis: str, at: int, count: int, insert: bool) -> dict[str, Any]:
+    """Insertar o eliminar filas o columnas mueve el área de impresión, los títulos y los saltos, como en Excel."""
+    if not raw:
+        return {}
+    setup = page.load(raw)
+    if setup.print_area:
+        a = setup.print_area
+        span = (
+            _shift_span(a[0], a[2], at, count, insert) if axis == "row" else _shift_span(a[1], a[3], at, count, insert)
+        )
+        setup.print_area = (
+            None
+            if span is None
+            else ([span[0], a[1], span[1], a[3]] if axis == "row" else [a[0], span[0], a[2], span[1]])
+        )
+    titles = "title_rows" if axis == "row" else "title_cols"
+    current = getattr(setup, titles)
+    if current:
+        span = _shift_span(current[0], current[1], at, count, insert)
+        setattr(setup, titles, list(span) if span else None)
+    breaks = "row_breaks" if axis == "row" else "col_breaks"
+    moved = [_shift_index(b, at, count, insert) for b in getattr(setup, breaks)]
+    setattr(setup, breaks, sorted({b for b in moved if b is not None and b > 0}))
+    return page.dump(setup)
 
 
 def _shift_span(s: int, e: int, at: int, count: int, insert: bool) -> tuple[int, int] | None:
@@ -533,6 +568,7 @@ class Applier:
             "hidden_rows": [list(x) for x in sheet.hidden_rows or []],
             "hidden_cols": [list(x) for x in sheet.hidden_cols or []],
             "merges": [list(x) for x in sheet.merges or []],
+            "page_setup": dict(sheet.page_setup or {}),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -818,6 +854,7 @@ class Applier:
             if (m[2] - m[0] + 1) * (m[3] - m[1] + 1) > 1:
                 merges.append(m)
         sheet.merges = merges
+        sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, op.at, count, insert)
         frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
         frozen = getattr(sheet, frozen_attr)
         if op.at < frozen:
@@ -924,9 +961,20 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            setattr(sheet, key, value)
+            if key == "page_setup" and value is None:
+                continue
+            setattr(sheet, key, page.dump(page.load(value)) if key == "page_setup" else value)
         self.refetch.add(sheet.id)
         return inverse
+
+    def _op_page_setup(self, op: PageSetupOp) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        before = dict(sheet.page_setup or {})
+        area = op.setup.print_area
+        if area is not None and (area[2] >= sheet.row_count or area[3] >= sheet.col_count):
+            raise _limit("sheet.invalid_range", "El área de impresión está fuera de la hoja.")
+        sheet.page_setup = page.dump(op.setup)
+        return [{"type": "page_setup", "sheet": str(sheet.id), "setup": page.load(before).model_dump()}]
 
     # ---- hojas
 
@@ -1092,6 +1140,7 @@ class Applier:
             hidden_rows=data.hidden_rows,
             hidden_cols=data.hidden_cols,
             merges=data.merges,
+            page_setup=data.page_setup,
         )
         self.db.add(sheet)
         self.db.flush()
@@ -1429,6 +1478,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "recalc"
     if types <= {"name_put", "name_delete", "names_restore"}:
         return "names"
+    if types == {"page_setup"}:
+        return "page"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):

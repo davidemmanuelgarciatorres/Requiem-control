@@ -27,15 +27,16 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import ValidationError
 
 from app.errors import ApiError
-from app.sheets import values
+from app.sheets import page, values
 from app.sheets.calc import numfmt, xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
+from app.sheets.calc.lexer import parse_ref
 from app.sheets.calc.parser import calls_in
 from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
-from app.sheets.refs import MAX_COLS, MAX_ROWS, a1
+from app.sheets.refs import MAX_COLS, MAX_ROWS, a1, col_index
 from app.sheets.styles import FONTS, StylePatch, validate_style
 
 MAX_ZIP_ENTRIES = 5000
@@ -186,10 +187,59 @@ class _Reader:
         max_c = self.columns(ws, out, max_c)
         max_r = self.rows(ws, out, max_r)
         self.panes(ws, out)
+        out.page_setup = self.page_setup(ws)
         out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
         out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))
         self.sheet_warnings(ws, comments, links)
         return out
+
+    def page_setup(self, ws: Worksheet) -> dict[str, Any]:
+        """Configuración de página de la hoja (Diseño de página) en el formato de `app.sheets.page`."""
+        st: dict[str, Any] = {}
+        ps = ws.page_setup
+        if ps.orientation == "landscape":
+            st["orientation"] = "landscape"
+        if ps.paperSize:
+            paper = page.PAPER_FROM_EXCEL.get(int(ps.paperSize))
+            if paper:
+                st["paper"] = paper
+            else:
+                self.report.warn("paper_size", self.sheet_name)
+        props = ws.sheet_properties.pageSetUpPr
+        if props is not None and props.fitToPage:
+            st["fit"] = True
+            st["fit_width"] = int(ps.fitToWidth) if ps.fitToWidth is not None else 1
+            st["fit_height"] = int(ps.fitToHeight) if ps.fitToHeight is not None else 1
+        elif ps.scale:
+            st["scale"] = min(max(int(ps.scale), 10), 400)
+        m = ws.page_margins
+        st["margins"] = {k: float(getattr(m, k)) for k in ("top", "bottom", "left", "right", "header", "footer")}
+        po = ws.print_options
+        st |= {"gridlines": bool(po.gridLines), "headings": bool(po.headings)}
+        st |= {"center_h": bool(po.horizontalCentered), "center_v": bool(po.verticalCentered)}
+        area = _print_area(ws.print_area)
+        if area is not None:
+            st["print_area"] = area[0]
+            if area[1]:
+                self.report.warn("print_areas", self.sheet_name)  # varias áreas: se usa la primera
+        rows, cols = _title_span(ws.print_title_rows, "row"), _title_span(ws.print_title_cols, "col")
+        if rows:
+            st["title_rows"] = rows
+        if cols:
+            st["title_cols"] = cols
+        for key, hf in (("header", ws.oddHeader), ("footer", ws.oddFooter)):
+            parts = {p: (getattr(hf, p).text or "")[:255] for p in ("left", "center", "right")}
+            if any(parts.values()):
+                st[key] = parts
+        if ws.HeaderFooter.differentFirst or ws.HeaderFooter.differentOddEven:
+            self.report.warn("header_variants", self.sheet_name)
+        st["row_breaks"] = [int(b.id) for b in ws.row_breaks.brk if b.id]
+        st["col_breaks"] = [int(b.id) for b in ws.col_breaks.brk if b.id]
+        try:
+            return page.dump(page.PageSetup.model_validate(st))
+        except ValidationError:
+            self.report.warn("print_settings", self.sheet_name)
+            return {}
 
     def columns(self, ws: Worksheet, out: SheetData, max_c: int) -> int:
         fmt = ws.sheet_format
@@ -260,7 +310,6 @@ class _Reader:
         warn("hyperlinks", name, links)
         warn("protection", name, int(bool(ws.protection and ws.protection.sheet)))
         warn("filters", name, int(bool(ws.auto_filter and ws.auto_filter.ref)))
-        warn("print_settings", name, int(bool(ws.print_area or ws.print_title_rows or ws.print_title_cols)))
         grouped = any(d.outline_level for d in ws.row_dimensions.values()) or any(
             d.outline_level for d in ws.column_dimensions.values()
         )
@@ -439,6 +488,37 @@ def _style_array(cell: XCell) -> Any:
     """Índices de fuente, relleno, bordes, formato y alineación de la celda (openpyxl no los expone en su tipo)."""
     internals: Any = cell
     return internals._style
+
+
+def _print_area(raw: Any) -> tuple[list[int], bool] | None:
+    """`'Hoja'!$A$1:$D$20` (o varias, separadas por comas) → ([r0, c0, r1, c1], hay_más_de_una)."""
+    if not raw:
+        return None
+    parts = raw if isinstance(raw, list | tuple) else str(raw).split(",")
+    first = str(parts[0]).rpartition("!")[2].replace("$", "")
+    try:
+        ref = parse_ref(None, first)
+    except ValueError:
+        return None
+    if None in (ref.r0, ref.c0, ref.r1, ref.c1):
+        return None
+    assert ref.r0 is not None and ref.c0 is not None and ref.r1 is not None and ref.c1 is not None
+    return [ref.r0, ref.c0, ref.r1, ref.c1], len(parts) > 1
+
+
+def _title_span(raw: Any, axis: str) -> list[int] | None:
+    """Filas (`$1:$2`) o columnas (`$A:$B`) que se repiten en cada página."""
+    if not raw:
+        return None
+    text = str(raw).rpartition("!")[2].replace("$", "")
+    a, _, b = text.partition(":")
+    b = b or a
+    try:
+        if axis == "row":
+            return [int(a) - 1, int(b) - 1]
+        return [col_index(a), col_index(b)]
+    except ValueError:
+        return None
 
 
 def _px(px: float) -> int:

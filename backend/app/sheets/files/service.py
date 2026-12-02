@@ -217,6 +217,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             hidden_rows=s.hidden_rows,
             hidden_cols=s.hidden_cols,
             merges=s.merges,
+            page_setup=s.page_setup,
         )
         db.add(row)
         rows.append(row)
