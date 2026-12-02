@@ -21,7 +21,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files.model import BookData, Key, Report, SheetData
+from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
 from app.sheets.files.odf_numfmt import Unsupported, excel_code
 from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, _overlaps, _px, _valid, input_for
@@ -91,6 +91,9 @@ def check_package(content: bytes, max_uncompressed: int) -> bool:
         raise ApiError(422, "import.corrupt", "El archivo está dañado o incompleto.") from e
 
 
+_NAMESPACE_PREFIX = re.compile(r"^(of|oooc|msoxl):", re.IGNORECASE)
+
+
 def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
     macros = check_package(content, max_uncompressed)
     report = Report("ods")
@@ -111,7 +114,7 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
         raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo ODS.") from e
     if not reader.sheets:
         raise ApiError(422, "import.no_sheets", "El libro no tiene hojas con celdas.")
-    return BookData(reader.sheets, report)
+    return BookData(reader.sheets, report, names=reader.names)
 
 
 def _frozen_panes(xml: bytes | None) -> dict[str, tuple[int, int]]:
@@ -145,6 +148,7 @@ class _Reader:
         self.default_props: dict[str, str] = {}
         self.cell_cache: dict[str | None, dict[str, Any] | None] = {}
         self.sheet: SheetData | None = None
+        self.names: list[NameData] = []
 
     # ---- estilos
 
@@ -314,8 +318,9 @@ class _Reader:
                 is_image = el.find(q("draw:image")) is not None and el.find(q("draw:object")) is None
                 self.report.warn("images" if is_image else "charts", self.sheet.name)
             elif tag == q("table:named-expressions"):
+                scope = len(self.sheets) if self.sheet is not None else None  # dentro de una hoja: solo de esa hoja
                 for named in el:
-                    self.report.warn("defined_names", item=named.get(q("table:name")))
+                    self._named(named, scope)
                 el.clear()
             elif tag == q("table:content-validations"):
                 self.report.warn("validations", n=len(list(el)))
@@ -331,6 +336,24 @@ class _Reader:
                 el.clear()
             elif tag in (q("table:table-row-group"), q("table:table-column-group")):
                 depth_group -= 1
+
+    def _named(self, el: ElementTree.Element, scope: int | None) -> None:
+        """`table:named-range` (un rango) o `table:named-expression` (una fórmula) → nombre definido."""
+        name = el.get(q("table:name")) or ""
+        if el.tag == q("table:named-range"):
+            formula, external = from_odf(f"of:=[{el.get(q('table:cell-range-address')) or ''}]")
+        elif el.tag == q("table:named-expression"):
+            # LibreOffice la guarda sin «of:=» (`SUM(Ventas)*2`); otros programas, con prefijo y con «=».
+            expr = el.get(q("table:expression")) or ""
+            ns = _NAMESPACE_PREFIX.match(expr)
+            prefix, body = (expr[: ns.end()], expr[ns.end() :]) if ns else ("of:", expr)
+            formula, external = from_odf(prefix + (body if body.startswith("=") else "=" + body))
+        else:
+            return
+        if formula is None or external:
+            self.report.warn("defined_names", item=name[:40])
+            return
+        self.names.append(NameData(name, formula, scope))
 
     def _start_sheet(self, el: ElementTree.Element, state: dict[str, Any]) -> None:
         name = el.get(q("table:name")) or f"Hoja {len(self.sheets) + 1}"

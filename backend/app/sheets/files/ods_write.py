@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import math
+import re
 import zipfile
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from app.sheets import values
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.files.delimited import display
-from app.sheets.files.odf_formulas import to_odf
+from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
 from app.sheets.files.xlsx_write import SheetRows
 
@@ -45,6 +46,7 @@ _NAMESPACES = (
 )
 _BORDER_WIDTH = {"thin": "0.74pt", "medium": "1.76pt", "thick": "2.49pt", "dashed": "0.74pt", "dotted": "0.74pt"}
 _ALIGN = {"left": "start", "center": "center", "right": "end", "justify": "justify"}
+_ONLY_RANGE = re.compile(r"^of:=\[([^\]]+)\]$")  # la fórmula es solo un rango: [$Hoja.$A$1:.$B$2]
 
 
 def _inches(px: float) -> str:
@@ -275,7 +277,9 @@ def _cell_xml(
     return f"<table:table-cell {joined}>{text}</table:table-cell>" if text else f"<table:table-cell {joined}/>"
 
 
-def build_ods(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> bytes:
+def build_ods(
+    name: str, settings: dict[str, Any], sheets: list[SheetRows], defined: list[dict[str, Any]] | None = None
+) -> bytes:
     styles = _Styles()
     ctx = {
         "styles": styles,
@@ -283,11 +287,12 @@ def build_ods(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> b
         "settings": settings,
         "sheets": {s.sheet.name for s in sheets},
     }
-    tables = [_table(rows, ctx) for rows in sheets]
+    named = _named_expressions(sheets, defined or [], ctx)
+    tables = [_table(rows, ctx, named.get(str(rows.sheet.id), "")) for rows in sheets]
     content = (
         f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NAMESPACES} office:version="1.3">'
         f"<office:automatic-styles>{''.join(styles.xml)}</office:automatic-styles>"
-        f"<office:body><office:spreadsheet>{''.join(tables)}</office:spreadsheet></office:body>"
+        f"<office:body><office:spreadsheet>{''.join(tables)}{named.get('', '')}</office:spreadsheet></office:body>"
         "</office:document-content>"
     )
     buf = io.BytesIO()
@@ -301,7 +306,32 @@ def build_ods(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> b
     return buf.getvalue()
 
 
-def _table(rows: SheetRows, ctx: dict[str, Any]) -> str:
+def _named_expressions(sheets: list[SheetRows], defined: list[dict[str, Any]], ctx: dict[str, Any]) -> dict[str, str]:
+    """`table:named-expressions` del libro (clave "") y de cada hoja (clave: id de la hoja). Un nombre que es solo un
+    rango va como `table:named-range` (así lo guarda LibreOffice); cualquier otra fórmula, como `named-expression`."""
+    if not sheets:
+        return {}
+    by_id = {str(rows.sheet.id): rows.sheet.name for rows in sheets}
+    groups: dict[str, list[str]] = {}
+    for item in defined:
+        scope = str(item.get("scope") or "")
+        if scope and scope not in by_id:
+            continue
+        formula = to_odf(str(item["formula"]), ctx["decimal"], ctx["sheets"])
+        if formula is None:
+            continue
+        base = f"{odf_sheet(by_id.get(scope) or sheets[0].sheet.name)}.$A$1"
+        attrs = f"table:name={quoteattr(str(item['name']))} table:base-cell-address={quoteattr(base)}"
+        only_range = _ONLY_RANGE.match(formula)
+        if only_range:
+            xml = f"<table:named-range {attrs} table:cell-range-address={quoteattr(only_range.group(1))}/>"
+        else:
+            xml = f"<table:named-expression {attrs} table:expression={quoteattr(formula)}/>"
+        groups.setdefault(scope, []).append(xml)
+    return {k: f"<table:named-expressions>{''.join(v)}</table:named-expressions>" for k, v in groups.items()}
+
+
+def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
     s = rows.sheet
     styles: _Styles = ctx["styles"]
     cells: dict[int, list[tuple[int, str | None, dict[str, Any] | None, dict[str, Any] | None]]] = {}
@@ -377,7 +407,7 @@ def _table(rows: SheetRows, ctx: dict[str, Any]) -> str:
         gap(cur, last + 1)
     if not special and last < 0:
         gap(0, 1)
-    out.append("</table:table>")
+    out.append(f"{named}</table:table>")
     return "".join(out)
 
 

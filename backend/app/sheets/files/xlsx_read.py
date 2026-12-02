@@ -33,7 +33,7 @@ from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
 from app.sheets.files.formulas import from_excel
-from app.sheets.files.model import BookData, Key, Report, SheetData, ranges
+from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
 from app.sheets.refs import MAX_COLS, MAX_ROWS, a1
 from app.sheets.styles import FONTS, StylePatch, validate_style
@@ -131,7 +131,7 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     sheets = [reader.sheet(ws) for ws in wb.worksheets]
     reader.workbook_warnings()
     _attach_cached(content, sheets, reader.from_cache)
-    return BookData(sheets, report)
+    return BookData(sheets, report, names=reader.names())
 
 
 class _Reader:
@@ -265,20 +265,36 @@ class _Reader:
             d.outline_level for d in ws.column_dimensions.values()
         )
         warn("groups", name, int(grouped))
-        if ws.defined_names:
-            warn("defined_names", name, len(ws.defined_names), item=next(iter(ws.defined_names)))
 
     def workbook_warnings(self) -> None:
         wb, warn = self.wb, self.report.warn
-        names = [n for n in wb.defined_names if not n.startswith("_xlnm")]
-        for n in names:
-            warn("defined_names", item=n)
         warn("external_links", n=len(getattr(wb, "_external_links", [])))
         warn("charts", n=len(wb.chartsheets))
         if wb.security is not None and wb.security.lockStructure:
             warn("protection")
         if wb.epoch == CALENDAR_MAC_1904:
             self.report.details["date1904"] = True
+
+    def names(self) -> list[NameData]:
+        """Nombres definidos del libro y de cada hoja. Los internos de Excel (_xlnm.Print_Area, _xlfn.…) no son
+        nombres de la persona; los ocultos o con vínculos a otros libros se informan y no se importan."""
+        out: list[NameData] = []
+
+        def take(dn: Any, sheet: int | None) -> None:
+            name, text = str(dn.name or ""), str(dn.attr_text or "")
+            if name.lower().startswith("_xl"):
+                return
+            if dn.hidden or not text or _EXTERNAL.search(text):
+                self.report.warn("defined_names", item=name[:40])
+                return
+            out.append(NameData(name, from_excel("=" + text), sheet, dn.comment))
+
+        for dn in self.wb.defined_names.values():
+            take(dn, None)
+        for i, ws in enumerate(self.wb.worksheets):
+            for dn in ws.defined_names.values():
+                take(dn, i)
+        return out
 
     # ---- contenido
 

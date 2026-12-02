@@ -29,6 +29,16 @@ class SheetData:
     col_count: int = 26
 
 
+@dataclass
+class NameData:
+    """Nombre definido leído del archivo. La fórmula ya está en la sintaxis de REQUIEM (=…, separador «,»)."""
+
+    name: str
+    formula: str
+    sheet: int | None = None  # posición de la hoja si el nombre vale solo en ella
+    comment: str | None = None
+
+
 class Report:
     """Lo que no se pudo conservar, por tipo. La interfaz lo explica en el idioma de cada persona."""
 
@@ -57,6 +67,7 @@ class BookData:
     report: Report
     # Configuración regional que se dedujo del archivo (p. ej. coma decimal en un CSV separado por «;»).
     settings: dict[str, Any] = field(default_factory=dict)
+    names: list[NameData] = field(default_factory=list)
 
 
 def ranges(indexes: list[int]) -> list[list[int]]:

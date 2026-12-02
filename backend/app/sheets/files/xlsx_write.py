@@ -16,6 +16,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.cell import Cell as XCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet import _writer as sheet_writer
 from openpyxl.xml.functions import Element, SubElement
 
@@ -98,7 +99,9 @@ class SheetRows:
         self.cells = cells
 
 
-def build_xlsx(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> bytes:
+def build_xlsx(
+    name: str, settings: dict[str, Any], sheets: list[SheetRows], defined: list[dict[str, Any]] | None = None
+) -> bytes:
     book = XWorkbook()
     book.remove(book.worksheets[0])
     decimal = settings.get("decimal", ".")
@@ -144,6 +147,7 @@ def build_xlsx(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> 
             ws.merge_cells(start_row=r0 + 1, start_column=c0 + 1, end_row=r1 + 1, end_column=c1 + 1)
         if s.frozen_rows or s.frozen_cols:
             ws.freeze_panes = ws.cell(row=s.frozen_rows + 1, column=s.frozen_cols + 1)
+    _defined_names(book, sheets, names, decimal, defined or [])
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")
     if all(ws.sheet_state != "visible" for ws in book.worksheets):
@@ -155,6 +159,23 @@ def build_xlsx(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> 
     buf = io.BytesIO()
     book.save(buf)
     return buf.getvalue()
+
+
+def _defined_names(
+    book: XWorkbook, sheets: list[SheetRows], names: dict[str, str], decimal: str, defined: list[dict[str, Any]]
+) -> None:
+    """Nombres definidos: los del libro en el libro y los de una hoja en esa hoja (localSheetId)."""
+    by_scope = {str(rows.sheet.id): book[names[rows.sheet.name]] for rows in sheets}
+    for item in defined:
+        formula = to_excel(str(item["formula"]), decimal, names)
+        scope = item.get("scope")
+        if formula is None or (scope and scope not in by_scope):
+            continue
+        dn = DefinedName(str(item["name"]), attr_text=_clean(formula), comment=item.get("comment") or None)
+        if scope:
+            by_scope[scope].defined_names[dn.name] = dn
+        else:
+            book.defined_names[dn.name] = dn
 
 
 def _text(cell: XCell, text: str) -> None:

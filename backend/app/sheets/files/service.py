@@ -3,6 +3,7 @@
 import math
 import re
 import uuid
+from dataclasses import replace
 from typing import Any
 from urllib.parse import quote
 
@@ -15,12 +16,14 @@ from app.errors import ApiError
 from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
 from app.sheets import service as books
+from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.functions import VOLATILE, lookup
+from app.sheets.calc.lexer import Ref, is_formula
 from app.sheets.calc.parser import calls_in
 from app.sheets.files import delimited, ods_read, ods_write, xlsx_read, xlsx_write
 from app.sheets.files.model import MAX_LIST, BookData, SheetData
-from app.sheets.ops import Applier
+from app.sheets.ops import MAX_NAMES, Applier, check_name, qualify
 from app.sheets.refs import a1
 
 MAX_EXPORT_CELLS = 1_000_000  # celdas con contenido por exportación a XLSX u ODS
@@ -80,6 +83,43 @@ def read_file(content: bytes, filename: str) -> BookData:
 _SHEET_BAD = re.compile(r"[\[\]:*?/\\\x00-\x1f]")
 
 
+def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
+    """Las fórmulas y los nombres que apuntaban a una hoja cuyo nombre se tuvo que cambiar la siguen."""
+
+    def fn(ref: Ref) -> Ref | None:
+        new = renamed.get(ref.sheet.casefold()) if ref.sheet is not None else None
+        return replace(ref, sheet=new) if new is not None else ref
+
+    for s in book.sheets:
+        for key, (raw, value, style) in list(s.cells.items()):
+            if raw is not None and is_formula(raw) and (new := rw.rewrite(raw, ".", fn)) != raw:
+                s.cells[key] = (new, value, style)
+    for n in book.names:
+        n.formula = rw.rewrite(n.formula, ".", fn)
+
+
+def _import_names(book: BookData, rows: list[WorkbookSheet]) -> list[dict[str, Any]]:
+    """Nombres definidos del archivo, validados como los que se crean en REQUIEM (los que no cumplen se informan)."""
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str | None, str]] = set()
+    for n in book.names:
+        scope = rows[n.sheet] if n.sheet is not None and 0 <= n.sheet < len(rows) else None
+        try:
+            name = check_name(n.name)
+            formula = qualify(n.formula, ".", (scope or rows[0]).name)
+        except ApiError:
+            book.report.warn("defined_names", item=n.name[:40])
+            continue
+        key = (str(scope.id) if scope else None, name.upper())
+        if key in seen or len(out) >= MAX_NAMES:
+            book.report.warn("defined_names", item=name[:40])
+            continue
+        seen.add(key)
+        comment = " ".join((n.comment or "").split())[:255] or None
+        out.append({"name": name, "scope": key[0], "formula": formula, "comment": comment})
+    return sorted(out, key=lambda x: (x["name"].upper(), x["scope"] or ""))
+
+
 def safe_sheet_names(names: list[str]) -> list[str]:
     """Nombres válidos en REQUIEM: hasta 100 caracteres, sin [ ] : * ? / ni barra invertida, únicos sin distinguir
     mayúsculas. Excel ya los cumple; un archivo dañado o manipulado podría no hacerlo."""
@@ -115,10 +155,14 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
     db.flush()
     if all(s.hidden for s in book.sheets):
         book.sheets[0].hidden = False  # un libro necesita al menos una hoja visible
+    renamed: dict[str, str] = {}
     for s, name in zip(book.sheets, safe_sheet_names([s.name for s in book.sheets]), strict=True):
         if name != s.name:
             book.report.warn("sheet_names", item=s.name[:40])
+            renamed.setdefault(s.name.casefold(), name)
             s.name = name
+    if renamed:
+        _follow_renamed_sheets(book, renamed)
     rows: list[WorkbookSheet] = []
     for pos, s in enumerate(book.sheets):
         row = WorkbookSheet(
@@ -141,6 +185,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
         db.add(row)
         rows.append(row)
     db.flush()
+    wb.names = _import_names(book, rows)
     applier = Applier(db, wb)
     for row, s in zip(rows, book.sheets, strict=True):
         states = [{"r": r, "c": c, "input": i, "value": v, "style": st} for (r, c), (i, v, st) in s.cells.items()]
@@ -274,7 +319,7 @@ def export(
             )
         rows = [xlsx_write.SheetRows(s, _cells(db, s.id)) for s in sheets]
         build = xlsx_write.build_xlsx if fmt == "xlsx" else ods_write.build_ods
-        data = build(wb.name, settings, rows)
+        data = build(wb.name, settings, rows, list(wb.names or []))
         name = wb.name
     else:
         sheet = (

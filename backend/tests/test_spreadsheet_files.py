@@ -129,9 +129,13 @@ def sample_book() -> bytes:
     chart = BarChart()
     chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=4), titles_from_data=True)
     ws.add_chart(chart, "H2")
-    book.defined_names["Precios_IVA"] = DefinedName("Precios_IVA", attr_text="Ventas!$C$2:$C$4")
+    book.defined_names["Precios_IVA"] = DefinedName("Precios_IVA", attr_text="Ventas!$C$2:$C$4", comment="Con IVA")
+    book.defined_names["Oculto"] = DefinedName("Oculto", attr_text="Ventas!$A$1", hidden=True)  # no se importa
+    book.defined_names["_xlfn.SWITCH"] = DefinedName("_xlfn.SWITCH", attr_text="#NAME?", hidden=True)  # interno
     other = book.create_sheet("Otra")
     other["A1"] = 21
+    other["B1"] = "=Base+SUM(Precios_IVA)"
+    other.defined_names["Base"] = DefinedName("Base", attr_text="Otra!$A$1")  # nombre solo de la hoja «Otra»
     secret = book.create_sheet("Oculta")
     secret["A1"] = "privado"
     secret.sheet_state = "hidden"
@@ -171,14 +175,23 @@ def test_import_xlsx_keeps_values_formulas_formats_and_layout(client):
     assert c[(4, 4)]["s"]["bb"] == {"s": "double", "c": "#FF0000"}
     assert c[(6, 0)]["s"] == {"ha": "center", "va": "middle", "wr": True}
 
+    # Nombres definidos: los del libro y los de una hoja (los ocultos se informan; los internos de Excel, no).
+    otra = wb["sheets"][1]["id"]
+    assert wb["names"] == [
+        {"name": "Base", "scope": otra, "formula": "=Otra!$A$1", "comment": None},
+        {"name": "Precios_IVA", "scope": None, "formula": "=Ventas!$C$2:$C$4", "comment": "Con IVA"},
+    ]
+    assert cells(client, wb, otra)[(0, 1)]["v"] == {"t": "n", "v": pytest.approx(21 + 185 + 1249.9 + 389.5)}
+    assert c[(5, 3)]["v"] == {"t": "e", "v": "#VALUE!"}  # =Precios_IVA*2: un rango donde va un valor, como Excel
+
     codes = {w["code"] for w in report["warnings"]}
     assert {"charts", "comments", "validations", "conditional_formats", "defined_names", "unknown_functions"} <= codes
     assert warning(report, "unknown_functions")["items"] == ["FOOBAR"]
     assert warning(report, "fonts")["items"] == ["Aptos"]
-    assert warning(report, "defined_names")["items"] == ["Precios_IVA"]
+    assert warning(report, "defined_names")["items"] == ["Oculto"]
     # openpyxl no guarda resultados: nada que comparar, y se dice.
-    assert report["checked"] == 0 and report["unverified"] == 8 and report["mismatch_count"] == 0
-    assert [s["formulas"] for s in report["sheets"]] == [8, 0, 0]
+    assert report["checked"] == 0 and report["unverified"] == 9 and report["mismatch_count"] == 0
+    assert [s["formulas"] for s in report["sheets"]] == [8, 1, 0]
     # Cuenta como importación del plan.
     assert client.get("/api/organizations/current/subscription").json()["tools"]["imports"]["used"] == 1
 
@@ -572,6 +585,9 @@ def test_a_manipulated_file_cannot_break_sheet_names_or_merges(client):
     ws.merge_cells("A3:B4")
     book.create_sheet("Otra")["A1"] = 2
     book.create_sheet("Tercera")["A1"] = 3
+    long = "L" * 120
+    ws["B1"] = f"='{long}'!A1*10"  # una fórmula y un nombre que apuntan a la hoja de nombre demasiado largo
+    book.defined_names["Tercero"] = DefinedName("Tercero", attr_text=f"'{long}'!$A$1")
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes(book))) as src, zipfile.ZipFile(out, "w") as dst:
         for item in src.infolist():
@@ -586,6 +602,10 @@ def test_a_manipulated_file_cannot_break_sheet_names_or_merges(client):
     assert names[0] == "Ventas" and names[1].casefold() != "ventas" and names[2] == "L" * 100
     assert warning(got["report"], "sheet_names")["items"] == ["L" * 40]
     assert got["workbook"]["sheets"][0]["merges"] == [[2, 0, 3, 1]]
+    # La fórmula y el nombre siguen a la hoja con su nombre nuevo.
+    b1 = cells(client, got["workbook"], got["workbook"]["sheets"][0]["id"])[(0, 1)]
+    assert b1["i"] == f"={'L' * 100}!A1*10" and b1["v"] == {"t": "n", "v": 30}  # (sin comillas: no las necesita)
+    assert got["workbook"]["names"][0]["formula"] == f"={'L' * 100}!$A$1"
 
 
 def test_sheet_names_are_made_valid_and_unique():
@@ -817,3 +837,105 @@ def test_ods_safety_macros_encryption_and_huge_repeats(client):
 
     got = upload(client, "enorme.ods", patched(replace={"content.xml": huge}))
     assert got["report"]["sheets"][0]["cells"] == 2
+
+
+# ---- nombres definidos ------------------------------------------------------------------------------------------
+
+
+def names_book(client):
+    """Un libro con nombres del libro y de una hoja, un nombre que usa otro nombre y un comentario."""
+    wb, s1 = new_book(client, "Nombres")
+    s2 = apply(client, wb, {"type": "sheet_add"})["new_sheet"]
+    apply(
+        client,
+        wb,
+        put(s1, (0, 0, "10"), (1, 0, "20"), (2, 0, "30"), (0, 1, "0.16"), (4, 0, "=SUMA(Ventas)*(1+Tasa)")),
+        put(s1, (5, 0, "=Doble")),
+        put(s2, (0, 0, "5"), (1, 0, "=Local*2")),
+        {"type": "name_put", "name": "Ventas", "formula": "A1:A3", "home": s1},
+        {"type": "name_put", "name": "Tasa", "formula": "='Hoja 1'!B1", "comment": "IVA"},
+        {"type": "name_put", "name": "Doble", "formula": "=SUMA(Ventas)*2"},
+        {"type": "name_put", "name": "Local", "formula": "A1", "scope": s2},
+    )
+    return wb, s1, s2
+
+
+def portable_names(workbook, comments=True):
+    """Nombres sin los ids de las hojas (que cambian en cada libro): alcance = posición de la hoja."""
+    pos = {s["id"]: i for i, s in enumerate(workbook["sheets"])}
+    return sorted(
+        (n["name"], pos.get(n["scope"]) if n["scope"] else None, n["formula"], n["comment"] if comments else None)
+        for n in workbook["names"]
+    )
+
+
+def without_comments(names):
+    return [(n, sc, f, None) for n, sc, f, _c in names]
+
+
+EXPECTED_NAMES = [
+    ("Doble", None, "=SUMA(Ventas)*2", None),
+    ("Local", 1, "='Hoja 2'!$A$1", None),
+    ("Tasa", None, "='Hoja 1'!$B$1", "IVA"),
+    ("Ventas", None, "='Hoja 1'!$A$1:$A$3", None),
+]
+# Del archivo, las funciones llegan con su nombre en inglés (como las fórmulas de las celdas importadas).
+IMPORTED_NAMES = [(n, sc, f.replace("SUMA(", "SUM("), c) for n, sc, f, c in EXPECTED_NAMES]
+
+
+def test_names_travel_to_xlsx_and_ods_and_back(client):
+    client.register("ana@example.com")
+    wb, _s1, _s2 = names_book(client)
+    assert portable_names(client.get(f"/api/workbooks/{wb['id']}").json()) == EXPECTED_NAMES
+    x = load_workbook(io.BytesIO(export(client, wb["id"]).content))
+    assert {n: d.attr_text for n, d in x.defined_names.items()} == {
+        "Doble": "SUM(Ventas)*2",
+        "Tasa": "'Hoja 1'!$B$1",
+        "Ventas": "'Hoja 1'!$A$1:$A$3",
+    }
+    assert x.defined_names["Tasa"].comment == "IVA"
+    assert {n: (d.attr_text, d.localSheetId) for n, d in x["Hoja 2"].defined_names.items()} == {
+        "Local": ("'Hoja 2'!$A$1", 1)
+    }
+    content = zipfile.ZipFile(io.BytesIO(export(client, wb["id"], "ods").content)).read("content.xml").decode()
+    assert (
+        '<table:named-range table:name="Ventas" table:base-cell-address="$\'Hoja 1\'.$A$1" '
+        "table:cell-range-address=\"$'Hoja 1'.$A$1:.$A$3\"/>" in content
+    )
+    assert (
+        'table:name="Doble" table:base-cell-address="$\'Hoja 1\'.$A$1" table:expression="of:=SUM([.Ventas'
+        not in content
+    )
+    assert 'table:expression="of:=SUM(Ventas)*2"' in content
+    # Al volver a importar: los mismos nombres (los de hoja, en la hoja equivalente) y los mismos resultados.
+    for fmt in ("xlsx", "ods"):
+        got = upload(client, f"Nombres.{fmt}", export(client, wb["id"], fmt).content)
+        # ODS no tiene comentarios para los nombres: se pierden solo ahí.
+        expected = IMPORTED_NAMES if fmt == "xlsx" else without_comments(IMPORTED_NAMES)
+        assert portable_names(got["workbook"], comments=fmt == "xlsx") == expected, fmt
+        assert warning(got["report"], "defined_names") is None
+        assert got["report"]["checked"] == 3 and got["report"]["mismatch_count"] == 0, got["report"]["mismatches"]
+        sheets = got["workbook"]["sheets"]
+        assert cells(client, got["workbook"], sheets[0]["id"])[(4, 0)]["v"] == {"t": "n", "v": pytest.approx(69.6)}
+        assert cells(client, got["workbook"], sheets[1]["id"])[(1, 0)]["v"] == {"t": "n", "v": 10}
+
+
+@pytest.mark.skipif(SOFFICE is None, reason="LibreOffice no está instalado")
+def test_libreoffice_computes_our_names_and_requiem_reads_its_names(client, tmp_path):
+    client.register("ana@example.com")
+    wb, _s1, _s2 = names_book(client)
+    for fmt in ("xlsx", "ods"):
+        # LibreOffice abre nuestro archivo, calcula los nombres con su motor y los conserva.
+        theirs = libreoffice_convert(tmp_path / fmt, export(client, wb["id"], fmt).content, f"Nombres.{fmt}", "xlsx")
+        vals = load_workbook(io.BytesIO(theirs), data_only=True)
+        assert vals["Hoja 1"]["A5"].value == pytest.approx(69.6), fmt
+        assert vals["Hoja 1"]["A6"].value == 120 and vals["Hoja 2"]["A2"].value == 10, fmt
+        got = upload(client, f"Nombres LibreOffice {fmt}.xlsx", theirs)
+        # (LibreOffice no guarda comentarios en los nombres.)
+        assert portable_names(got["workbook"], comments=False) == without_comments(IMPORTED_NAMES), fmt
+        assert got["report"]["checked"] == 3 and got["report"]["mismatch_count"] == 0, got["report"]["mismatches"]
+    # Un ODS escrito por LibreOffice: sus `named-range` y `named-expression` se importan.
+    lo_ods = libreoffice_convert(tmp_path / "c", export(client, wb["id"]).content, "Nombres.xlsx", "ods")
+    got = upload(client, "Nombres LibreOffice.ods", lo_ods)
+    assert portable_names(got["workbook"], comments=False) == without_comments(IMPORTED_NAMES)
+    assert got["report"]["checked"] == 3 and got["report"]["mismatch_count"] == 0, got["report"]["mismatches"]

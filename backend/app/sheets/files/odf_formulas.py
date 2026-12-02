@@ -150,7 +150,7 @@ def from_odf(text: str) -> tuple[str | None, bool]:
     return normalize("".join(parts), "."), external
 
 
-def _odf_sheet(name: str) -> str:
+def odf_sheet(name: str) -> str:
     return "$" + (name if _PLAIN_SHEET.match(name) else "'" + name.replace("'", "''") + "'")
 
 
@@ -183,7 +183,7 @@ def to_odf(formula: str, decimal: str, sheets: set[str]) -> str | None:
                     parts.append("#REF!")
                     continue
                 first, _, second = body.partition(":")
-                parts.append(f"[{_odf_sheet(real)}.{first}" + (f":.{second}]" if second else "]"))
+                parts.append(f"[{odf_sheet(real)}.{first}" + (f":.{second}]" if second else "]"))
             else:
                 first, _, second = body.partition(":")
                 parts.append(f"[.{first}" + (f":.{second}]" if second else "]"))
