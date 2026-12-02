@@ -48,7 +48,7 @@ Cada motor tiene una responsabilidad y se comunica por interfaces internas (oper
 | 11 | Security & Permissions Engine | ✅ Base | RLS por organización en las 4 tablas, permisos en el servidor, límites |
 | 12 | Audit Engine | ✅ Base | Auditoría de libros + historial de cambios por revisión (`workbook_ops`) |
 | 13 | Integration Engine | ⏳ | Reutilizará `app/integrations` |
-| 14 | Import & Export Engine | 🟡 Fase 3 en desarrollo | `backend/app/sheets/files/` (XLSX, XLSM sin macros, ODS, CSV y TSV: importar y exportar), `frontend/src/features/spreadsheet/FileDialogs.tsx`. Pendiente en la fase: nombres definidos, impresión y otros formatos |
+| 14 | Import & Export Engine | ✅ Fase 3 | `backend/app/sheets/files/` (XLSX/XLSM, XLS, ODS, XML de Excel 2003, HTML, CSV, TSV, TXT, JSON y SQL; a un libro nuevo o al libro abierto), `backend/app/sheets/page.py` (configuración de página), `frontend/src/features/spreadsheet/` (`FileDialogs.tsx`, `PrintDialogs.tsx`, `model/print.ts`: vista previa, impresión y PDF desde el navegador). Nombres definidos en el motor de cálculo (`NameDialogs.tsx`). Pendiente: configuración de página en ODS y PDF generado en el servidor |
 
 ### 2.1 Modelo de datos (migración `0019_spreadsheet_core`)
 
