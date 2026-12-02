@@ -23,7 +23,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import PARSE_ERROR, is_formula
-from app.sheets.calc.parser import Call, Node, ParseError, calls_in, parse, refs_in
+from app.sheets.calc.parser import Call, Node, ParseError, calls_in, names_in, parse, refs_in
 from app.sheets.calc.xl import BLANK, Area, Value
 from app.sheets.refs import MAX_COLS, MAX_ROWS
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from app.models import WorkbookSheet
     from app.sheets.ops import Applier
 
-CALC_VERSION = 1  # sube cuando cambia algo que obliga a recalcular los libros guardados
+CALC_VERSION = 2  # sube cuando cambia algo que obliga a recalcular los libros guardados (2: nombres definidos)
 MAX_EVALUATIONS = 100_000  # fórmulas por lote
 MAX_AREA_CELLS = 1_000_000  # celdas con datos que puede leer un rango
 _BLOCK_R, _BLOCK_C = 100, 26
@@ -91,6 +91,8 @@ class Recalc:
         self.blocks: dict[tuple[uuid.UUID, int, int], dict[tuple[int, int], tuple[str | None, Any]]] = {}
         self.areas: dict[Box, dict[tuple[int, int], Value]] = {}
         self.evaluations = 0
+        self.names_changed: set[str] = set()  # nombres definidos creados, cambiados o borrados en este lote
+        self.defs: dict[tuple[str | None, str], Node] = {}
 
     # ---- utilidades
 
@@ -102,10 +104,51 @@ class Recalc:
     def sheet_named(self, name: str) -> "WorkbookSheet | None":
         return self.by_name.get(name.casefold())
 
+    # ---- nombres definidos
+
+    def load_names(self) -> None:
+        """Definiciones de los nombres del libro: (hoja de alcance o None, NOMBRE) → fórmula ya leída."""
+        self.defs = {}
+        for item in self.ap.wb.names or []:
+            node = self.parse(str(item.get("formula") or ""))
+            if node is not None:
+                self.defs[(item.get("scope"), str(item.get("name", "")).upper())] = node
+
+    def name_def(self, home: uuid.UUID, name: str) -> Node | None:
+        """Primero el nombre de la hoja de la fórmula; si no hay, el del libro (como Excel)."""
+        return self.defs.get((str(home), name)) or self.defs.get((None, name))
+
+    def expand(self, home: uuid.UUID, node: Node) -> tuple[list[Node], set[str]]:
+        """Definiciones de los nombres que usa la fórmula, también los que usan esos nombres."""
+        defs: list[Node] = []
+        seen: set[str] = set()
+        stack = list(names_in(node))
+        while stack and len(seen) < 64:
+            name = stack.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            definition = self.name_def(home, name)
+            if definition is not None:
+                defs.append(definition)
+                stack.extend(names_in(definition))
+        return defs, seen
+
+    def name_users(self, names: set[str]) -> list[Key]:
+        rows = self.db.execute(
+            text(
+                "SELECT sheet_id, row, col FROM sheet_formulas WHERE workbook_id = :wb AND names && CAST(:n AS text[])"
+            ),
+            {"wb": self.ap.wb.id, "n": sorted(names)},
+        ).all()
+        return [(x.sheet_id, x.row, x.col) for x in rows]
+
     def boxes(self, home: "WorkbookSheet", node: Node) -> tuple[list[Box], bool]:
-        """Rangos que lee una fórmula (resueltos a hojas reales) y si es volátil."""
+        """Rangos que lee una fórmula (también a través de nombres definidos) y si es volátil."""
         out: list[Box] = []
-        for ref in refs_in(node):
+        defs, _names = self.expand(home.id, node)
+        nodes = [node, *defs]
+        for ref in (ref for n in nodes for ref in refs_in(n)):
             target = self.sheet_named(ref.sheet) if ref.sheet else home
             if target is None:
                 continue  # hoja inexistente: la fórmula da #REF! y no depende de nada
@@ -114,7 +157,7 @@ class Recalc:
             c0 = 0 if ref.c0 is None else ref.c0
             c1 = MAX_COLS - 1 if ref.c1 is None else ref.c1
             out.append((target.id, r0, c0, r1, c1))
-        volatile = any((fn := lookup(name)) is not None and fn.volatile for name in calls_in(node))
+        volatile = any((fn := lookup(name)) is not None and fn.volatile for n in nodes for name in calls_in(n))
         return out, volatile
 
     # ---- índice de dependencias
@@ -129,21 +172,23 @@ class Recalc:
             ),
             {"s": [e[0].id for e in entries], "r": [e[1] for e in entries], "c": [e[2] for e in entries]},
         )
-        formulas: list[tuple[uuid.UUID, int, int, bool]] = []
+        formulas: list[tuple[uuid.UUID, int, int, bool, str]] = []
         refs: list[tuple[uuid.UUID, int, int, uuid.UUID, int, int, int, int]] = []
         for sheet, r, c, raw in entries:
             if raw is None or not is_formula(raw):
                 continue
             node = self.parse(raw)
             boxes, volatile = self.boxes(sheet, node) if node is not None else ([], False)
-            formulas.append((sheet.id, r, c, volatile))
+            used = ",".join(sorted(self.expand(sheet.id, node)[1])) if node is not None else ""
+            formulas.append((sheet.id, r, c, volatile, used))
             refs.extend((sheet.id, r, c, *box) for box in boxes)
         if formulas:
             self.db.execute(
                 text(
-                    "INSERT INTO sheet_formulas (sheet_id, row, col, workbook_id, organization_id, volatile) "
-                    "SELECT t.s, t.r, t.c, :wb, :org, t.v FROM unnest(CAST(:s AS uuid[]), CAST(:r AS int[]), "
-                    "CAST(:c AS int[]), CAST(:v AS boolean[])) AS t(s, r, c, v)"
+                    "INSERT INTO sheet_formulas (sheet_id, row, col, workbook_id, organization_id, volatile, names) "
+                    "SELECT t.s, t.r, t.c, :wb, :org, t.v, coalesce(string_to_array(nullif(t.n, ''), ','), '{}') "
+                    "FROM unnest(CAST(:s AS uuid[]), CAST(:r AS int[]), CAST(:c AS int[]), CAST(:v AS boolean[]), "
+                    "CAST(:n AS text[])) AS t(s, r, c, v, n)"
                 ),
                 {
                     "wb": self.ap.wb.id,
@@ -152,6 +197,7 @@ class Recalc:
                     "r": [f[1] for f in formulas],
                     "c": [f[2] for f in formulas],
                     "v": [f[3] for f in formulas],
+                    "n": [f[4] for f in formulas],
                 },
             )
         if refs:
@@ -238,6 +284,7 @@ class Recalc:
         live = ap.live()
         self.by_name = {s.name.casefold(): s for s in live}
         live_ids = {s.id for s in live}
+        self.load_names()
         changed = dict(ap.changed)
         inputs = {k: changed[k]["input"] for k in self.inputs_changed if k in changed}
         dirty: set[Key] = set(self.force)
@@ -255,6 +302,12 @@ class Recalc:
                 ]
             )
         dirty.update(k for k, raw in inputs.items() if is_formula(raw))
+        if self.names_changed and not self.everything:
+            # Un nombre cambió: las fórmulas que lo usan leen otros rangos (se reindexan) y se recalculan.
+            users = [k for k in self.name_users(self.names_changed) if k[0] in live_ids]
+            states = self._load(set(users))
+            self.index_cells([(ap.sheets[k[0]], k[1], k[2], states[k][0]) for k in users if k in states])
+            dirty.update(users)
         manual = self.settings.get("calc") == "manual" and not self.everything
         if not manual and not self.everything:
             volatile = self.db.execute(
@@ -436,6 +489,7 @@ class _Ctx:
     def __init__(self, rc: Recalc, key: Key) -> None:
         sheet = rc.ap.sheets[key[0]]
         self.rc = rc
+        self.sheet_id = key[0]
         self.home = sheet.name
         self.home_row = key[1]
         self.home_col = key[2]
@@ -444,6 +498,9 @@ class _Ctx:
     def canonical_sheet(self, name: str) -> str:
         s = self.rc.sheet_named(name)
         return s.name if s else name
+
+    def name(self, name: str) -> Node | None:
+        return self.rc.name_def(self.sheet_id, name)
 
     def sheet_size(self, name: str) -> tuple[int, int] | None:
         s = self.rc.sheet_named(name)

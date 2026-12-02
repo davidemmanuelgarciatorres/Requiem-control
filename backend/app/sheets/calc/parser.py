@@ -191,6 +191,23 @@ def refs_in(node: Node) -> list[Ref]:
     return out
 
 
+def names_in(node: Node) -> set[str]:
+    """Nombres definidos que usa la fórmula (en mayúsculas)."""
+    out: set[str] = set()
+    stack: list[Node] = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, Name):
+            out.add(n.name)
+        elif isinstance(n, Call):
+            stack.extend(n.args)
+        elif isinstance(n, Binary):
+            stack.extend((n.left, n.right))
+        elif isinstance(n, Unary | Percent):
+            stack.append(n.operand)
+    return out
+
+
 def calls_in(node: Node) -> set[str]:
     out: set[str] = set()
     stack: list[Node] = [node]

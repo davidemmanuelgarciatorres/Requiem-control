@@ -8,7 +8,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import PARSE_ERROR, is_formula
-from app.sheets.calc.parser import ParseError, parse
+from app.sheets.calc.parser import Node, ParseError, parse
 from app.sheets.calc.xl import BLANK, Area, Value
 from app.sheets.refs import parse_a1
 
@@ -28,6 +28,10 @@ class MemoryBook:
         self.clock = now or datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
         self.cache: dict[tuple[str, int, int], Value] = {}
         self.visiting: set[tuple[str, int, int]] = set()
+        self.names: dict[tuple[str | None, str], str] = {}  # (hoja de alcance o None, NOMBRE) → definición
+
+    def define(self, name: str, formula: str, scope: str | None = None) -> None:
+        self.names[(scope, name.upper())] = formula
 
     def sheet(self, name: str) -> str | None:
         return next((s for s in self.cells if s.casefold() == name.casefold()), None)
@@ -73,6 +77,15 @@ class _Ctx:
 
     def canonical_sheet(self, sheet: str) -> str:
         return self.book.sheet(sheet) or sheet
+
+    def name(self, name: str) -> Node | None:
+        raw = self.book.names.get((self.home, name)) or self.book.names.get((None, name))
+        if raw is None:
+            return None
+        try:
+            return parse(raw, self.settings["decimal"])
+        except ParseError:
+            return None
 
     def sheet_size(self, sheet: str) -> tuple[int, int] | None:
         return (1000, 26) if self.book.sheet(sheet) else None

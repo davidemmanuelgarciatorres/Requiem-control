@@ -56,6 +56,7 @@ def workbook_out(db: Session, wb: Workbook) -> dict[str, Any]:
         "updated_at": wb.updated_at.isoformat(),
         "deleted_at": wb.deleted_at.isoformat() if wb.deleted_at else None,
         "sheets": [sheet_out(s) for s in live_sheets(db, wb.id)],
+        "names": list(wb.names or []),
         # Al abrirlo, quien puede editar pide recalcular: libros de antes del motor de cálculo o con HOY(), AHORA()…
         "needs_recalc": "all" if wb.calc_version < CALC_VERSION else "volatile" if _has_volatile(db, wb.id) else None,
     }
@@ -185,6 +186,7 @@ def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -
     )
     db.add(copy)
     db.flush()
+    scopes: dict[str, str] = {}
     for s in live_sheets(db, wb.id):
         new = WorkbookSheet(
             workbook_id=copy.id,
@@ -197,6 +199,7 @@ def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -
         )
         db.add(new)
         db.flush()
+        scopes[str(s.id)] = str(new.id)
         db.execute(
             text(
                 "INSERT INTO sheet_cells (sheet_id, organization_id, row, col, input, value, style) "
@@ -204,6 +207,12 @@ def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -
             ),
             {"new": new.id, "old": s.id},
         )
+    # Los nombres definidos de una hoja pasan a la hoja equivalente de la copia.
+    copy.names = [
+        {**n, "scope": scopes[n["scope"]] if n.get("scope") else None}
+        for n in wb.names or []
+        if not n.get("scope") or n["scope"] in scopes
+    ]
     # Las fórmulas de la copia apuntan a las hojas de la copia (mismos nombres): se indexan y se recalculan.
     applier = Applier(db, copy)
     applier.recalc.everything = True
@@ -290,6 +299,7 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
             "refetch": [],
             "cells": [],
             "sheets": [sheet_out(s) for s in applier.live()],
+            "names": list(wb.names or []),
         }
     wb.revision += 1
     wb.updated_at, wb.updated_by = _now(), user_id
@@ -317,6 +327,7 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
             for (sheet_id, r, c), st in applier.changed.items()
         ],
         "sheets": sheets,
+        "names": list(wb.names or []),
     }
 
 

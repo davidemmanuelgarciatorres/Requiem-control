@@ -111,6 +111,7 @@ class Evaluator:
         self.settings = ctx.settings
         self.lookup = lookup
         self.depth = 0
+        self.naming: set[str] = set()  # nombres definidos en evaluación (para detectar ciclos)
 
     # ---- referencias
 
@@ -187,7 +188,7 @@ class Evaluator:
         if isinstance(node, RefN):
             return self.resolve(node.ref)
         if isinstance(node, Name):
-            return xl.NAME  # nombres definidos: más adelante
+            return self.name(node.name)
         if isinstance(node, Missing):
             return MISSING
         if isinstance(node, Unary):
@@ -200,6 +201,20 @@ class Evaluator:
         if isinstance(node, Call):
             return self.call(node)
         raise xl.VALUE
+
+    def name(self, name: str) -> Result:
+        """Nombre definido: se evalúa su definición (un rango da una referencia, como en Excel)."""
+        find = getattr(self.ctx, "name", None)
+        definition = find(name) if find else None
+        if definition is None:
+            raise xl.NAME
+        if name in self.naming or len(self.naming) > 32:
+            raise xl.REF  # un nombre que se usa a sí mismo (directa o indirectamente)
+        self.naming.add(name)
+        try:
+            return self._eval(definition)
+        finally:
+            self.naming.discard(name)
 
     def binary(self, node: Binary) -> Value:
         a = self.scalar(self.eval(node.left))

@@ -34,6 +34,21 @@ def rewrite(formula: str, decimal: str, fn: Adjust) -> str:
     return "".join(parts) if changed else formula
 
 
+def rename_name(formula: str, decimal: str, old: str, new: str) -> str:
+    """Cambia el nombre definido `old` por `new` (sin distinguir mayúsculas). Devuelve el mismo texto si no lo usa."""
+    if not is_formula(formula):
+        return formula
+    parts = ["="]
+    changed = False
+    for t in tokenize(formula[1:], decimal):
+        if t.kind == "name" and t.text.upper() == old.upper():
+            parts.append(new)
+            changed = True
+        else:
+            parts.append(t.text)
+    return "".join(parts) if changed else formula
+
+
 def _keep_sheet_spelling(original: str, old: Ref, new: Ref) -> str:
     text = ref_text(new)
     if new.sheet is not None and new.sheet == old.sheet and "!" in original:

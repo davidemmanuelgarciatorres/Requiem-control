@@ -6,9 +6,11 @@ más (y su propia inversa sirve para «rehacer»).
 """
 
 import json
+import re
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -22,6 +24,8 @@ from app.sheets import values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
+from app.sheets.calc.parser import ParseError
+from app.sheets.calc.parser import parse as parse_formula_strict
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 from app.sheets.styles import COLOR_PATTERN, StylePatch, merge_style, validate_style
 
@@ -31,6 +35,10 @@ MAX_CAPTURE = 100_000  # celdas con contenido que puede borrar una operación (p
 MAX_SHEET_CELLS = 200_000  # celdas con contenido o formato por hoja (datos más grandes: módulo de datos)
 MAX_SHEETS = 200
 MAX_OPS = 200
+MAX_NAMES = 1000  # nombres definidos por libro
+_NAME = re.compile(r"^[A-Za-z_À-ɏ][\w.À-ɏ]{0,254}$")
+_CELL_LIKE = re.compile(r"^\$?[A-Za-z]{1,3}\$?\d{1,7}$")  # A1, $AB$12…: serían referencias, no nombres
+_R1C1_LIKE = re.compile(r"^(?:[RrCc]|[Rr]\d*[Cc]\d*)$")
 _FORBIDDEN_NAME = set("[]:*?/\\")
 STRUCTURAL = {
     "insert_rows",
@@ -223,6 +231,42 @@ class CopyRange(_SheetOp):
     fill: bool = False
 
 
+class NameDef(BaseModel):
+    """Un nombre definido: `scope` es la hoja donde vale (None = todo el libro)."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=255)
+    scope: uuid.UUID | None = None
+    formula: str = Field(min_length=1, max_length=8192)
+    comment: str | None = Field(default=None, max_length=255)
+
+
+class NamePut(NameDef):
+    """Crear o cambiar un nombre. `old_name`/`old_scope` para renombrarlo o cambiar su alcance; `home` es la hoja con
+    la que se completan las referencias de la definición escritas sin hoja (como hace Excel)."""
+
+    type: Literal["name_put"]
+    old_name: str | None = Field(default=None, max_length=255)
+    old_scope: uuid.UUID | None = None
+    home: uuid.UUID | None = None
+    update_formulas: bool = True  # al renombrar, cambiarlo también en las fórmulas que lo usan (como Excel)
+
+
+class NameDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["name_delete"]
+    name: str = Field(min_length=1, max_length=255)
+    scope: uuid.UUID | None = None
+
+
+class NamesRestore(BaseModel):
+    """Lista completa de nombres (para deshacer un cambio que los reescribió)."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["names_restore"]
+    names: list[NameDef] = Field(max_length=MAX_NAMES)
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -250,6 +294,9 @@ Op = Annotated[
     | SheetMove
     | SheetDuplicate
     | CopyRange
+    | NamePut
+    | NameDelete
+    | NamesRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -310,6 +357,41 @@ def check_sheet_name(name: str) -> str:
     if not clean or clean.startswith("'") or clean.endswith("'") or _FORBIDDEN_NAME & set(clean):
         raise _limit("sheet.invalid_name", "El nombre de la hoja no puede estar vacío ni llevar [ ] : * ? / \\.")
     return clean[:100]
+
+
+def check_name(name: str) -> str:
+    """Reglas de Excel: empieza con letra o guion bajo, sin espacios, y no puede parecer una referencia ni un lógico."""
+    clean = name.strip()
+    if not _NAME.match(clean) or _CELL_LIKE.match(clean) or _R1C1_LIKE.match(clean) or clean.upper() in fx.BOOL_WORDS:
+        raise _limit(
+            "name.invalid",
+            "El nombre debe empezar con una letra o _, sin espacios, y no puede parecer una celda (como A1).",
+        )
+    return clean
+
+
+def qualify(formula: str, decimal: str, home: str) -> str:
+    """Definición de un nombre: con «=», con la hoja en cada referencia (las que no la llevan son de `home`) y con
+    referencias fijas ($A$1): en REQUIEM un nombre siempre apunta a las mismas celdas, se use donde se use."""
+    raw = formula.strip()
+    raw = raw if raw.startswith("=") else "=" + raw
+    parts = ["="]
+    for t in fx.tokenize(raw[1:], decimal):
+        if t.kind == "ref" and t.ref is not None:
+            fixed = replace(t.ref, sheet=t.ref.sheet or home, ar0=True, ac0=True, ar1=True, ac1=True)
+            parts.append(fx.ref_text(fixed))
+        else:
+            parts.append(t.text)
+    out = fx.normalize("".join(parts), decimal)
+    try:
+        parse_formula_strict(out, decimal)
+    except ParseError as e:
+        raise _limit("name.invalid_formula", "La definición del nombre no es una fórmula válida.") from e
+    return out
+
+
+def _name_key(item: dict[str, Any]) -> tuple[str | None, str]:
+    return (item.get("scope"), str(item.get("name", "")).upper())
 
 
 def _dump(value: Any) -> str | None:
@@ -467,7 +549,12 @@ class Applier:
 
     def apply(self, op: Any) -> None:
         handler = getattr(self, f"_op_{op.type}", None) or getattr(self, f"_op_{op.type.split('_')[0]}_dims")
-        self.inverse[0:0] = handler(op)
+        before = [dict(x) for x in self.wb.names or []]
+        inverse = handler(op)
+        if op.type not in ("name_put", "name_delete", "names_restore") and (self.wb.names or []) != before:
+            # La operación reescribió nombres (filas, columnas u hojas que cambian): deshacer los devuelve igual.
+            inverse = [*inverse, {"type": "names_restore", "names": before}]
+        self.inverse[0:0] = inverse
 
     def _op_set_cells(self, op: SetCells) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -621,6 +708,9 @@ class Applier:
                 skip=in_blocks,
             )
             inverse += self._restore_ops(followers)
+            self._rewrite_names(
+                lambda home: rw.move(home, src_sheet.name, src, dst_sheet.name, dst.r0 - src.r0, dst.c0 - src.c0)
+            )
             moved = [x for x in source.values() if dst_sheet.id != src_sheet.id or not dst.contains(x.row, x.col)]
             self._budget(len(moved))
             if moved:
@@ -895,6 +985,7 @@ class Applier:
         sheet.deleted_at = datetime.now(UTC)
         self._renumber([s for s in self.live() if s.id != sheet.id])
         lost = self._rewrite_formulas(readers, lambda home: rw.drop_sheet(home.name, sheet.name))  # como Excel: #REF!
+        self._rewrite_names(lambda home: rw.drop_sheet(home, sheet.name), drop_scope=sheet.id)
         return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost)]
 
     def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
@@ -917,6 +1008,7 @@ class Applier:
         readers = self.recalc.referencing(sheet.id, exclude_home=False)
         sheet.name = name
         self._rewrite_formulas(readers, lambda home: rw.rename_sheet(old, name))
+        self._rewrite_names(lambda home: rw.rename_sheet(old, name))
         return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}]
 
     def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
@@ -976,6 +1068,132 @@ class Applier:
         self.recalc.reindex.add(copy.id)
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
 
+    # ---- nombres definidos
+
+    def _scope_id(self, scope: uuid.UUID | None) -> str | None:
+        return str(self.sheet(scope).id) if scope else None
+
+    def _set_names(self, names: list[dict[str, Any]], changed: set[str]) -> None:
+        self.wb.names = sorted(names, key=lambda x: (str(x.get("name", "")).upper(), x.get("scope") or ""))
+        self.recalc.names_changed |= {n.upper() for n in changed}
+
+    def _op_name_put(self, op: NamePut) -> list[dict[str, Any]]:
+        before = [dict(x) for x in self.wb.names or []]
+        names = [dict(x) for x in before]
+        scope = self._scope_id(op.scope)
+        name = check_name(op.name)
+        home = self.sheet(op.home).name if op.home else (self.sheet(op.scope).name if op.scope else self.live()[0].name)
+        formula = qualify(op.formula, str(self.settings.get("decimal", ".")), home)
+        # Sin `old_name` es un nombre nuevo (si ya existe, error, como en Excel); con él, se cambia ese nombre.
+        old_key = (str(op.old_scope) if op.old_scope else None, op.old_name.strip().upper()) if op.old_name else None
+        index = next((i for i, x in enumerate(names) if _name_key(x) == old_key), None)
+        if any(i != index and _name_key(x) == (scope, name.upper()) for i, x in enumerate(names)):
+            raise ApiError(409, "name.taken", "Ya hay un nombre igual con ese alcance.")
+        item = {"name": name, "scope": scope, "formula": formula, "comment": (op.comment or "").strip() or None}
+        if index is None:
+            if op.old_name:
+                raise ApiError(404, "name.not_found", "Ese nombre ya no existe.")
+            if len(names) >= MAX_NAMES:
+                raise _limit("name.too_many", "El libro llegó al máximo de nombres.", limit=MAX_NAMES)
+            names.append(item)
+            self._set_names(names, {name})
+            return [{"type": "name_delete", "name": name, "scope": scope}]
+        old = names[index]
+        names[index] = item
+        inverse: list[dict[str, Any]] = [
+            {
+                "type": "name_put",
+                "name": old["name"],
+                "scope": old.get("scope"),
+                "formula": old["formula"],
+                "comment": old.get("comment"),
+                "old_name": name,
+                "old_scope": scope,
+                "update_formulas": False,  # las fórmulas vuelven con su propia inversa
+            }
+        ]
+        if op.update_formulas and str(old["name"]) != name:
+            if self._rename_in_definitions(names, index, old, name):
+                inverse = [{"type": "names_restore", "names": before}]
+            inverse += self._rename_in_formulas(old, name, before)
+        self._set_names(names, {name, str(old["name"])})
+        return inverse
+
+    def _rename_in_definitions(self, names: list[dict[str, Any]], index: int, old: dict[str, Any], new: str) -> bool:
+        """Renombrar: los otros nombres cuya definición usa el renombrado. Devuelve si cambió alguno."""
+        decimal = str(self.settings.get("decimal", "."))
+        changed = False
+        for i, item in enumerate(names):
+            if i == index or (old.get("scope") and item.get("scope") != old.get("scope")):
+                continue
+            text = rw.rename_name(str(item["formula"]), decimal, str(old["name"]), new)
+            if text != item["formula"]:
+                names[i] = {**item, "formula": text}
+                changed = True
+        return changed
+
+    def _rename_in_formulas(self, old: dict[str, Any], new: str, before: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Renombrar: las fórmulas que usaban el nombre. Las de una hoja con un nombre propio igual no lo usaban."""
+        upper = str(old["name"]).upper()
+        scope = old.get("scope")
+        shadowed = {x["scope"] for x in before if x.get("scope") and str(x["name"]).upper() == upper}
+        users = [
+            k for k in self.recalc.name_users({upper}) if (str(k[0]) == scope if scope else str(k[0]) not in shadowed)
+        ]
+        decimal = str(self.settings.get("decimal", "."))
+        prev = self._rewrite_inputs(users, lambda _sheet: lambda text: rw.rename_name(text, decimal, upper, new))
+        return [{"type": "restore_cells", "sheet": str(sid), "cells": cells} for sid, cells in prev.items()]
+
+    def _op_name_delete(self, op: NameDelete) -> list[dict[str, Any]]:
+        names = [dict(x) for x in self.wb.names or []]
+        key = (str(op.scope) if op.scope else None, op.name.strip().upper())
+        index = next((i for i, x in enumerate(names) if _name_key(x) == key), None)
+        if index is None:
+            raise ApiError(404, "name.not_found", "Ese nombre ya no existe.")
+        old = names.pop(index)
+        self._set_names(names, {str(old["name"])})
+        return [
+            {
+                "type": "name_put",
+                "name": old["name"],
+                "scope": old.get("scope"),
+                "formula": old["formula"],
+                "comment": old.get("comment"),
+            }
+        ]
+
+    def _op_names_restore(self, op: NamesRestore) -> list[dict[str, Any]]:
+        before = [dict(x) for x in self.wb.names or []]
+        names = []
+        for n in op.names:
+            if n.scope is not None:
+                self.sheet(n.scope)
+            names.append(
+                {"name": n.name, "scope": str(n.scope) if n.scope else None, "formula": n.formula, "comment": n.comment}
+            )
+        changed = {str(x["name"]) for x in before} | {str(x["name"]) for x in names}
+        self._set_names(names, changed)
+        return [{"type": "names_restore", "names": before}]
+
+    def _rewrite_names(self, adjust: Callable[[str], rw.Adjust], drop_scope: uuid.UUID | None = None) -> None:
+        """Reescribe las definiciones de los nombres (como las fórmulas). Los de una hoja eliminada se quitan."""
+        names = [dict(x) for x in self.wb.names or []]
+        if not names:
+            return
+        decimal = str(self.settings.get("decimal", "."))
+        out, changed = [], set()
+        for item in names:
+            if drop_scope is not None and item.get("scope") == str(drop_scope):
+                changed.add(str(item["name"]))
+                continue
+            new = rw.rewrite(str(item["formula"]), decimal, adjust(""))  # sus referencias siempre llevan hoja
+            if new != item["formula"]:
+                changed.add(str(item["name"]))
+                item = {**item, "formula": new}
+            out.append(item)
+        if changed:
+            self._set_names(out, changed)
+
     def _op_recalc(self, op: RecalcOp) -> list[dict[str, Any]]:
         if op.scope == "all":
             self.recalc.everything = True
@@ -1003,22 +1221,36 @@ class Applier:
         skip: Callable[[uuid.UUID, int, int], bool] | None = None,
     ) -> dict[uuid.UUID, list[dict[str, Any]]]:
         """Reescribe las referencias de esas fórmulas. Devuelve lo anterior, por hoja, para poder deshacer."""
+        decimal = str(self.settings.get("decimal", "."))
+
+        def make(sheet: WorkbookSheet) -> Callable[[str], str]:
+            fn = adjust(sheet)
+            return lambda text: rw.rewrite(text, decimal, fn)
+
+        return self._rewrite_inputs(keys, make, skip)
+
+    def _rewrite_inputs(
+        self,
+        keys: list[tuple[uuid.UUID, int, int]],
+        make: Callable[[WorkbookSheet], Callable[[str], str]],
+        skip: Callable[[uuid.UUID, int, int], bool] | None = None,
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """Cambia el texto de esas fórmulas con `make(hoja)`. Devuelve lo anterior, por hoja, para poder deshacer."""
         by_sheet: dict[uuid.UUID, list[tuple[int, int]]] = defaultdict(list)
         for s, r, c in keys:
             if skip is None or not skip(s, r, c):
                 by_sheet[s].append((r, c))
-        decimal = self.settings.get("decimal", ".")
         out: dict[uuid.UUID, list[dict[str, Any]]] = {}
         for sid, coords in by_sheet.items():
             sheet = self.sheets.get(sid)
             if sheet is None or sheet.deleted_at is not None:
                 continue
-            fn = adjust(sheet)
+            fn = make(sheet)
             states, before = [], []
             for (r, c), x in sorted(self._cells_at(sheet, coords).items()):
                 if not x.input or not fx.is_formula(x.input):
                     continue
-                new = rw.rewrite(x.input, decimal, fn)
+                new = fn(x.input)
                 if new != x.input:
                     states.append(self._state(r, c, new, x.style, auto=False))
                     before.append(self._prev(r, c, x))
@@ -1080,6 +1312,7 @@ class Applier:
         others = self._rewrite_formulas(
             [k for k in readers if k[0] != sheet.id], lambda home: make(home.name, sheet.name, axis, at, count)
         )
+        self._rewrite_names(lambda home: make(home, sheet.name, axis, at, count))
         for s, r, c in [*readers, *((sheet.id, u[0], u[1]) for u in updates)]:
             if s != sheet.id:
                 self.recalc.force.add((s, r, c))
@@ -1127,6 +1360,8 @@ def batch_kind(ops: list[Any]) -> str:
     types = {op.type for op in ops}
     if types == {"recalc"}:
         return "recalc"
+    if types <= {"name_put", "name_delete", "names_restore"}:
+        return "names"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):
