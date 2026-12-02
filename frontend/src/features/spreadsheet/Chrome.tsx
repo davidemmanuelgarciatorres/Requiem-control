@@ -9,12 +9,12 @@ import { useFormulaAssist } from './FormulaAssist';
 import { isAvailable, MENU_IDS, MENUS, type MenuId } from './menus';
 import type { FunctionInfo } from './model/formula';
 import { NUMBER_FORMATS } from './model/numfmt';
-import type { CellStyle, SheetMeta, StylePatch } from './model/types';
+import type { CellStyle, DefinedName, SheetMeta, StylePatch } from './model/types';
 
 /** Comandos que no cambian el libro (los puede usar quien solo tiene permiso de lectura). */
 export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo',
   'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
-  'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList']);
+  'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList', 'nameManager']);
 
 export const PALETTE = ['#F4F7FB', '#B3BCCB', '#8590A3', '#4A5568', '#1F2633', '#030407', '#B8F0CC', '#7DD3FC', '#C4B5FD', '#F9A8D4', '#FCA5A5', '#FCD34D',
   '#22C55E', '#0EA5E9', '#8B5CF6', '#EC4899', '#EF4444', '#F59E0B', '#166534', '#075985', '#5B21B6', '#9D174D', '#991B1B', '#92400E'];
@@ -293,14 +293,16 @@ export function Toolbar(p: ToolbarProps) {
   );
 }
 
-export function FormulaBar({ address, value, editing, readOnly, onAddress, onFocusEdit, onChange, onCommit, onCancel, fns }: {
+export function FormulaBar({ address, value, editing, readOnly, onAddress, onFocusEdit, onChange, onCommit, onCancel, fns, names = [] }: {
   address: string; value: string; editing: boolean; readOnly: boolean; onAddress: (text: string) => boolean;
   onFocusEdit: () => void; onChange: (v: string) => void; onCommit: () => void; onCancel: () => void; fns: FunctionInfo[];
+  /** Nombres definidos de la hoja: se sugieren al escribir y se pueden elegir en el cuadro de nombres. */
+  names?: DefinedName[];
 }) {
   const { t, lang } = usePreferences();
   const s = t.sheets;
   const formulaRef = useRef<HTMLInputElement>(null);
-  const assist = useFormulaAssist({ value, onChange, fns, lang: lang === 'en' ? 'en' : 'es', field: formulaRef, listId: 'rc-fx-bar', label: s.suggestedFunctions });
+  const assist = useFormulaAssist({ value, onChange, fns, names, lang: lang === 'en' ? 'en' : 'es', field: formulaRef, listId: 'rc-fx-bar', label: s.suggestedFunctions });
   const [addr, setAddr] = useState(address);
   const [bad, setBad] = useState(false);
   const [shown, setShown] = useState(address);
@@ -312,7 +314,13 @@ export function FormulaBar({ address, value, editing, readOnly, onAddress, onFoc
   }
   return (
     <div className="rc-sheet-formulabar" role="group" aria-label={s.formulaBar}>
+      {names.length > 0 && (
+        <datalist id="rc-sheet-namebox-list" aria-label={s.nameBoxList}>
+          {names.map((n) => <option key={`${n.scope ?? ''}|${n.name}`} value={n.name} />)}
+        </datalist>
+      )}
       <input className="rc-sheet-namebox" aria-label={s.nameBox} value={addr} aria-invalid={bad || undefined} spellCheck={false}
+        list={names.length > 0 ? 'rc-sheet-namebox-list' : undefined}
         onChange={(e) => { setAddr(e.target.value); setBad(false); }}
         onFocus={(e) => e.currentTarget.select()}
         onKeyDown={(e) => {

@@ -85,7 +85,7 @@ describe('Panel de la plataforma: facturas', () => {
     const fetchMock = mockSignedIn({
       'GET /api/platform/payments': () => ({ status: 200, body: rows }),
       'GET /api/platform/invoicing': json(200, { configured: true, mode: 'test' }),
-      'GET /api/platform/organizations': json(200, []),
+      'GET /api/platform/organizations?limit=100': json(200, []),
       'GET /api/platform/metrics': json(200, { visits: [], referrers: [], signups: [], organizations: 0, paying: 0, trialing: 0 }),
       'POST /api/platform/payments/p-1/invoice': () => {
         rows = rows.map((r) => (r.id === 'p-1' ? { ...r, invoice: { status: 'issued', sat_uuid: 'UUID-1', error_message: null } } : r));
@@ -112,7 +112,7 @@ describe('Panel de la plataforma: facturas', () => {
     mockSignedIn({
       'GET /api/platform/payments': json(200, [pay()]),
       'GET /api/platform/invoicing': json(200, { configured: false, mode: null }),
-      'GET /api/platform/organizations': json(200, []),
+      'GET /api/platform/organizations?limit=100': json(200, []),
       'GET /api/platform/metrics': json(200, { visits: [], referrers: [], signups: [], organizations: 0, paying: 0, trialing: 0 }),
     });
     renderApp('/platform');

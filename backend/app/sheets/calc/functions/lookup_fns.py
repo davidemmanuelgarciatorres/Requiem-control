@@ -3,6 +3,8 @@
 La coincidencia exacta de texto no distingue mayúsculas y acepta comodines (* ? ~), como Excel.
 """
 
+import re
+
 from app.sheets.calc import xl
 from app.sheets.calc.functions.base import (
     BLANK,
@@ -282,6 +284,9 @@ def ADDRESS(ev: Evaluator, a: list[Arg]) -> Result:
     return out
 
 
+_NAME_TEXT = re.compile(r"^[A-Za-z_À-ɏ][\w.À-ɏ]*$")
+
+
 @register("INDIRECT", "INDIRECTO", "lookup", 1, 2, volatile=True)
 def INDIRECT(ev: Evaluator, a: list[Arg]) -> Result:
     if present(a, 1) and not boolean(ev, a[1]):
@@ -291,6 +296,13 @@ def INDIRECT(ev: Evaluator, a: list[Arg]) -> Result:
     try:
         ref = parse_ref(sheet or None, body)
     except ValueError as e:
+        if not sheet and _NAME_TEXT.match(ref_text):  # INDIRECTO("Ventas"): un nombre definido que es un rango
+            try:
+                target = ev.name(ref_text.upper())
+            except XlError:
+                target = None
+            if isinstance(target, RefValue):
+                return target
         raise xl.REF from e
     return ev.resolve(ref)
 

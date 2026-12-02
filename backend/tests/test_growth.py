@@ -132,6 +132,13 @@ def test_platform_panel_is_only_for_configured_admins(client, make_client, monke
     )
     bogus = "00000000-0000-0000-0000-000000000000"
     assert admin.send("POST", f"/api/platform/organizations/{bogus}/plan", json={"plan": "free"}).status_code == 404
+    # Con miles de organizaciones el panel no las baja todas: las más recientes, y búsqueda por nombre.
+    newest = admin.get("/api/platform/organizations?limit=1").json()
+    assert [o["name"] for o in newest] == [orgs[0]["name"]]
+    found = admin.get("/api/platform/organizations?q=operaC").json()
+    assert [o["name"] for o in found] == ["Operación"]
+    assert admin.get("/api/platform/organizations?q=100%25_").json() == []  # % y _ se buscan como texto
+    assert admin.get("/api/platform/organizations?limit=0").status_code == 422
 
 
 @pytest.mark.parametrize("kind", ["hardware", "restaurant", "store"])

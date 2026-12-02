@@ -3,7 +3,7 @@ import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
 import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
-import type { Cell, CellStyle, Rect, SheetMeta, WorkbookSettings } from './model/types';
+import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
 import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
 
 export type Pos = { r: number; c: number };
@@ -42,6 +42,7 @@ type Props = {
   showFormulas?: boolean;
   /** Funciones del servidor (sugerencias y sintaxis al escribir una fórmula) e idioma de la interfaz. */
   fns?: FunctionInfo[];
+  names?: DefinedName[];
   lang?: 'es' | 'en';
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
@@ -470,6 +471,7 @@ export function Grid(p: Props) {
     value: p.editing?.value ?? '',
     onChange: (v) => p.editing && p.onEdit({ ...p.editing, value: v }),
     fns: p.fns ?? [],
+    names: p.names,
     lang: p.lang ?? 'es',
     field: editorRef,
     listId: `rc-fx-cell-${sheet.id}`,

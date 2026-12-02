@@ -21,11 +21,14 @@ export type SheetMeta = {
   hidden_rows: [number, number][]; hidden_cols: [number, number][]; merges: [number, number, number, number][];
 };
 
+/** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */
+export type DefinedName = { name: string; scope: string | null; formula: string; comment: string | null };
+
 export type WorkbookSettings = { locale: 'es-MX' | 'es-ES' | 'en-US'; decimal: '.' | ','; dmy: boolean; timezone: string; calc: 'auto' | 'manual' };
 
 export type Workbook = {
   id: string; name: string; revision: number; settings: WorkbookSettings; created_at: string; updated_at: string;
-  deleted_at: string | null; sheets: SheetMeta[];
+  deleted_at: string | null; sheets: SheetMeta[]; names: DefinedName[];
   /** Al abrir, quien puede editar pide recalcular: libros de antes del motor de cálculo o con HOY(), AHORA()… */
   needs_recalc?: 'all' | 'volatile' | null;
 };
@@ -37,7 +40,7 @@ export type Op = { type: string; sheet?: string; [key: string]: unknown };
 
 export type OpsResult = {
   revision: number; op_id: number; inverse: Op[]; stale: boolean; new_sheet: string | null; refetch: string[];
-  cells: (Cell & { sheet: string })[]; sheets: SheetMeta[];
+  cells: (Cell & { sheet: string })[]; sheets: SheetMeta[]; names: DefinedName[];
 };
 
 export type HistoryEntry = { id: number; revision: number; kind: string; by: string | null; at: string; summary: Record<string, number> };

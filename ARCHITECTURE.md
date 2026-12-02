@@ -228,8 +228,10 @@ lote de operaciones validado que se aplica en una transacción y devuelve su inv
 cada lote sube la revisión del libro y queda en `workbook_ops`. La interfaz pide solo los bloques visibles (100×26)
 y dibuja una cuadrícula virtualizada. Las fórmulas se calculan solo en el servidor (`app/sheets/calc/`: lexer →
 parser → evaluador con 190 funciones); el grafo de dependencias vive en `sheet_formula_refs` y cada lote recalcula
-solo lo afectado, dentro de la misma transacción. Importar y exportar (`app/sheets/files/`) pasa por un modelo
-intermedio (`BookData`) común a todos los formatos. Detalle, los 14 motores y el registro de funciones:
+solo lo afectado, dentro de la misma transacción. Los nombres definidos se guardan con el libro (`workbooks.names`)
+y cada fórmula registra los que usa (`sheet_formulas.names`, índice GIN) para recalcular solo lo necesario cuando
+cambia uno. Importar y exportar (`app/sheets/files/`) pasa por un modelo intermedio (`BookData`) común a todos los
+formatos. Detalle, los 14 motores y el registro de funciones:
 [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API

@@ -183,8 +183,9 @@ Archivos en `backend/app/sheets/files/`:
 cada fórmula con el resultado que guardó la aplicación que creó el archivo: el informe dice cuántas coinciden, cuáles no
 (con ambos resultados) y cuáles no se pudieron comparar (sin resultado guardado, volátiles o con funciones desconocidas).
 También lista lo que no se importó: macros, gráficos, imágenes, tablas dinámicas, validaciones, formatos condicionales,
-comentarios, hipervínculos, protección, filtros, configuración de impresión, grupos, nombres definidos, vínculos a otros
-libros, fuentes no disponibles, etc. Nada se descarta en silencio.
+comentarios, hipervínculos, protección, filtros, configuración de impresión, grupos, nombres definidos ocultos o con
+vínculos a otros libros, vínculos a otros libros, fuentes no disponibles, etc. Nada se descarta en silencio. Si un
+nombre de hoja del archivo no es válido en REQUIEM y se cambia, las fórmulas y los nombres que la usaban la siguen.
 
 **Seguridad:** el formato se detecta por el contenido (la extensión solo tiene que coincidir); paquete OOXML real, sin
 cifrar, con límite de entradas y de compresión (anti «zip bomb»); las macros nunca se ejecutan ni se guardan; no se
@@ -213,6 +214,22 @@ guardados por LibreOffice en OpenFormula dan en REQUIEM lo mismo salvo las misma
 LibreOffice no está instalado, esas pruebas se omiten. (LibreOffice sin pantalla no aplica el inmovilizado de
 `settings.xml`; esa parte la prueba la ida y vuelta con REQUIEM.)
 
+### 2.7 Nombres definidos (Fase 3, migración `0021_spreadsheet_names`)
+
+Un nombre (como `Ventas` o `TasaIVA`) vale para todo el libro o solo para una hoja; el de la hoja gana al del libro,
+como en Excel. Se guardan con el libro (`workbooks.names`, JSON: nombre, ámbito, definición y comentario).
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Operaciones `name_put`, `name_delete`, `names_restore` | `ops.py` | Crear, cambiar o renombrar y eliminar, con validación en el servidor (reglas de Excel: letra o `_` al inicio, sin espacios, que no parezca celda ni R1C1 ni lógico; máximo 1,000 por libro) y **deshacer/rehacer exactos** |
+| Definición | `ops.qualify` | Se guarda con `=`, con la hoja en cada referencia y referencias fijas (`='Hoja 1'!$A$1:$A$3`): un nombre siempre apunta a las mismas celdas, se use donde se use |
+| Evaluación | `evaluator.py` | Un nombre se evalúa con su definición; un rango con nombre es una referencia (sirve en SUMA, INDICE, FILAS…); un nombre que se usa a sí mismo da `#REF!`; uno inexistente, `#NAME?` |
+| Dependencias | `engine.py` + `sheet_formulas.names` (índice GIN) | Cada fórmula guarda los nombres que usa (también los anidados) y los rangos a los que llega por ellos: cambiar una celda del rango o la definición recalcula solo a quien lo usa |
+| Cambios de estructura | `ops._rewrite_names` | Insertar/eliminar filas y columnas, renombrar hojas y cortar/pegar ajustan las definiciones (como Excel); eliminar una hoja quita los nombres de esa hoja y deja `#REF!` en los que apuntaban a ella; todo se deshace exacto |
+| Renombrar | `ops._rename_in_formulas` | Cambia el nombre también en las fórmulas que lo usaban y en otras definiciones (respetando qué nombre vale en cada hoja) |
+| Archivos | `files/` | XLSX: nombres del libro y de hoja (`localSheetId`) con comentario. ODS: `table:named-range` y `table:named-expression` del libro y de hoja (también las expresiones que LibreOffice guarda sin `of:=`). Los ocultos o con vínculos a otros libros se informan y no se importan |
+| Interfaz | `NameDialogs.tsx`, `model/names.ts` | Administrador de nombres (buscar, ir al rango, editar, eliminar con confirmación) y «Definir nombre» con la selección como «Se refiere a»; el cuadro de nombres lleva a un nombre y, como en Excel, **escribir un nombre nuevo ahí lo define para la selección**; las sugerencias al escribir una fórmula incluyen los nombres; «Rastrear precedentes» muestra los rangos a los que se llega por un nombre |
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -226,7 +243,7 @@ LibreOffice no está instalado, esas pruebas se omiten. (LibreOffice sin pantall
 | Hipervínculos | ⏳ Fase 4 (la función HIPERVINCULO ya muestra su texto) |
 | Fórmulas | ✅ cálculo en el servidor, 190 funciones, recálculo incremental, referencias relativas/absolutas/mixtas y entre hojas, errores de Excel, modo manual |
 | Ayuda al escribir fórmulas | ✅ sugerencias, sintaxis, F4, insertar función, autosuma, mostrar fórmulas, comprobar errores; 🟡 precedentes/dependientes como lista (sin flechas) |
-| Nombres definidos | 🔧 Fase 3 (siguiente iteración) |
+| Nombres definidos | ✅ del libro y de hoja, Administrador de nombres, «Definir nombre», cuadro de nombres, sugerencias, ajuste al cambiar la estructura, renombrar en las fórmulas, XLSX y ODS |
 | Importar y exportar | ✅ XLSX (y XLSM sin macros), ODS, CSV, TSV · 🔧 otros formatos e impresión |
 | Guardado | ✅ automático por cambio, con estado visible (Guardado / Guardando / Sin conexión / Error) |
 | Recuperación | ✅ deshacer/rehacer, papelera de libros, hojas eliminadas recuperables con deshacer, reintento sin conexión |
@@ -240,7 +257,7 @@ parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del pl
 externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 121 · 🟡 2 · 🔧 20 · ⏳ 151
+Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 123 · 🟡 2 · 🔧 18 · ⏳ 151
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
@@ -388,8 +405,8 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 121 · 🟡
 | Fórmulas | Ingeniería | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
 | Fórmulas | Información | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
 | Fórmulas | Bases de datos | ✅ Implementada | unitaria (comando); abre «Insertar función» filtrado por esa categoría |
-| Fórmulas | Administrador de nombres | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Fórmulas | Definir nombre | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Fórmulas | Administrador de nombres | ✅ Implementada | pytest (crear, cambiar, renombrar también en las fórmulas, eliminar, deshacer/rehacer, ámbito, cambios de estructura, XLSX/ODS con LibreOffice) + unitaria + e2e (escritorio y teléfono) (renombrar, eliminar, ir a un nombre, axe) |
+| Fórmulas | Definir nombre | ✅ Implementada | pytest (reglas y errores en el servidor) + unitaria (la selección como «Se refiere a», validación en el diálogo) + e2e (escritorio y teléfono) (desde el menú y desde el cuadro de nombres, axe) |
 | Fórmulas | Referencia absoluta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
 | Fórmulas | Referencia relativa | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
 | Fórmulas | Referencia mixta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
@@ -580,10 +597,11 @@ Parciales:
 | pytest | `backend/tests/test_formula_parser.py` (17) | Tokens que conservan cada carácter, precedencia de Excel, fórmulas inválidas, comillas en nombres de hoja, normalización, desplazamiento al copiar/rellenar, insertar/eliminar, mover, renombrar y eliminar hojas, reubicar una fórmula cortada |
 | pytest | `backend/tests/test_formula_functions.py` (368) | 366 casos (fórmula → resultado de Excel): operadores, conversiones y **al menos un caso por cada una de las 190 funciones**, en inglés y en español; coma decimal; booleanos en inglés y zona horaria |
 | pytest | `backend/tests/test_spreadsheet_formulas.py` (7) | Cadenas entre hojas, ciclos, un lote que actualiza todo; insertar/eliminar filas y columnas ajusta fórmulas en todas las hojas y se deshace exacto; renombrar y eliminar hojas; rellenar, cortar y pegar con referencias; volátiles, modo manual, recálculo y libros duplicados; límite de recálculo que rechaza el lote entero; catálogo, precedentes/dependientes y celdas con error |
-| pytest | `backend/tests/test_spreadsheet_files.py` (19) | **ODS:** OpenFormula y formatos numéricos en ambos sentidos, exportar y reimportar idéntico (formatos, combinadas, tamaños, ocultas, inmovilizado, color de pestaña), LibreOffice en ambos sentidos con los 359 casos de funciones, macros de Basic, archivo cifrado y un millón de filas repetidas sin expandir. **XLSX/CSV/TSV:** traducción de fórmulas y nombres de hoja; archivos manipulados (nombres de hoja repetidos o largos, combinadas encimadas); importar XLSX con valores, fechas, fórmulas, formatos, colores del tema, combinadas, tamaños, ocultas, inmovilizado y todo lo que no se importa en el informe; XLSM sin macros; archivos rechazados sin dejar nada a medias; límite del plan y permisos; exportar XLSX (fórmulas, resultados guardados, formatos) y reimportarlo idéntico; resultado alterado en el archivo detectado; CSV/TSV (coma decimal, Windows-1252, protección contra inyección); límites; **LibreOffice** abre y recalcula igual, y los casos de funciones coinciden salvo diferencias documentadas |
+| pytest | `backend/tests/test_spreadsheet_files.py` (21) | **Nombres:** del libro y de hoja con comentario hacia XLSX y ODS y de vuelta; LibreOffice los calcula igual y los conserva; un ODS de LibreOffice con nombres se importa; ocultos e internos de Excel. **ODS:** OpenFormula y formatos numéricos en ambos sentidos, exportar y reimportar idéntico (formatos, combinadas, tamaños, ocultas, inmovilizado, color de pestaña), LibreOffice en ambos sentidos con los 359 casos de funciones, macros de Basic, archivo cifrado y un millón de filas repetidas sin expandir. **XLSX/CSV/TSV:** traducción de fórmulas y nombres de hoja; archivos manipulados (nombres de hoja repetidos o largos, combinadas encimadas); importar XLSX con valores, fechas, fórmulas, formatos, colores del tema, combinadas, tamaños, ocultas, inmovilizado y todo lo que no se importa en el informe; XLSM sin macros; archivos rechazados sin dejar nada a medias; límite del plan y permisos; exportar XLSX (fórmulas, resultados guardados, formatos) y reimportarlo idéntico; resultado alterado en el archivo detectado; CSV/TSV (coma decimal, Windows-1252, protección contra inyección); límites; **LibreOffice** abre y recalcula igual, y los casos de funciones coinciden salvo diferencias documentadas |
+| pytest | `backend/tests/test_spreadsheet_names.py` (6) | Nombres en el evaluador (rangos, constantes, anidados, ciclos, ámbito); crear, cambiar, renombrar (también en las fórmulas) y eliminar con deshacer/rehacer exactos y recálculo de quien los usa; reglas y errores (inválido, ocupado, inexistente, lote rechazado completo); el nombre de la hoja gana al del libro; insertar/eliminar filas, renombrar y eliminar hojas, cortar y pegar con deshacer; duplicar libro; precedentes a través de un nombre |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
-| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
 ## 6. Limitaciones conocidas (Fases 1, 2 y 3 en curso)
@@ -591,8 +609,7 @@ Parciales:
 Importar y exportar:
 
 - Se importa siempre a un libro nuevo; importar a hojas del libro abierto («Datos → Importar datos») llega en una
-  siguiente iteración. Nombres definidos, impresión y PDF, y los formatos TXT, JSON, XML, HTML y SQL están en
-  desarrollo en esta fase; los libros `.xls` antiguos y los binarios `.xlsb` no se pueden importar (se pide guardarlos
+  siguiente iteración. Impresión y PDF, y los formatos TXT, JSON, XML, HTML y SQL están en desarrollo en esta fase; los libros `.xls` antiguos y los binarios `.xlsb` no se pueden importar (se pide guardarlos
   como `.xlsx`).
 - No se importan: gráficos, imágenes, tablas dinámicas (quedan sus valores), validaciones, formatos condicionales,
   comentarios, hipervínculos (queda el texto), filtros, protección, grupos y configuración de impresión; el informe
@@ -613,7 +630,10 @@ Cálculo:
 
 - Sin matrices dinámicas: una fórmula devuelve un solo valor (un rango donde va un valor es `#VALUE!`; BUSCARX no
   devuelve filas o columnas completas) y no hay constantes de matriz (`{1;2;3}`).
-- Sin nombres definidos (Administrador de nombres): llegan con la Fase 3. Un nombre desconocido es `#NAME?`.
+- Nombres definidos: las referencias de un nombre siempre son fijas (en Excel un nombre con referencias relativas
+  depende de la celda que lo usa; al importarlo queda fijo). No se puede escribir un nombre de otra hoja como
+  `Hoja2!Nombre`; los nombres de hoja se usan en las fórmulas de esa hoja. ODS no tiene comentarios para los nombres
+  (se pierden solo al exportar a ODS). Los nombres ocultos de Excel (por ejemplo, los de Solver) no se importan.
 - Sin referencias múltiples (uniones como `(A1:B2;D1:E2)`) ni intersecciones con espacio.
 - INDIRECTO solo entiende el estilo A1. TEXTO no aplica fracciones, condiciones (`[>100]`) ni horas acumuladas (`[h]`).
 - Una fórmula que apunta a una hoja que no existe queda en `#REF!` aunque después se cree esa hoja: hay que volver a
@@ -636,10 +656,10 @@ Núcleo:
 - Las vistas (zoom, líneas de cuadrícula, encabezados, barra de fórmulas, mostrar fórmulas) no se guardan entre visitas.
 - En la demostración sin servidor el módulo muestra «disponible en la versión con servidor».
 
-## 7. Siguiente iteración: Fase 3 — nombres definidos, impresión y otros formatos
+## 7. Siguiente iteración: Fase 3 — impresión y otros formatos
 
 1. ~~ODS~~ ✅ (importar y exportar con la biblioteca estándar de Python, verificado con LibreOffice).
-2. **Nombres definidos**: Administrador de nombres, «Definir nombre», su uso en fórmulas y su importación/exportación.
+2. ~~Nombres definidos~~ ✅ (Administrador de nombres, «Definir nombre», cuadro de nombres, fórmulas, XLSX y ODS).
 3. **Configuración de página e impresión** (márgenes, orientación, tamaño, área de impresión, ajustar a página,
    encabezado y pie), vista previa e impresión o PDF desde el navegador; exportar TXT, JSON, XML, HTML y SQL; importar
    a hojas del libro abierto. Al terminar: reporte completo de la Fase 3.

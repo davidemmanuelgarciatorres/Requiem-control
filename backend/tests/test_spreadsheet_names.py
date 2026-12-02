@@ -41,6 +41,9 @@ def test_names_in_the_evaluator():
     assert f("=Uno") == XlError("#REF!")  # nombres que se usan entre sí: ciclo
     assert f("=NoExiste") == XlError("#NAME?")
     assert f("=Local", "Otra") == 1.0 and f("=Local") == 2.0  # primero el nombre de la hoja, luego el del libro
+    assert f('=SUMA(INDIRECTO("Ventas"))') == 60.0  # INDIRECTO entiende un nombre que es un rango, como Excel
+    assert f('=INDIRECTO("Tasa")') == 0.16 and f('=INDIRECTO("Total")') == XlError("#REF!")  # una fórmula no es rango
+    assert f('=INDIRECTO("NoExiste")') == XlError("#REF!")
 
 
 def test_define_change_rename_and_delete_names_with_exact_undo(client):
@@ -85,6 +88,15 @@ def test_define_change_rename_and_delete_names_with_exact_undo(client):
     assert inputs(client, wb, s1)[(5, 2)] == "=SUMA(Ingresos)*(1+Tasa)"
     assert [x["name"] for x in names(client, wb)] == ["Ingresos", "tasa"]
 
+    # Rastrear precedentes muestra también los rangos a los que se llega por un nombre.
+    trace = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=5&c=2").json()
+    assert [(p["label"], p["range"]) for p in trace["precedents"]] == [
+        ("Ingresos: 'Hoja 1'!$A$1:$A$3", [0, 0, 2, 0]),
+        ("tasa: 'Hoja 1'!$B$1", [0, 1, 0, 1]),
+    ]
+    a1_users = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=0&c=0").json()["dependents"]
+    assert [(d["r"], d["c"]) for d in a1_users] == [(5, 2)]  # A1 la lee C6, a través del nombre
+
     # Borrar deja #NAME? (como Excel); deshacer lo trae de vuelta.
     gone = apply(client, wb, {"type": "name_delete", "name": "TASA"})
     assert values(client, wb, s1)[(5, 2)] == err("#NAME?")
@@ -127,6 +139,20 @@ def test_sheet_scope_wins_over_workbook_scope(client):
     # Borrar el de la hoja: esa fórmula queda sin nombre (no toma el del libro, que ahora se llama distinto).
     apply(client, wb, {"type": "name_delete", "name": "Meta", "scope": s2})
     assert values(client, wb, s2)[(0, 0)] == err("#NAME?") and values(client, wb, s1)[(0, 0)] == n(100)
+    # Duplicar una hoja copia sus nombres de hoja, que apuntan a la copia (como Excel); deshacer los quita.
+    apply(client, wb, put(s2, (2, 0, "7"), (3, 0, "=Fila3*2")), define("Fila3", "A3", scope=s2))
+    dup = apply(client, wb, {"type": "sheet_duplicate", "sheet": s2})
+    copy = dup["new_sheet"]
+    copy_name = next(x["name"] for x in dup["sheets"] if x["id"] == copy)
+    assert {(x["name"], x["scope"], x["formula"]) for x in dup["names"] if x["scope"] == copy} == {
+        ("Fila3", copy, f"='{copy_name}'!$A$3")
+    }
+    apply(client, wb, put(copy, (2, 0, "8")))
+    assert values(client, wb, copy)[(3, 0)] == n(16) and values(client, wb, s2)[(3, 0)] == n(14)
+    apply(client, wb, *dup["inverse"], kind="undo")
+    assert all(x["scope"] != copy for x in names(client, wb))
+    apply(client, wb, {"type": "name_delete", "name": "Fila3", "scope": s2}, put(s2, (2, 0, ""), (3, 0, "")))
+
     # Eliminar una hoja quita sus nombres; deshacer los devuelve.
     s3 = add_sheet(client, wb)
     apply(client, wb, define("Solo", "=1", scope=s3))

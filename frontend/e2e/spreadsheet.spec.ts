@@ -10,9 +10,12 @@ function cell(page: Page, ref: string) {
   return page.locator(`[role="gridcell"][aria-rowindex="${m[2]}"][aria-colindex="${col}"]`);
 }
 
+/** El cuadro de nombre: un cuadro de texto, o una lista desplegable cuando el libro tiene nombres definidos. */
+const nameBox = (page: Page) => page.getByLabel('Celda o rango', { exact: true });
+
 /** Selecciona con el cuadro de nombre (funciona igual en escritorio y en el teléfono). */
 async function goTo(page: Page, ref: string) {
-  const box = page.getByRole('textbox', { name: 'Celda o rango' });
+  const box = nameBox(page);
   await box.fill(ref);
   await box.press('Enter');
   await expect(page.getByRole('grid')).toBeFocused();
@@ -310,6 +313,96 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'libro-ods' })).toBeVisible();
     await expect(cell(page, 'B4')).toHaveText('1500.5');
     await expect(cell(page, 'B3')).toHaveText('$300.00');
+    expect(errors).toEqual([]);
+  });
+
+  test('defined names: define from the menu and the name box, suggest, rename everywhere, undo, delete and keep after reloading', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const bar = page.getByRole('textbox', { name: 'Barra de fórmulas' });
+    await typeIn(page, 'A1', '10');
+    await typeIn(page, 'A2', '20');
+    await typeIn(page, 'A3', '30');
+    await typeIn(page, 'B1', '0.16');
+    await typeIn(page, 'C1', '=SUMA(Ventas)*(1+Tasa)');
+    await expect(cell(page, 'C1')).toHaveText('#NAME?'); // todavía no existen
+
+    // Fórmulas → Definir nombre, con el rango seleccionado: «Se refiere a» ya lo trae.
+    await goTo(page, 'A1:A3');
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitem', { name: 'Definir nombre' }).click();
+    const define = page.getByRole('dialog', { name: 'Definir nombre' });
+    await expect(define.getByLabel('Se refiere a')).toHaveValue("='Hoja 1'!$A$1:$A$3");
+    await define.getByLabel('Nombre', { exact: true }).fill('Ventas');
+    const axeDefine = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeDefine.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await define.getByRole('button', { name: 'Guardar' }).click();
+    await expect(define).toHaveCount(0);
+
+    // Como en Excel: escribir un nombre nuevo en el cuadro de nombres lo define para la selección.
+    await goTo(page, 'B1');
+    await nameBox(page).fill('Tasa');
+    await nameBox(page).press('Enter');
+    await expect(page.getByText("Nombre «Tasa» definido para 'Hoja 1'!$B$1.")).toBeVisible();
+    await expect(cell(page, 'C1')).toHaveText('69.6'); // las fórmulas que ya los usaban se recalculan
+
+    // Al escribir una fórmula se sugieren los nombres (antes que las funciones).
+    await goTo(page, 'C2');
+    await page.keyboard.type('=SUMA(ven');
+    await expect(page.getByRole('listbox').getByRole('option').first().locator('b')).toHaveText('Ventas');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('textbox', { name: 'C2' })).toHaveValue('=SUMA(Ventas');
+    await page.keyboard.type(')');
+    await page.keyboard.press('Enter');
+    await expect(cell(page, 'C2')).toHaveText('60');
+    await typeIn(page, 'A1', '100');
+    await expect(cell(page, 'C1')).toHaveText('174');
+    await expect(cell(page, 'C2')).toHaveText('150');
+
+    // Renombrar en el administrador cambia el nombre en las fórmulas; deshacer lo devuelve.
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitem', { name: 'Administrador de nombres' }).click();
+    let manager = page.getByRole('dialog', { name: 'Administrador de nombres' });
+    await expect(manager.getByRole('listitem')).toHaveCount(2);
+    const axeManager = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeManager.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await manager.getByRole('button', { name: 'Editar Ventas' }).click();
+    const edit = page.getByRole('dialog', { name: 'Editar nombre' });
+    await edit.getByLabel('Nombre', { exact: true }).fill('Ingresos');
+    await edit.getByRole('button', { name: 'Guardar' }).click();
+    manager = page.getByRole('dialog', { name: 'Administrador de nombres' });
+    await expect(manager.getByRole('button', { name: 'Editar Ingresos' })).toBeVisible();
+    await manager.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
+    await goTo(page, 'C2');
+    await expect(bar).toHaveValue('=SUMA(Ingresos)');
+    await expect(cell(page, 'C2')).toHaveText('150');
+    await page.keyboard.press('Control+z');
+    await expect(bar).toHaveValue('=SUMA(Ventas)');
+    await expect(cell(page, 'C2')).toHaveText('150');
+
+    // Eliminar un nombre: sus fórmulas muestran #NAME? hasta deshacer.
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitem', { name: 'Administrador de nombres' }).click();
+    manager = page.getByRole('dialog', { name: 'Administrador de nombres' });
+    await manager.getByRole('button', { name: 'Eliminar Tasa' }).click();
+    await manager.getByRole('alert').getByRole('button', { name: 'Eliminar' }).click();
+    await expect(manager.getByRole('listitem')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(cell(page, 'C1')).toHaveText('#NAME?');
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'C1')).toHaveText('174');
+
+    // Ir a un nombre desde el cuadro de nombres, y todo sigue ahí al volver a abrir el libro.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'C1')).toHaveText('174');
+    await goTo(page, 'E9');
+    await goTo(page, 'ventas');
+    await expect(nameBox(page)).toHaveValue('A1:A3');
     expect(errors).toEqual([]);
   });
 

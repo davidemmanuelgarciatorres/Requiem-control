@@ -11,8 +11,8 @@ from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
-from app.sheets.calc.lexer import is_formula, ref_text
-from app.sheets.calc.parser import refs_in
+from app.sheets.calc.lexer import Ref, is_formula, ref_text
+from app.sheets.calc.parser import Node, names_in, refs_in
 from app.sheets.ops import Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
@@ -399,10 +399,11 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
         {"s": sheet_id, "r": r, "c": c},
     ).scalar()
     precedents: list[dict[str, Any]] = []
-    node = parse_formula(raw, (wb.settings or {}).get("decimal", ".")) if raw and is_formula(raw) else None
-    for ref in refs_in(node) if node is not None else []:
+    decimal = (wb.settings or {}).get("decimal", ".")
+    node = parse_formula(raw, decimal) if raw and is_formula(raw) else None
+    for ref, via in _refs_with_names(wb, sheet_id, node, decimal) if node is not None else []:
         target = by_name.get(ref.sheet.casefold()) if ref.sheet else sheet
-        label = ref_text(ref)
+        label = f"{via}: {ref_text(ref)}" if via else ref_text(ref)
         if target is None:
             precedents.append({"sheet": None, "name": ref.sheet, "label": label, "range": None})
             continue
@@ -428,6 +429,26 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
         "precedents": precedents,
         "dependents": dependents,
     }
+
+
+def _refs_with_names(wb: Workbook, sheet_id: uuid.UUID, node: Node, decimal: str) -> list[tuple[Ref, str | None]]:
+    """Referencias de la fórmula y, por cada nombre definido que usa (también los anidados), las de su definición."""
+    defs = {(x.get("scope"), str(x.get("name", "")).upper()): x for x in wb.names or []}
+    out: list[tuple[Ref, str | None]] = [(ref, None) for ref in refs_in(node)]
+    seen: set[str] = set()
+    stack = sorted(names_in(node), reverse=True)
+    while stack and len(seen) < 64:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        item = defs.get((str(sheet_id), name)) or defs.get((None, name))
+        sub = parse_formula(str(item["formula"]), decimal) if item else None
+        if item is None or sub is None:
+            continue
+        out.extend((ref, str(item["name"])) for ref in refs_in(sub))
+        stack.extend(sorted(names_in(sub) - seen, reverse=True))
+    return out
 
 
 def cell_errors(db: Session, wb: Workbook, sheet_id: uuid.UUID, limit: int = 500) -> list[dict[str, Any]]:

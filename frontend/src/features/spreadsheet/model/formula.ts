@@ -129,12 +129,14 @@ export function findFunction(fns: FunctionInfo[], name: string): FunctionInfo | 
   return fns.find((f) => plain(f.name) === n || plain(f.es) === n);
 }
 
-/** Inserta «NOMBRE(» en lugar del fragmento escrito. */
-export function acceptSuggestion(text: string, frag: { start: number; word: string }, name: string): { text: string; caret: number } {
-  const insert = `${name}(`;
+/** Inserta «FUNCIÓN(» (o solo el nombre definido, con `call` en false) en lugar del fragmento escrito. */
+export function acceptSuggestion(
+  text: string, frag: { start: number; word: string }, name: string, call = true,
+): { text: string; caret: number } {
+  const insert = call ? `${name}(` : name;
   const end = frag.start + frag.word.length;
   const rest = text.slice(end);
-  return { text: text.slice(0, frag.start) + insert + (rest.startsWith('(') ? rest.slice(1) : rest), caret: frag.start + insert.length };
+  return { text: text.slice(0, frag.start) + insert + (call && rest.startsWith('(') ? rest.slice(1) : rest), caret: frag.start + insert.length };
 }
 
 /** Rango de números contiguos arriba (o a la izquierda) de una celda, para Autosuma. */

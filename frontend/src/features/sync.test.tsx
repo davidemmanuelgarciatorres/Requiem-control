@@ -160,7 +160,7 @@ describe('Métricas de la plataforma', () => {
         organizations: 5, paying: 1, trialing: 4,
       }),
       'GET /api/platform/payments': json(200, []),
-      'GET /api/platform/organizations': json(200, []),
+      'GET /api/platform/organizations?limit=100': json(200, []),
     });
     renderApp('/platform');
     const tiles = await screen.findByRole('list', { name: 'Últimos 30 días' });

@@ -1066,7 +1066,21 @@ class Applier:
         self.new_sheet = copy.id
         self.refetch.add(copy.id)
         self.recalc.reindex.add(copy.id)
+        self._copy_sheet_names(source, copy)
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
+
+    def _copy_sheet_names(self, source: WorkbookSheet, copy: WorkbookSheet) -> None:
+        """Como Excel: la copia de una hoja tiene sus propios nombres de hoja, que apuntan a la copia."""
+        names = [dict(x) for x in self.wb.names or []]
+        own = [x for x in names if x.get("scope") == str(source.id)]
+        if not own:
+            return
+        if len(names) + len(own) > MAX_NAMES:
+            raise _limit("name.too_many", "El libro llegó al máximo de nombres.", limit=MAX_NAMES)
+        decimal = str(self.settings.get("decimal", "."))
+        follow = rw.rename_sheet(source.name, copy.name)
+        names += [{**x, "scope": str(copy.id), "formula": rw.rewrite(str(x["formula"]), decimal, follow)} for x in own]
+        self._set_names(names, {str(x["name"]) for x in own})
 
     # ---- nombres definidos
 

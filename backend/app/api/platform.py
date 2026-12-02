@@ -7,7 +7,7 @@ negocio de nadie. Permite asignar un plan manualmente (p. ej. clientes que pagan
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -20,6 +20,7 @@ from app.errors import ApiError, not_found
 from app.models import User
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
+ORG_LIST_LIMIT = 100  # organizaciones por consulta: el panel muestra las más recientes y busca por nombre
 
 
 def is_platform_admin(user: User) -> bool:
@@ -42,9 +43,24 @@ def me(ctx: AuthContext = Depends(get_auth)) -> dict[str, bool]:
 
 @router.get("/organizations")
 def organizations(
-    _: AuthContext = Depends(require_platform_admin), db: Session = Depends(get_db, scope="function")
+    q: str = Query("", max_length=100),
+    limit: int = Query(ORG_LIST_LIMIT, ge=1, le=500),
+    _: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[dict[str, Any]]:
-    rows = db.execute(text("SELECT * FROM platform_overview()")).mappings().all()
+    """Las más recientes primero; con `q`, las que contienen ese texto en el nombre (sin distinguir mayúsculas)."""
+    term = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = (
+        db.execute(
+            text(
+                "SELECT * FROM platform_overview() WHERE (:term = '' OR name ILIKE '%' || :term || '%' ESCAPE '\\') "
+                "ORDER BY created_at DESC LIMIT :limit"
+            ),
+            {"term": term, "limit": limit},
+        )
+        .mappings()
+        .all()
+    )
     return [
         {
             "id": str(r["id"]),

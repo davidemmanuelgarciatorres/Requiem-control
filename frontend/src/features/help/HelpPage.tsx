@@ -237,10 +237,20 @@ function PlatformMetrics() {
   );
 }
 
+/** Organizaciones por consulta en el panel (el servidor admite hasta 500). */
+const ORG_LIMIT = 100;
+
 export function PlatformPage() {
   const { t, lang } = usePreferences();
   const g = t.growth;
-  const res = useApiResource<OrgRow[]>('/platform/organizations');
+  // Con miles de organizaciones no se bajan todas: las más recientes, y la búsqueda las encuentra por nombre.
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const h = setTimeout(() => setQuery(search.trim()), 300);
+    return () => clearTimeout(h);
+  }, [search]);
+  const res = useApiResource<OrgRow[]>(`/platform/organizations?limit=${ORG_LIMIT}${query ? `&q=${encodeURIComponent(query)}` : ''}`);
   const [busy, setBusy] = useState<string | null>(null);
   const setPlan = async (id: string, plan: 'free' | 'premium') => {
     setBusy(id);
@@ -257,6 +267,11 @@ export function PlatformPage() {
       <PlatformMetrics />
       <PlatformPayments onChange={res.reload} />
       <Card title={g.orgs}>
+        <label className="rc-field">
+          <span className="rc-field__label">{g.orgSearch}</span>
+          <input className="rc-input" type="search" value={search} maxLength={100} onChange={(e) => setSearch(e.target.value)} />
+        </label>
+        {res.data && res.data.length >= ORG_LIMIT && <p className="rc-list__meta">{interpolate(g.orgsLimited, { n: ORG_LIMIT })}</p>}
         {res.loading && <Skeleton height={120} />}
         {res.error != null && <ErrorState title={errorMessage(t, res.error)} onRetry={res.reload} />}
         {res.data && (

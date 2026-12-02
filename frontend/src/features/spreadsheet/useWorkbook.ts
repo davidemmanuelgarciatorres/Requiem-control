@@ -15,7 +15,11 @@ export const blockCount = (r: Rect) =>
 
 export type SaveState = 'saved' | 'saving' | 'offline' | 'error';
 type Optimistic = { sheet: string; cells: Cell[] };
-type Pending = { ops: Op[]; kind: 'edit' | 'undo' | 'redo'; resolve: (r: OpsResult | null) => void; optimistic?: Optimistic; shifting: boolean };
+type Pending = {
+  ops: Op[]; kind: 'edit' | 'undo' | 'redo'; resolve: (r: OpsResult | null) => void; optimistic?: Optimistic; shifting: boolean;
+  /** Para los diálogos: el error se entrega a quien envió el cambio (que lo muestra ahí) y no como aviso general. */
+  fail?: (e: unknown) => void;
+};
 
 /** Operaciones que mueven celdas de lugar: mientras viajan no se aceptan otras ediciones (caerían en otra celda). */
 export const isShifting = (ops: Op[]) => ops.some((o) => /^(insert|delete)_(rows|cols)$/.test(o.type));
@@ -186,7 +190,7 @@ export function useWorkbook(id: string) {
         else m.set(key(c.r, c.c), { r: c.r, c: c.c, i: c.i, v: c.v, s: c.s });
       }
       for (const s of res.refetch) forget(s);
-      setWb((prev) => (prev ? { ...prev, revision: res.revision, sheets: res.sheets } : prev));
+      setWb((prev) => (prev ? { ...prev, revision: res.revision, sheets: res.sheets, names: res.names ?? prev.names } : prev));
       bump();
     },
     [forget],
@@ -226,11 +230,18 @@ export function useWorkbook(id: string) {
         markPending(job.optimistic, -1);
         if (job.shifting) setShifting((n) => n - 1);
         job.resolve(null);
-        setLastError(e);
-        setSave('error');
+        if (job.fail) {
+          job.fail(e);
+          setSave('saved'); // no se perdió nada: el cambio no era válido y quien lo pidió lo explica
+        } else {
+          setLastError(e);
+          setSave('error');
+        }
         // Se descarta lo que se mostró de forma optimista: se vuelve a leer lo que de verdad guardó el servidor.
-        forget();
-        bump();
+        if (!job.fail || job.optimistic) {
+          forget();
+          bump();
+        }
         if (e instanceof ApiError && (e.code === 'workbook.conflict' || e.code === 'sheet.not_found')) {
           for (const j of queue.current) {
             markPending(j.optimistic, -1);
@@ -275,6 +286,16 @@ export function useWorkbook(id: string) {
     [pump],
   );
 
+  /** Como `send`, pero el error vuelve a quien llama (los diálogos lo muestran junto al campo). */
+  const sendChecked = useCallback(
+    (ops: Op[]) =>
+      new Promise<OpsResult>((resolve, reject) => {
+        queue.current.push({ ops, kind: 'edit', resolve: (r) => r && resolve(r), fail: reject, shifting: false });
+        void pump();
+      }),
+    [pump],
+  );
+
   const undo = useCallback(() => {
     const inv = undoStack.current.pop();
     syncStacks();
@@ -304,7 +325,7 @@ export function useWorkbook(id: string) {
   return {
     wb, setWb, error, sheets, version, epoch, save, lastError, loadError, notice, busy: shifting > 0,
     clearNotice: () => setNotice(null), clearError: () => setLastError(null),
-    ensure, isLoaded, getCell, send, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
+    ensure, isLoaded, getCell, send, sendChecked, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
     pending, saved, loadedCells,
   };
 }

@@ -11,7 +11,7 @@ const SHEET: SheetMeta = {
 };
 const WB: Workbook = {
   id: 'wb-1', name: 'Ventas', revision: 0, created_at: '2026-11-30T10:00:00Z', updated_at: '2026-11-30T10:00:00Z', deleted_at: null,
-  settings: { locale: 'es-MX', decimal: '.', dmy: true, timezone: 'America/Mexico_City', calc: 'auto' }, sheets: [SHEET],
+  settings: { locale: 'es-MX', decimal: '.', dmy: true, timezone: 'America/Mexico_City', calc: 'auto' }, sheets: [SHEET], names: [],
 };
 const BLOCK = 'GET /api/workbooks/wb-1/sheets/s-1/cells?r0=0&c0=0&r1=99&c1=25';
 const editor = session({ permissions: [...OWNER_PERMS, 'data.read', 'data.write'] });
@@ -26,7 +26,7 @@ describe('workbook page', () => {
         bodies.push(body);
         const res: OpsResult = {
           revision: 1, op_id: 1, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 0, c: 0, input: null, style: null }] }],
-          stale: false, new_sheet: null, refetch: [], sheets: [SHEET],
+          stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [],
           cells: [{ sheet: 's-1', r: 0, c: 0, i: '$1,200.50', v: { t: 'n', v: 1200.5 }, s: { nf: '$#,##0.00' } }],
         };
         return { status: 200, body: res };
@@ -61,7 +61,7 @@ describe('workbook page', () => {
         bodies.push(body as { ops: unknown[] });
         const res: OpsResult = {
           revision: bodies.length, op_id: bodies.length, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 3, c: 0, input: null, style: null }] }],
-          stale: false, new_sheet: null, refetch: [], sheets: [SHEET], cells: [],
+          stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [], cells: [],
         };
         return { status: 200, body: res };
       },
@@ -70,8 +70,10 @@ describe('workbook page', () => {
     renderApp('/sheets/wb-1');
     expect(await screen.findByText('nota')).toBeInTheDocument();
     const box = screen.getByRole('textbox', { name: 'Celda o rango' });
+    const grid = screen.getByRole('grid', { name: 'Cuadrícula de la hoja' });
     await user.clear(box);
     await user.type(box, 'A1:B2{Enter}');
+    await waitFor(() => expect(grid).toHaveFocus()); // la cuadrícula toma el foco en el siguiente cuadro
     await user.keyboard('{Alt>}={/Alt}');
     await waitFor(() => expect(bodies).toHaveLength(1));
     // La fila 3 tiene datos en A3: la suma baja a la fila 4 y sigue sumando solo lo seleccionado.
@@ -79,6 +81,7 @@ describe('workbook page', () => {
     // Si la última fila seleccionada está vacía, la suma va ahí (como Excel).
     await user.clear(box);
     await user.type(box, 'D1:D3{Enter}');
+    await waitFor(() => expect(grid).toHaveFocus());
     await user.keyboard('{Alt>}={/Alt}');
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[1]!.ops).toEqual([{ type: 'set_cells', sheet: 's-1', cells: [{ r: 2, c: 3, input: '=SUMA(D1:D2)' }] }]);
@@ -108,6 +111,75 @@ describe('workbook page', () => {
     expect(asked).toEqual(['csv']);
     expect(await screen.findByText('Descargado: descarga')).toBeInTheDocument();
     click.mockRestore();
+  });
+
+  it('defines a name from the Formulas menu, lists it and goes to it from the name box', async () => {
+    const bodies: { ops: Record<string, unknown>[] }[] = [];
+    const ventas = { name: 'Ventas', scope: null, formula: "='Hoja 1'!$A$1:$A$3", comment: 'Del mes' };
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }),
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        bodies.push(body as { ops: Record<string, unknown>[] });
+        const res: OpsResult = {
+          revision: 1, op_id: 1, inverse: [{ type: 'name_delete', name: 'Ventas', scope: null }], stale: false, new_sheet: null, refetch: [],
+          sheets: [SHEET], cells: [], names: [ventas],
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    const box = await screen.findByRole('textbox', { name: 'Celda o rango' });
+    await user.clear(box);
+    await user.type(box, 'A1:A3{Enter}');
+    const openFormulas = async (item: string) => {
+      await user.click(screen.getByRole('button', { name: 'Fórmulas' }));
+      await user.click(within(screen.getByRole('menu', { name: 'Fórmulas' })).getByRole('menuitem', { name: item }));
+    };
+    await openFormulas('Definir nombre');
+    let dialog = screen.getByRole('dialog', { name: 'Definir nombre' });
+    expect(within(dialog).getByRole('textbox', { name: 'Se refiere a' })).toHaveValue("='Hoja 1'!$A$1:$A$3"); // la selección
+    // Un nombre que parece una celda no se envía: se explica ahí mismo.
+    await user.type(within(dialog).getByRole('textbox', { name: 'Nombre' }), 'A1');
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('no puede parecer una celda');
+    expect(bodies).toHaveLength(0);
+    await user.clear(within(dialog).getByRole('textbox', { name: 'Nombre' }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'Nombre' }), 'Ventas');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Comentario' }), 'Del mes');
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]?.ops).toEqual([
+      { type: 'name_put', name: 'Ventas', formula: "='Hoja 1'!$A$1:$A$3", comment: 'Del mes', scope: null, home: 's-1' },
+    ]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // El administrador lo muestra y lleva a su rango. (Después de ir a un rango, la cuadrícula toma el foco en el
+    // siguiente cuadro de animación: se espera antes de volver a escribir en el cuadro de nombres.)
+    const grid = screen.getByRole('grid', { name: 'Cuadrícula de la hoja' });
+    const named = screen.getByRole('combobox', { name: 'Celda o rango' }); // ahora sugiere los nombres del libro
+    const goTo = async (text: string) => {
+      await user.clear(named);
+      await user.type(named, `${text}{Enter}`);
+      await waitFor(() => expect(grid).toHaveFocus());
+    };
+    await goTo('C5');
+    expect(named).toHaveValue('C5');
+    await openFormulas('Administrador de nombres');
+    dialog = screen.getByRole('dialog', { name: 'Administrador de nombres' });
+    expect(within(dialog).getByText("='Hoja 1'!$A$1:$A$3")).toBeInTheDocument();
+    expect(within(dialog).getByText('Del mes')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Ir a Ventas' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(grid).toHaveFocus());
+    expect(named).toHaveValue('A1:A3');
+    // En el cuadro de nombres, escribir el nombre (sin importar mayúsculas) también lleva ahí.
+    await goTo('C5');
+    expect(named).toHaveValue('C5');
+    await goTo('ventas');
+    expect(named).toHaveValue('A1:A3');
+    expect(bodies).toHaveLength(1); // ir a un nombre no cambia nada del libro
   });
 
   it('options that are not available yet are disabled and say so', async () => {

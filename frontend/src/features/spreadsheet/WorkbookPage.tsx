@@ -14,11 +14,13 @@ import { availableHandlers, type CommandContext } from './commands';
 import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
 import { ExportDialog, ImportDialog } from './FileDialogs';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
+import { NameManagerDialog } from './NameDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { a1, area, contains, key, parseRange, rectLabel, toList } from './model/a1';
 import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
+import { findName, isValidName, nameTarget, selectionRef, visibleNames } from './model/names';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import type { Cell, CellStyle, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import { useClipboard } from './useClipboard';
@@ -28,7 +30,7 @@ import { blockCount, useWorkbook } from './useWorkbook';
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'export' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'export' | 'names' | 'defineName' }
   | { kind: 'functions'; family?: string }
   | null;
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
@@ -123,6 +125,8 @@ function WorkbookPage({ id }: { id: string }) {
 
   const rect = useMemo(() => selRect(selection), [selection]);
   const active = selection.active;
+  // Nombres definidos que valen en esta hoja (sugerencias al escribir y lista del cuadro de nombres).
+  const names = useMemo(() => visibleNames(wb?.names ?? [], sheetId), [wb?.names, sheetId]);
   const getCell = useCallback((r: number, c: number) => cellOf(sheetId, r, c), [cellOf, sheetId]);
   const mergeAt = useCallback(
     (p: Pos): Rect | undefined => {
@@ -291,9 +295,27 @@ function WorkbookPage({ id }: { id: string }) {
     focusGrid();
   };
 
-  const selectRange = (text: string): boolean => {
+  /** «Ir a» y el cuadro de nombres: una dirección, un rango o un nombre definido. Con `define`, un nombre nuevo
+   * escrito en el cuadro de nombres se define para la selección (como en Excel). */
+  const selectRange = (text: string, define = false): boolean => {
+    const typed = text.trim();
+    const named = sheet && wb ? findName(wb.names, typed, sheet.id) : undefined;
+    if (named) {
+      const to = nameTarget(named, sheets);
+      if (!to || to.sheet.hidden) return false;
+      goToRange(to.sheet.id, toList(to.rect));
+      return true;
+    }
+    if (define && sheet && !readOnly && !typed.includes('!') && isValidName(typed) && !parseRange(typed, sheet.row_count, sheet.col_count)) {
+      const formula = selectionRef(sheet.name, rect);
+      void send([{ type: 'name_put', name: typed, formula, home: sheet.id }]).then(
+        (res) => res && notify(interpolate(s.nameDefined, { name: typed, ref: formula.slice(1) })),
+      );
+      focusGrid();
+      return true;
+    }
     let dest = sheet;
-    let ref = text.trim();
+    let ref = typed;
     const bang = ref.lastIndexOf('!');
     if (bang > 0) {
       const name = ref.slice(0, bang).replace(/^'(.*)'$/, '$1').toLowerCase();
@@ -672,7 +694,7 @@ function WorkbookPage({ id }: { id: string }) {
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
       {view.formulaBar && (
         <FormulaBar address={address} value={editing ? editing.value : activeCell?.i ?? ''} editing={!!editing} readOnly={blocked} fns={fns}
-          onAddress={selectRange}
+          onAddress={(text) => selectRange(text, true)} names={names}
           onFocusEdit={() => setEditing({ value: activeCell?.i ?? '', mode: 'edit', source: 'bar' })}
           onChange={(v) => setEditing({ value: v, mode: editing?.mode ?? 'edit', source: editing?.source ?? 'bar' })}
           onCommit={() => {
@@ -713,7 +735,7 @@ function WorkbookPage({ id }: { id: string }) {
           onAutoFit={(axis, index) => void autoFit(axis, index)} onContextMenu={(x, y, kind) => setMenu({ x, y, target: kind })}
           onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
           readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
-          showFormulas={view.showFormulas} fns={fns} lang={fnLang} />
+          showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null} />
@@ -743,6 +765,10 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'export' && (
         <ExportDialog workbookId={id} sheetId={sheet.id} beforeExport={() => wbs.saved()} onClose={closeDialog}
           onDone={(file) => { setDialog(null); notify(interpolate(s.exportDone, { file })); }} />
+      )}
+      {(dialog?.kind === 'names' || dialog?.kind === 'defineName') && (
+        <NameManagerDialog names={wb.names} sheets={sheets} sheetId={sheet.id} defaultRef={selectionRef(sheet.name, rect)} readOnly={readOnly}
+          startNew={dialog.kind === 'defineName'} save={wbs.sendChecked} onGo={(to, r) => goToRange(to, toList(r))} onClose={closeDialog} />
       )}
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'trace' && (
