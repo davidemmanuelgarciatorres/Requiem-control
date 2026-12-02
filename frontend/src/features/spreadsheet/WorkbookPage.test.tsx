@@ -182,6 +182,47 @@ describe('workbook page', () => {
     expect(bodies).toHaveLength(1); // ir a un nombre no cambia nada del libro
   });
 
+  it('imports a file into the open workbook at the selected cell and lets you undo it', async () => {
+    const sent: FormData[] = [];
+    const report: ImportReport = {
+      format: 'csv', sheets: [{ name: 'datos', cells: 4, formulas: 0, hidden: false }], warnings: [], details: { delimiter: ',', encoding: 'UTF-8' },
+      checked: 0, unverified: 0, mismatch_count: 0, mismatches: [],
+    };
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }),
+      'POST /api/workbooks/wb-1/import': (body) => {
+        sent.push(body as FormData);
+        const res: OpsResult & { report: ImportReport } = {
+          revision: 1, op_id: 1, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 2, c: 1, input: null, style: null }] }],
+          stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [],
+          cells: [{ sheet: 's-1', r: 2, c: 1, i: 'Producto', v: { t: 's', v: 'Producto' }, s: null }], report,
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    const box = await screen.findByRole('textbox', { name: 'Celda o rango' });
+    await user.clear(box);
+    await user.type(box, 'B3{Enter}');
+    await waitFor(() => expect(screen.getByRole('grid', { name: 'Cuadrícula de la hoja' })).toHaveFocus());
+    await user.click(screen.getByRole('button', { name: 'Datos' }));
+    await user.click(within(screen.getByRole('menu', { name: 'Datos' })).getByRole('menuitem', { name: 'Importar datos' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importar datos' });
+    await user.upload(within(dialog).getByLabelText('Archivo'), new File(['Producto,Monto\n'], 'datos.csv', { type: 'text/csv' }));
+    await user.click(within(dialog).getByRole('radio', { name: /En la celda seleccionada \(B3\)/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Importar' }));
+    expect(await within(dialog).findByText('Datos importados. Puedes deshacerlo con Deshacer.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Se importaron 1 hoja con 4 celdas y 0 fórmulas.')).toBeInTheDocument();
+    const form = sent[0]!;
+    expect([form.get('mode'), form.get('sheet'), form.get('r'), form.get('c'), form.get('base_revision')]).toEqual(['here', 's-1', '2', '1', '0']);
+    expect((form.get('file') as File).name).toBe('datos.csv');
+    await user.click(within(dialog).getAllByRole('button', { name: 'Cerrar' }).at(-1)!);
+    expect(await screen.findByText('Producto')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deshacer' })).toBeEnabled();
+  });
+
   it('options that are not available yet are disabled and say so', async () => {
     mockSignedIn({ 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) }, editor);
     const user = userEvent.setup();

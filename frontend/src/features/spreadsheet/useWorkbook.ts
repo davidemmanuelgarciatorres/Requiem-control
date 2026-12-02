@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../lib/api';
 import { sheetsApi } from './api';
 import { key } from './model/a1';
-import type { Cell, Op, OpsResult, Rect, SheetMeta, Workbook } from './model/types';
+import type { Cell, ImportIntoResult, ImportPlace, Op, OpsResult, Rect, SheetMeta, Workbook } from './model/types';
 
 /** Bloques de lectura: la hoja nunca se descarga completa, solo lo que se ve (y un poco alrededor). */
 export const BLOCK_ROWS = 100;
@@ -308,6 +308,31 @@ export function useWorkbook(id: string) {
     if (ops && ops.length) void send(ops, 'redo');
   }, [send]);
 
+  /** Importar un archivo a este libro: espera a que se guarde lo pendiente, bloquea la edición mientras llega y
+   * queda en «Deshacer» como cualquier cambio. El error vuelve a quien llama (el diálogo lo explica). */
+  const importInto = useCallback(
+    async (file: File, place: ImportPlace): Promise<ImportIntoResult> => {
+      while (queue.current.length > 0) await new Promise((r) => setTimeout(r, 100));
+      setShifting((n) => n + 1);
+      setSave('saving');
+      try {
+        const res = await sheetsApi.importInto(id, file, place, revision.current);
+        apply(res);
+        if (res.inverse.length) {
+          undoStack.current.push(res.inverse);
+          redoStack.current = [];
+          if (undoStack.current.length > 100) undoStack.current.shift();
+          syncStacks();
+        }
+        return res;
+      } finally {
+        setSave('saved');
+        setShifting((n) => n - 1);
+      }
+    },
+    [apply, id],
+  );
+
   const loadedCells = useCallback((sheet: string) => cells.current.get(sheet) ?? NO_CELLS, []);
   const pending = useCallback(() => queue.current.length, []);
   /** Espera a que se guarden los cambios pendientes (p. ej. antes de descargar). false si no se logra a tiempo. */
@@ -325,7 +350,7 @@ export function useWorkbook(id: string) {
   return {
     wb, setWb, error, sheets, version, epoch, save, lastError, loadError, notice, busy: shifting > 0,
     clearNotice: () => setNotice(null), clearError: () => setLastError(null),
-    ensure, isLoaded, getCell, send, sendChecked, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
+    ensure, isLoaded, getCell, send, sendChecked, importInto, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
     pending, saved, loadedCells,
   };
 }

@@ -16,16 +16,23 @@ function useErrorText() {
     e instanceof ApiError ? ((t.sheets.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e);
 }
 
-/** Importar un archivo a un libro nuevo y ver qué se conservó y qué no. */
-export function ImportDialog({ onOpen, onClose }: { onOpen: (result: ImportResult) => void; onClose: () => void }) {
+/** Importar un archivo a un libro nuevo (o, con `into`, al libro abierto) y ver qué se conservó y qué no. */
+export function ImportDialog({ onOpen, onClose, into }: {
+  onOpen?: (result: ImportResult) => void;
+  onClose: () => void;
+  /** Datos → Importar datos: al libro abierto, como hojas nuevas o en la celda seleccionada (`address`). */
+  into?: { address: string; run: (file: File, mode: 'sheets' | 'here') => Promise<ImportReport> };
+}) {
   const { t } = usePreferences();
   const s = t.sheets;
   const fileId = useId();
   const errorText = useErrorText();
   const [file, setFile] = useState<File | null>(null);
+  const [mode, setMode] = useState<'sheets' | 'here'>('sheets');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [report, setReport] = useState<ImportReport | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -33,7 +40,8 @@ export function ImportDialog({ onOpen, onClose }: { onOpen: (result: ImportResul
     setBusy(true);
     setError(null);
     try {
-      setResult(await sheetsApi.importFile(file));
+      if (into) setReport(await into.run(file, mode));
+      else setResult(await sheetsApi.importFile(file));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -41,24 +49,42 @@ export function ImportDialog({ onOpen, onClose }: { onOpen: (result: ImportResul
     }
   };
 
+  const done = result?.report ?? report;
   return (
-    <Modal title={s.importTitle} onClose={onClose}>
-      {result ? (
+    <Modal title={into ? s.importDataTitle : s.importTitle} onClose={onClose}>
+      {done ? (
         <>
-          <ImportSummary report={result.report} />
+          {into && <p className="rc-field__hint" role="status">{s.importedInto}</p>}
+          <ImportSummary report={done} />
           <div className="rc-row">
-            <button type="button" className="rc-btn rc-btn--primary rc-btn--sm" onClick={() => onOpen(result)}>{s.openImported}</button>
-            <button type="button" className="rc-btn rc-btn--ghost rc-btn--sm" onClick={onClose}>{s.close}</button>
+            {result && onOpen && (
+              <button type="button" className="rc-btn rc-btn--primary rc-btn--sm" onClick={() => onOpen(result)}>{s.openImported}</button>
+            )}
+            <button type="button" className={`rc-btn ${into ? 'rc-btn--primary' : 'rc-btn--ghost'} rc-btn--sm`} onClick={onClose}>{s.close}</button>
           </div>
         </>
       ) : (
         <form className="rc-form" onSubmit={(e) => void submit(e)} aria-busy={busy}>
-          <p className="rc-field__hint">{s.importHint}</p>
+          <p className="rc-field__hint">{into ? s.importDataHint : s.importHint}</p>
           <label className="rc-field" htmlFor={fileId}>
             <span className="rc-field__label">{s.importFile}</span>
             <input id={fileId} className="rc-input" type="file" accept={IMPORT_ACCEPT} disabled={busy}
               onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null); }} />
           </label>
+          {into && (
+            <fieldset className="rc-sheet-choices">
+              <legend className="rc-field__label">{s.importWhere}</legend>
+              {([['sheets', s.importAsSheets, s.importAsSheetsHint], ['here', interpolate(s.importHere, { ref: into.address }), s.importHereHint]] as const).map(([value, label, hint]) => (
+                <label key={value} className={`rc-sheet-choice${mode === value ? ' is-on' : ''}`}>
+                  <input type="radio" name="import-place" value={value} checked={mode === value} disabled={busy} onChange={() => setMode(value)} />
+                  <span>
+                    <b>{label}</b>
+                    <span className="rc-list__meta">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           {error && <p className="rc-form__error" role="alert">{error}</p>}
           {busy && <p className="rc-field__hint" role="status">{s.importing}</p>}
           <div className="rc-row">

@@ -7,7 +7,7 @@ aislado por organización (RLS) y cada cambio se registra en el historial del li
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -77,6 +77,39 @@ def import_workbook(
     if len(content) > limit:
         raise ApiError(422, "import.too_large", "El archivo supera el tamaño máximo.", {"limit_bytes": limit})
     return files.import_file(db, ctx.require_org().id, ctx.user.id, file.filename or "libro", content)
+
+
+@router.post("/{workbook_id}/import")
+def import_into_workbook(
+    workbook_id: UUID,
+    file: UploadFile = File(...),
+    mode: Literal["sheets", "here"] = Form("sheets"),
+    sheet: UUID | None = Form(None),
+    r: int = Form(0, ge=0),
+    c: int = Form(0, ge=0),
+    base_revision: int | None = Form(None, ge=0),
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Importa un archivo al libro abierto: como hojas nuevas después de `sheet`, o en la hoja `sheet` a partir de la
+    celda (`r`, `c`). Devuelve lo mismo que un lote de operaciones (con su inversa para deshacer) más el informe."""
+    wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
+    limit = get_settings().max_upload_bytes
+    content = file.file.read(limit + 1)
+    if len(content) > limit:
+        raise ApiError(422, "import.too_large", "El archivo supera el tamaño máximo.", {"limit_bytes": limit})
+    return files.import_into(
+        db,
+        wb,
+        ctx.user.id,
+        file.filename or "archivo",
+        content,
+        mode=mode,
+        sheet_id=sheet,
+        row=r,
+        col=c,
+        base_revision=base_revision,
+    )
 
 
 @router.get("/functions")

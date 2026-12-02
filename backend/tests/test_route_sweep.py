@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from app.main import UPLOAD_PATHS
+from app.main import is_upload_path
 
 PUBLIC = {
     ("GET", "/api/health"),
@@ -51,7 +51,7 @@ def test_every_private_route_requires_a_session(app, client):
         r = client.http.request(method, fill(path, "00000000-0000-0000-0000-000000000000"), json={})
         # Las subidas validan primero el tipo de contenido (415): también rechazan sin revelar nada.
         # Las rutas de subida rechazan antes un cuerpo que no es multipart (415): tampoco hacen nada sin sesión.
-        assert r.status_code in (401, 403) or (r.status_code == 415 and path in UPLOAD_PATHS), (
+        assert r.status_code in (401, 403) or (r.status_code == 415 and is_upload_path(fill(path, "x"))), (
             method,
             path,
             r.status_code,

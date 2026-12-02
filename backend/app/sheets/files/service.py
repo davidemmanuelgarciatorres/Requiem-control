@@ -33,10 +33,12 @@ from app.sheets.files import (
     xlsx_write,
     xml2003,
 )
+from app.sheets.files.formulas import convert_decimal
 from app.sheets.files.model import MAX_LIST, BookData, SheetData
 from app.sheets.files.table import SheetTable
-from app.sheets.ops import MAX_NAMES, Applier, check_name, qualify
-from app.sheets.refs import a1
+from app.sheets.files.xlsx_read import input_for
+from app.sheets.ops import MAX_CAPTURE, MAX_NAMES, Applier, CellState, RestoreCells, check_name, qualify
+from app.sheets.refs import MAX_COLS, MAX_ROWS, a1
 
 MAX_EXPORT_CELLS = 1_000_000  # celdas con contenido por exportación a XLSX u ODS
 MAX_DELIMITED_FIELDS = 5_000_000  # filas × columnas de una hoja exportada a CSV/TSV
@@ -132,7 +134,7 @@ def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
         n.formula = rw.rewrite(n.formula, ".", fn)
 
 
-def _import_names(book: BookData, rows: list[WorkbookSheet]) -> list[dict[str, Any]]:
+def _import_names(book: BookData, rows: list[WorkbookSheet], decimal: str = ".") -> list[dict[str, Any]]:
     """Nombres definidos del archivo, validados como los que se crean en REQUIEM (los que no cumplen se informan)."""
     out: list[dict[str, Any]] = []
     seen: set[tuple[str | None, str]] = set()
@@ -140,7 +142,7 @@ def _import_names(book: BookData, rows: list[WorkbookSheet]) -> list[dict[str, A
         scope = rows[n.sheet] if n.sheet is not None and 0 <= n.sheet < len(rows) else None
         try:
             name = check_name(n.name)
-            formula = qualify(n.formula, ".", (scope or rows[0]).name)
+            formula = qualify(n.formula, decimal, (scope or rows[0]).name)
         except ApiError:
             book.report.warn("defined_names", item=n.name[:40])
             continue
@@ -259,6 +261,131 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             **check,
         },
     }
+
+
+def import_into(
+    db: Session,
+    wb: Workbook,
+    user_id: uuid.UUID,
+    filename: str,
+    content: bytes,
+    *,
+    mode: str,
+    sheet_id: uuid.UUID | None,
+    row: int,
+    col: int,
+    base_revision: int | None,
+) -> dict[str, Any]:
+    """Importa un archivo al libro abierto (`wb` bloqueado): como hojas nuevas después de la actual (`mode="sheets"`) o
+    la primera hoja del archivo a partir de una celda (`mode="here"`, como pegar). Es un cambio más del libro: queda
+    en el historial y «Deshacer» lo quita. Cuenta como una importación del plan."""
+    entitlements.ensure_tool_available(db, wb.organization_id, "imports")
+    book = read_file(content, filename)
+    settings = {**books.DEFAULT_SETTINGS, **(wb.settings or {})}
+    _retarget(book, settings)
+    stale = base_revision is not None and base_revision < wb.revision
+    applier = Applier(db, wb)
+    live = applier.live()
+    new_ids: list[uuid.UUID] = []
+    check: dict[str, Any] = {"checked": 0, "unverified": 0, "mismatch_count": 0, "mismatches": []}
+    if mode == "sheets":
+        renamed: dict[str, str] = {}
+        taken = {s.name.casefold() for s in live}
+        for s, safe in zip(book.sheets, safe_sheet_names([s.name for s in book.sheets]), strict=True):
+            final, n = safe, 1
+            while final.casefold() in taken:
+                n += 1
+                final = f"{safe[: 100 - len(f' ({n})')]} ({n})"
+            taken.add(final.casefold())
+            if final != s.name:
+                renamed.setdefault(s.name.casefold(), final)
+                s.name = final
+        if renamed:
+            _follow_renamed_sheets(book, renamed)
+        anchor = next((i for i, s in enumerate(live) if s.id == sheet_id), len(live) - 1)
+        rows = [applier.import_sheet(s, anchor + 1 + k) for k, s in enumerate(book.sheets)]
+        new_ids = [r.id for r in rows]
+        for name in applier.add_names(_import_names(book, rows, str(settings["decimal"]))):
+            book.report.warn("defined_names", item=name[:40])
+    else:
+        target = next((s for s in live if s.id == sheet_id), None)
+        if target is None:
+            raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+        source = next((s for s in book.sheets if not s.hidden), book.sheets[0])
+        book.report.warn("other_sheets", n=len(book.sheets) - 1)
+        if source.merges:
+            book.report.warn("merges_here", n=len(source.merges))
+        decimal = str(settings["decimal"])
+        states: list[CellState] = []
+        for (r, c), (raw, _value, style) in sorted(source.cells.items()):
+            if r + row >= MAX_ROWS or c + col >= MAX_COLS:
+                raise ApiError(422, "sheet.too_big", "El archivo no cabe a partir de esa celda.")
+            if raw is not None and is_formula(raw):  # como pegar: las referencias relativas se desplazan
+                raw = rw.rewrite(raw, decimal, rw.shift(row, col))
+            states.append(CellState(r=r + row, c=c + col, input=raw, style=style))
+        if len(states) > MAX_CAPTURE:
+            raise ApiError(
+                422, "import.too_many_cells", "Es demasiado para importarlo en una celda.", {"limit": MAX_CAPTURE}
+            )
+        if not states:
+            raise ApiError(422, "import.empty", "El archivo no tiene datos.")
+        applier.apply(RestoreCells(type="restore_cells", sheet=target.id, cells=states))
+        check["unverified"] = sum(len(s.cached) for s in book.sheets[:1])
+    applier.recalculate()
+    applier.check_limits()
+    if mode == "sheets":
+        check = _compare(db, [applier.sheets[i] for i in new_ids], book.sheets)
+    entitlements.record_use(db, wb.organization_id, "imports")
+    audit.record(
+        db,
+        "workbook.import",
+        organization_id=wb.organization_id,
+        user_id=user_id,
+        target_type="workbook",
+        target_id=wb.id,
+        details={
+            "into": True,
+            "mode": mode,
+            "format": book.report.format,
+            "sheets": len(book.sheets) if mode == "sheets" else 1,
+            "cells": sum(len(s.cells) for s in book.sheets) if mode == "sheets" else len(book.sheets[0].cells),
+            "warnings": [w["code"] for w in book.report.out()],
+        },
+    )
+    summary = {"type": "import", "file": filename[:200], "mode": mode}
+    result = books.commit(
+        db, wb, user_id, applier, kind="import", ops=[summary], stale=stale, skip_cells=frozenset(new_ids)
+    )
+    sheets = book.sheets if mode == "sheets" else book.sheets[:1]
+    return {
+        **result,
+        "report": {
+            "format": book.report.format,
+            "sheets": [
+                {"name": s.name, "cells": len(s.cells), "formulas": len(s.cached), "hidden": s.hidden} for s in sheets
+            ],
+            "warnings": book.report.out(),
+            "details": book.report.details,
+            **check,
+        },
+    }
+
+
+def _retarget(book: BookData, settings: dict[str, Any]) -> None:
+    """Las entradas del archivo, escritas como en el libro destino: su separador decimal (también en las fórmulas) y su
+    orden de día y mes. El valor de cada celda no cambia."""
+    src, dst = str(book.settings.get("decimal", ".")), str(settings.get("decimal", "."))
+    dmy = bool(settings.get("dmy", True))
+    if src == dst and dmy:
+        return
+    for s in book.sheets:
+        for key, (raw, value, style) in list(s.cells.items()):
+            if raw is not None and is_formula(raw):
+                s.cells[key] = (convert_decimal(raw, src, dst), value, style)
+            elif value is not None:
+                s.cells[key] = (input_for(value, (style or {}).get("nf"), dst, dmy), value, style)
+    for n in book.names:
+        n.formula = convert_decimal(n.formula, src, dst)
 
 
 def _same(ours: dict[str, Any] | None, theirs: dict[str, Any]) -> bool:

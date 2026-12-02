@@ -19,7 +19,7 @@ export type CommandContext = {
   go: (path: string) => void;
   newWindow: () => void;
   ask: (label: string, initial: string, onOk: (value: string) => void) => void;
-  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'export' | 'names' | 'defineName') => void;
+  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'importInto' | 'export' | 'names' | 'defineName') => void;
   /** «Descargar» con un formato ya elegido (p. ej. Desarrollador → Exportar XML). */
   exportAs: (format: ExportFormat) => void;
   notify: (message: string) => void;
@@ -78,6 +78,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     export: () => ctx.dialog('export'),
     download: () => ctx.dialog('export'),
     xmlImport: () => ctx.dialog('import'),
+    getData: () => ctx.dialog('importInto'),
+    importData: () => ctx.dialog('importInto'),
     xmlExport: () => ctx.exportAs('xml'),
     nameManager: () => ctx.dialog('names'),
     defineName: () => ctx.dialog('defineName'),

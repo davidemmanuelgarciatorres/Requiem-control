@@ -1,6 +1,9 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
 import type { FunctionInfo } from './model/formula';
-import type { Cell, CellError, ExportFormat, HistoryEntry, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings, WorkbookSummary } from './model/types';
+import type {
+  Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
+  WorkbookSummary,
+} from './model/types';
 
 const base = '/workbooks';
 
@@ -23,6 +26,10 @@ export const sheetsApi = {
   trace: (id: string, sheet: string, r: number, c: number) => api<TraceResult>(`${base}/${id}/sheets/${sheet}/trace?r=${r}&c=${c}`),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
   importFile: (file: File) => uploadFile<ImportResult>(`${base}/import`, file),
+  importInto: (id: string, file: File, place: ImportPlace, baseRevision: number) =>
+    uploadFile<ImportIntoResult>(`${base}/${id}/import`, file, {
+      mode: place.mode, sheet: place.sheet, r: String(place.r), c: String(place.c), base_revision: String(baseRevision),
+    }),
   exportFile: (id: string, format: ExportFormat, sheet?: string) =>
     downloadFile(`${base}/${id}/export?format=${format}${sheet ? `&sheet=${sheet}` : ''}`),
 };

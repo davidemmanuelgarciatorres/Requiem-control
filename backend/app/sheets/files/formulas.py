@@ -53,6 +53,21 @@ def from_excel(formula: str) -> str:
     return normalize("".join(parts), ".")
 
 
+def convert_decimal(formula: str, src: str, dst: str) -> str:
+    """Fórmula escrita con un separador decimal (`src`) → la del libro destino: números y separador de argumentos."""
+    if src == dst or not is_formula(formula):
+        return formula
+    parts = ["="]
+    for t in tokenize(formula[1:], src):
+        if t.kind == "num":
+            parts.append(t.text.replace(src, dst))
+        elif t.kind == "sep":
+            parts.append(";" if dst == "," else ",")
+        else:
+            parts.append(t.text)
+    return "".join(parts)
+
+
 def excel_sheet_names(names: list[str]) -> dict[str, str]:
     """Nombre de cada hoja en el archivo. Excel admite hasta 31 caracteres (REQUIEM, 100), sin apóstrofo al inicio
     ni al final y nunca «History»; los nombres deben seguir siendo únicos sin distinguir mayúsculas."""

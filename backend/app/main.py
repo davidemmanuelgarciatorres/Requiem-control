@@ -1,6 +1,7 @@
 """Punto de entrada de la API: `uvicorn app.main:app`."""
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
@@ -46,6 +47,11 @@ UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 # Únicas rutas que reciben archivos (multipart); todo lo demás que cambia datos solo acepta JSON.
 UPLOAD_PATHS = ("/api/datasets/uploads", "/api/me/floaters", "/api/workbooks/import")
+UPLOAD_PATTERNS = (re.compile(r"^/api/workbooks/[^/]+/import$"),)  # importar a un libro abierto
+
+
+def is_upload_path(path: str) -> bool:
+    return path in UPLOAD_PATHS or any(p.match(path) for p in UPLOAD_PATTERNS)
 
 
 def _error(status: int, code: str, message: str, extra: dict[str, object] | None = None) -> JSONResponse:
@@ -95,7 +101,7 @@ def create_app() -> FastAPI:
             length = int(request.headers.get("content-length") or 0)
             ctype = request.headers.get("content-type", "")
             # Solo la subida de archivos acepta multipart; todo lo demás, solo JSON.
-            is_upload = request.method == "POST" and request.url.path in UPLOAD_PATHS
+            is_upload = request.method == "POST" and is_upload_path(request.url.path)
             if is_upload:
                 if not ctype.startswith("multipart/form-data"):
                     return _error(415, "request.unsupported_media_type", "Se requiere multipart/form-data.")

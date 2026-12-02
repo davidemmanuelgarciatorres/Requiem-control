@@ -374,6 +374,52 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('import data into the open workbook: as a new sheet or at the selected cell, and undo', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'mío');
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    const csv = test.info().outputPath('ventas.csv');
+    await writeFile(csv, 'Producto,Monto\nMartillo,1200.5\nTaladro,300\n');
+    const importData = async (where: RegExp) => {
+      await menu(page, 'Datos').click();
+      await page.getByRole('menuitem', { name: 'Importar datos' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Importar datos' });
+      await dialog.getByLabel('Archivo', { exact: true }).setInputFiles(csv);
+      await dialog.getByRole('radio', { name: where }).check();
+      await dialog.getByRole('button', { name: 'Importar' }).click();
+      await expect(dialog.getByText('Datos importados. Puedes deshacerlo con Deshacer.')).toBeVisible();
+      await expect(dialog.getByText('Se importaron 1 hoja con 6 celdas y 0 fórmulas.')).toBeVisible();
+      const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+      expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+      await dialog.getByRole('button', { name: 'Cerrar' }).last().click();
+      await expect(dialog).toHaveCount(0);
+    };
+
+    // Como hoja nueva: aparece después de la actual y queda abierta.
+    await importData(/Como hojas nuevas/);
+    await expect(page.getByRole('tab', { name: 'ventas' })).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, 'B2')).toHaveText('1200.5');
+    await page.keyboard.press('Control+z');
+    await expect(page.getByRole('tab', { name: 'ventas' })).toHaveCount(0);
+    await expect(cell(page, 'A1')).toHaveText('mío');
+
+    // En la celda seleccionada, como si se pegara.
+    await goTo(page, 'C3');
+    await importData(/En la celda seleccionada \(C3\)/);
+    await expect(cell(page, 'C3')).toHaveText('Producto');
+    await expect(cell(page, 'D4')).toHaveText('1200.5');
+    await goTo(page, 'D5');
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'C3')).toHaveText('');
+    await expect(cell(page, 'A1')).toHaveText('mío');
+    expect(errors).toEqual([]);
+  });
+
   test('defined names: define from the menu and the name box, suggest, rename everywhere, undo, delete and keep after reloading', async ({ page }) => {
     test.setTimeout(120_000);
     const errors: string[] = [];

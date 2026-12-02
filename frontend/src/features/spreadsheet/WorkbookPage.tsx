@@ -30,7 +30,7 @@ import { blockCount, useWorkbook } from './useWorkbook';
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'names' | 'defineName' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'importInto' | 'names' | 'defineName' }
   | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
   | null;
@@ -767,6 +767,16 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'export' && (
         <ExportDialog workbookId={id} sheetId={sheet.id} initialFormat={dialog.format} beforeExport={() => wbs.saved()} onClose={closeDialog}
           onDone={(file) => { setDialog(null); notify(interpolate(s.exportDone, { file })); }} />
+      )}
+      {dialog?.kind === 'importInto' && (
+        <ImportDialog onClose={closeDialog} into={{
+          address: a1(rect.r0, rect.c0),
+          run: async (file, mode) => {
+            const res = await wbs.importInto(file, { mode, sheet: sheet.id, r: rect.r0, c: rect.c0 });
+            if (mode === 'sheets' && res.new_sheet) setCur({ sheet: res.new_sheet, sel: single({ r: 0, c: 0 }) });
+            return res.report;
+          },
+        }} />
       )}
       {(dialog?.kind === 'names' || dialog?.kind === 'defineName') && (
         <NameManagerDialog names={wb.names} sheets={sheets} sheetId={sheet.id} defaultRef={selectionRef(sheet.name, rect)} readOnly={readOnly}

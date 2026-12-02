@@ -398,3 +398,124 @@ def test_every_format_respects_permissions_and_limits(client, make_client, monke
 
     monkeypatch.setattr(files, "MAX_DELIMITED_FIELDS", 10)
     assert export(client, wb["id"], "sql", s1, status=422).json()["error"]["code"] == "export.too_large"
+
+
+# ---- importar al libro abierto (Datos → Obtener datos / Importar datos) ----------------------------------------
+
+
+def import_into(client, wb, filename, content, status=200, **fields):
+    headers = {"X-CSRF-Token": client.csrf} if client.csrf else {}
+    data = {k: str(v) for k, v in fields.items()}
+    r = client.http.post(
+        f"/api/workbooks/{wb['id']}/import", files={"file": (filename, content)}, data=data, headers=headers
+    )
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def book_meta(client, wb):
+    return client.get(f"/api/workbooks/{wb['id']}").json()
+
+
+def test_import_file_as_new_sheets_of_the_open_workbook_with_undo(client):
+    client.register("ana@example.com")
+    source, _s1, _s2 = names_book(client)  # «Hoja 1» y «Hoja 2», nombres del libro y de hoja
+    xlsx = export(client, source["id"]).content
+    wb, s1 = new_book(client, "Destino")
+    s9 = apply(client, wb, {"type": "sheet_add", "name": "Al final"})["new_sheet"]
+    apply(client, wb, put(s1, (0, 0, "mío")), {"type": "name_put", "name": "Tasa", "formula": "=0.5"})
+    before = book_meta(client, wb)
+    out = import_into(client, wb, "Nombres.xlsx", xlsx, mode="sheets", sheet=s1, base_revision=before["revision"])
+    # Las hojas del archivo entran después de la actual, con nombre único; sus fórmulas siguen a sus hojas.
+    names = [s["name"] for s in sorted(out["sheets"], key=lambda s: s["position"])]
+    assert names == ["Hoja 1", "Hoja 1 (2)", "Hoja 2", "Al final"]
+    new1 = next(s["id"] for s in out["sheets"] if s["name"] == "Hoja 1 (2)")
+    new2 = next(s["id"] for s in out["sheets"] if s["name"] == "Hoja 2")
+    assert out["new_sheet"] == new1 and set(out["refetch"]) >= {new1, new2} and out["stale"] is False
+    assert not any(c["sheet"] in (new1, new2) for c in out["cells"])  # se leen completas, no van en la respuesta
+    assert cells(client, wb, new2)[(1, 0)]["v"] == {"t": "n", "v": 10}  # nombre de su propia hoja
+    # Nombres: los del archivo se agregan; «Tasa» ya existía en el libro y se conserva la de aquí (se avisa).
+    got = {(n["name"], n["scope"]) for n in book_meta(client, wb)["names"]}
+    assert got == {("Tasa", None), ("Ventas", None), ("Doble", None), ("Local", new2)}
+    assert warning(out["report"], "defined_names")["items"] == ["Tasa"]
+    tasa = next(n for n in book_meta(client, wb)["names"] if n["name"] == "Tasa")
+    assert tasa["formula"] == "=0.5" and cells(client, wb, new1)[(4, 0)]["v"] == {"t": "n", "v": pytest.approx(90)}
+    report = out["report"]
+    assert [s["name"] for s in report["sheets"]] == ["Hoja 1 (2)", "Hoja 2"] and report["checked"] == 3
+    assert report["mismatch_count"] == 1  # con la Tasa del libro (0.5) el resultado ya no es el del archivo
+    history = client.get(f"/api/workbooks/{wb['id']}/history").json()
+    assert history[0]["kind"] == "import"
+    # Deshacer quita las hojas y los nombres; rehacer los devuelve completos.
+    undo = apply(client, wb, *out["inverse"], kind="undo")
+    meta = book_meta(client, wb)
+    assert [s["name"] for s in meta["sheets"]] == ["Hoja 1", "Al final"] and meta["names"] == before["names"]
+    apply(client, wb, *undo["inverse"], kind="redo")
+    meta = book_meta(client, wb)
+    assert [s["name"] for s in meta["sheets"]] == ["Hoja 1", "Hoja 1 (2)", "Hoja 2", "Al final"]
+    assert cells(client, wb, new2)[(1, 0)]["v"] == {"t": "n", "v": 10}
+    assert s9 in {s["id"] for s in meta["sheets"]}
+    # Cuenta como importación del plan.
+    assert client.get("/api/organizations/current/subscription").json()["tools"]["imports"]["used"] == 1
+
+
+def test_import_at_the_selected_cell_like_pasting(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client, "Destino")
+    apply(client, wb, put(s1, (5, 2, "antes"), (9, 9, "=D7+1")))
+    csv = b"Producto,Monto\nMartillo,1200.5\n,=B2*2\n"
+    out = import_into(client, wb, "datos.csv", csv, mode="here", sheet=s1, r=5, c=2)
+    c = cells(client, wb, s1)
+    assert c[(5, 2)]["v"] == {"t": "s", "v": "Producto"} and c[(6, 3)]["v"] == {"t": "n", "v": 1200.5}
+    assert c[(7, 3)]["i"] == "=D7*2" and c[(7, 3)]["v"] == {"t": "n", "v": 2401}  # B2 → D7, como al pegar
+    assert c[(9, 9)]["v"] == {"t": "n", "v": 1201.5}  # lo que ya leía esas celdas se recalcula
+    assert any((x["r"], x["c"]) == (9, 9) for x in out["cells"])
+    apply(client, wb, *out["inverse"], kind="undo")
+    c = cells(client, wb, s1)
+    assert c[(5, 2)]["v"] == {"t": "s", "v": "antes"} and (6, 3) not in c and c[(9, 9)]["v"] == {"t": "n", "v": 1}
+
+
+def test_import_into_a_comma_decimal_workbook(client):
+    client.register("ana@example.com")
+    src, s = new_book(client, "Origen")
+    apply(client, src, put(s, (0, 0, "1200.5"), (0, 1, "=A1*1.5"), (1, 0, "30/11/2026")))
+    xlsx = export(client, src["id"]).content
+    wb, s1 = new_book(client, "Coma")
+    client.send("PATCH", f"/api/workbooks/{wb['id']}", json={"settings": {"decimal": ",", "locale": "es-ES"}})
+    import_into(client, wb, "Origen.xlsx", xlsx, mode="here", sheet=s1, r=0, c=0)
+    c = cells(client, wb, s1)
+    assert c[(0, 0)]["i"] == "1200,5" and c[(0, 0)]["v"] == {"t": "n", "v": 1200.5}
+    assert c[(0, 1)]["i"] == "=A1*1,5" and c[(0, 1)]["v"] == {"t": "n", "v": 1800.75}
+    assert c[(1, 0)]["i"] == "30/11/2026"
+
+
+def test_import_into_checks_permissions_place_and_plan(client, make_client, owner_engine):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client, "Destino")
+    csv = b"a,b\n1,2\n"
+    viewer = make_client()
+    viewer.register("vero@example.com")
+    client.send("POST", "/api/organizations/current/members", json={"email": "vero@example.com", "role": "viewer"})
+    org = client.get("/api/auth/me").json()["active_organization"]["id"]
+    viewer.send("POST", "/api/auth/switch-organization", json={"organization_id": org})
+    assert import_into(viewer, wb, "a.csv", csv, status=403, mode="sheets")["error"]["code"] == "auth.forbidden"
+    stranger = make_client()
+    stranger.register("otra@example.com")
+    assert import_into(stranger, wb, "a.csv", csv, status=404, mode="sheets")["error"]["code"] == "workbook.not_found"
+    bogus = "00000000-0000-0000-0000-000000000000"
+    assert import_into(client, wb, "a.csv", csv, status=404, mode="here", sheet=bogus)["error"]["code"] == (
+        "sheet.not_found"
+    )
+    far = import_into(client, wb, "a.csv", csv, status=422, mode="here", sheet=s1, r=1_048_575, c=0)
+    assert far["error"]["code"] == "sheet.too_big"
+    assert import_into(client, wb, "a.csv", csv, status=422, mode="otro")["error"]["code"] == "request.invalid"
+    # Una edición de otra persona mientras tanto: la respuesta pide volver a leer todo.
+    rev = book_meta(client, wb)["revision"]
+    apply(client, wb, put(s1, (0, 0, "otro cambio")))
+    stale = import_into(client, wb, "a.csv", csv, mode="sheets", sheet=s1, base_revision=rev)
+    assert stale["stale"] is True and set(stale["refetch"]) == {s["id"] for s in stale["sheets"]}
+    limit = client.get("/api/organizations/current/subscription").json()["tools"]["imports"]["limit"]
+    from tests.test_plans_and_ranks import fill_usage
+
+    fill_usage(owner_engine, client, "imports", limit)
+    err = import_into(client, wb, "a.csv", csv, status=402, mode="sheets")["error"]
+    assert err["code"] == "plan.limit_reached" and err["tool"] == "imports"

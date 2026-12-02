@@ -1069,6 +1069,59 @@ class Applier:
         self._copy_sheet_names(source, copy)
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
 
+    def import_sheet(self, data: Any, position: int) -> WorkbookSheet:
+        """Una hoja leída de un archivo (`files.model.SheetData`, ya con las entradas del libro) como hoja nueva, con su
+        formato, tamaños, ocultas, combinadas e inmovilizado. Deshacer la elimina (y rehacer la recupera completa)."""
+        live = self.live()
+        if len(live) >= MAX_SHEETS:
+            raise _limit("sheet.too_many", "El libro llegó al máximo de hojas.", limit=MAX_SHEETS)
+        sheet = WorkbookSheet(
+            id=uuid.uuid4(),
+            workbook_id=self.wb.id,
+            organization_id=self.wb.organization_id,
+            position=0,
+            name=self._unique_name(check_sheet_name(data.name)),
+            color=data.color,
+            hidden=data.hidden,
+            row_count=data.row_count,
+            col_count=data.col_count,
+            frozen_rows=data.frozen_rows,
+            frozen_cols=data.frozen_cols,
+            col_widths=data.col_widths,
+            row_heights=data.row_heights,
+            hidden_rows=data.hidden_rows,
+            hidden_cols=data.hidden_cols,
+            merges=data.merges,
+        )
+        self.db.add(sheet)
+        self.db.flush()
+        self.sheets[sheet.id] = sheet
+        position = min(max(position, 0), len(live))
+        self._renumber([*live[:position], sheet, *live[position:]])
+        states = [{"r": r, "c": c, "input": i, "value": v, "style": st} for (r, c), (i, v, st) in data.cells.items()]
+        if states:
+            self._write(sheet, states)
+        self.refetch.add(sheet.id)
+        self.recalc.reindex.add(sheet.id)
+        if self.new_sheet is None:
+            self.new_sheet = sheet.id
+        self.inverse[0:0] = [{"type": "sheet_delete", "sheet": str(sheet.id)}]
+        return sheet
+
+    def add_names(self, items: list[dict[str, Any]]) -> list[str]:
+        """Agrega nombres ya validados (de un archivo importado). Los que chocan con uno existente del mismo ámbito no
+        se agregan y se devuelven. Deshacer deja los nombres como estaban."""
+        before = [dict(x) for x in self.wb.names or []]
+        taken = {_name_key(x) for x in before}
+        added = [x for x in items if _name_key(x) not in taken]
+        skipped = [str(x["name"]) for x in items if _name_key(x) in taken]
+        if added:
+            if len(before) + len(added) > MAX_NAMES:
+                raise _limit("name.too_many", "El libro llegó al máximo de nombres.", limit=MAX_NAMES)
+            self._set_names(before + added, {str(x["name"]) for x in added})
+            self.inverse[0:0] = [{"type": "names_restore", "names": before}]
+        return skipped
+
     def _copy_sheet_names(self, source: WorkbookSheet, copy: WorkbookSheet) -> None:
         """Como Excel: la copia de una hoja tiene sus propios nombres de hoja, que apuntan a la copia."""
         names = [dict(x) for x in self.wb.names or []]

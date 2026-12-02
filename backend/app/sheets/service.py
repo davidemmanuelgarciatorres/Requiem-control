@@ -301,6 +301,30 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
             "sheets": [sheet_out(s) for s in applier.live()],
             "names": list(wb.names or []),
         }
+    return commit(
+        db,
+        wb,
+        user_id,
+        applier,
+        kind=body.kind if body.kind != "edit" else batch_kind(body.ops),
+        ops=[op.model_dump(mode="json", exclude_unset=True) | {"type": op.type} for op in body.ops],
+        stale=stale,
+    )
+
+
+def commit(
+    db: Session,
+    wb: Workbook,
+    user_id: uuid.UUID,
+    applier: Applier,
+    *,
+    kind: str,
+    ops: list[dict[str, Any]],
+    stale: bool,
+    skip_cells: frozenset[uuid.UUID] = frozenset(),
+) -> dict[str, Any]:
+    """Sube la revisión, guarda el lote en el historial (con su inversa) y arma la respuesta. `skip_cells`: hojas que
+    el navegador vuelve a leer completas (p. ej. hojas importadas), sin mandar sus celdas en la respuesta."""
     wb.revision += 1
     wb.updated_at, wb.updated_by = _now(), user_id
     record = WorkbookOp(
@@ -308,8 +332,8 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
         organization_id=wb.organization_id,
         revision=wb.revision,
         user_id=user_id,
-        kind=body.kind if body.kind != "edit" else batch_kind(body.ops),
-        ops=[op.model_dump(mode="json", exclude_unset=True) | {"type": op.type} for op in body.ops],
+        kind=kind,
+        ops=ops,
         inverse=applier.inverse,
     )
     db.add(record)
@@ -325,6 +349,7 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
         "cells": [
             {"sheet": str(sheet_id), "r": r, "c": c, "i": st["input"], "v": st["value"], "s": st["style"]}
             for (sheet_id, r, c), st in applier.changed.items()
+            if sheet_id not in skip_cells
         ],
         "sheets": sheets,
         "names": list(wb.names or []),

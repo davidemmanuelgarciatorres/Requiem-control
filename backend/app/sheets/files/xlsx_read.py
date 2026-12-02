@@ -519,25 +519,26 @@ def _is_date_format(code: str | None) -> bool:
     return any(kind == "date" for kind, _ in numfmt.tokenize(numfmt.split_sections(code)[0]))
 
 
-def input_for(value: dict[str, Any], nf: str | None) -> str | None:
-    """Lo que se ve al editar la celda: una fecha se escribe como fecha (no como su número de serie)."""
+def input_for(value: dict[str, Any], nf: str | None, decimal: str = ".", dmy: bool = True) -> str | None:
+    """Lo que se ve al editar la celda: una fecha se escribe como fecha (no como su número de serie), con el separador
+    decimal y el orden de día y mes del libro."""
     if value["t"] == "n" and _is_date_format(nf):
-        text = _date_text(float(value["v"]))
+        text = _date_text(float(value["v"]), dmy)
         if text is not None:
-            parsed = values.parse_input(text, decimal=".", dmy=True)
+            parsed = values.parse_input(text, decimal=decimal, dmy=dmy)
             got = parsed.value
             if got is not None and got.get("t") == "n" and math.isclose(got["v"], value["v"], abs_tol=1e-9):
                 return text
-    return values.value_to_input(value, decimal=".", dmy=True)
+    return values.value_to_input(value, decimal=decimal, dmy=dmy)
 
 
-def _date_text(serial: float) -> str | None:
+def _date_text(serial: float, dmy: bool = True) -> str | None:
     try:
         if serial < 1:
             h, m, s = xl.time_parts(serial)
             return f"{h:02d}:{m:02d}:{s:02d}"
         y, mo, d = xl.serial_ymd(serial)
-        text = f"{d:02d}/{mo:02d}/{y:04d}"
+        text = f"{d:02d}/{mo:02d}/{y:04d}" if dmy else f"{mo:02d}/{d:02d}/{y:04d}"
         if serial - math.floor(serial) > 1e-9:
             h, m, s = xl.time_parts(serial)
             text += f" {h:02d}:{m:02d}" + (f":{s:02d}" if s else "")

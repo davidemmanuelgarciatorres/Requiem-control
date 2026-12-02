@@ -73,3 +73,6 @@ export type ImportReport = {
   mismatches: { sheet: string; cell: string; formula: string; file: string; requiem: string }[];
 };
 export type ImportResult = { workbook: Workbook; report: ImportReport };
+/** Importar al libro abierto: un lote más (con su inversa para deshacer) y el informe. */
+export type ImportIntoResult = OpsResult & { report: ImportReport };
+export type ImportPlace = { mode: 'sheets' | 'here'; sheet: string; r: number; c: number };
