@@ -1,5 +1,7 @@
-import { toList } from './model/a1';
+import { interpolate } from '../../lib/format';
+import { a1, rectLabel, toList } from './model/a1';
 import { changeDecimals } from './model/numfmt';
+import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
 import type { Pos } from './Grid';
 
@@ -19,7 +21,11 @@ export type CommandContext = {
   go: (path: string) => void;
   newWindow: () => void;
   ask: (label: string, initial: string, onOk: (value: string) => void) => void;
-  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'importInto' | 'export' | 'names' | 'defineName') => void;
+  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'importInto' | 'export' | 'names' | 'defineName' | 'print') => void;
+  /** Diseño de página → Configurar página, abierto en una sección. */
+  pageSetup: (section: 'page' | 'margins' | 'headerFooter' | 'sheet') => void;
+  /** Vista normal o con los saltos de página dibujados en la hoja. */
+  pageView: (mode: 'normal' | 'pageBreak') => void;
   /** «Descargar» con un formato ya elegido (p. ej. Desarrollador → Exportar XML). */
   exportAs: (format: ExportFormat) => void;
   notify: (message: string) => void;
@@ -38,7 +44,7 @@ export type CommandContext = {
   trace: () => void;
   errorCheck: () => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
-  t: { goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string };
+  t: { goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string };
 };
 
 const sizePrompt = (ctx: CommandContext, axis: 'row' | 'col') => {
@@ -77,6 +83,37 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     import: () => ctx.dialog('import'),
     export: () => ctx.dialog('export'),
     download: () => ctx.dialog('export'),
+    print: () => ctx.dialog('print'),
+    printPreview: () => ctx.dialog('print'),
+    printView: () => ctx.dialog('print'),
+    margins: () => ctx.pageSetup('margins'),
+    pageOrientation: () => ctx.pageSetup('page'),
+    paperSize: () => ctx.pageSetup('page'),
+    scale: () => ctx.pageSetup('page'),
+    fitToPage: () => ctx.pageSetup('page'),
+    header: () => ctx.pageSetup('headerFooter'),
+    footer: () => ctx.pageSetup('headerFooter'),
+    // Como Excel: «Área de impresión» usa la selección; «Saltos de página» empieza una página en la celda activa.
+    printArea: () => {
+      const setup = { ...fullSetup(sheet.page_setup), print_area: toList(rect) };
+      void ctx.send([{ type: 'page_setup', sheet: s, setup }]).then((res) => {
+        if (res) ctx.notify(interpolate(ctx.t.printAreaSet, { ref: rectLabel(rect, sheet.row_count, sheet.col_count) }));
+      });
+    },
+    pageBreaks: () => {
+      if (active.r === 0 && active.c === 0) {
+        ctx.notify(ctx.t.pageBreakHint);
+        return;
+      }
+      const cur = fullSetup(sheet.page_setup);
+      const add = (list: number[], at: number) => (at > 0 ? [...new Set([...list, at])].sort((x, y) => x - y) : list);
+      const setup = { ...cur, row_breaks: add(cur.row_breaks, active.r), col_breaks: add(cur.col_breaks, active.c) };
+      void ctx.send([{ type: 'page_setup', sheet: s, setup }]).then((res) => {
+        if (res) ctx.notify(interpolate(ctx.t.pageBreakAdded, { ref: a1(active.r, active.c) }));
+      });
+    },
+    normalView: () => ctx.pageView('normal'),
+    pageBreakPreview: () => ctx.pageView('pageBreak'),
     xmlImport: () => ctx.dialog('import'),
     getData: () => ctx.dialog('importInto'),
     importData: () => ctx.dialog('importInto'),

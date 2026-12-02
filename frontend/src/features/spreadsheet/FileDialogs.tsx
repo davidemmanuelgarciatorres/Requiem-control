@@ -155,17 +155,19 @@ export function ImportSummary({ report }: { report: ImportReport }) {
 }
 
 /** Descargar el libro completo (XLSX, ODS, XML 2003) o la hoja actual (CSV, TSV, TXT, JSON, HTML o SQL). */
-export function ExportDialog({ workbookId, sheetId, initialFormat = 'xlsx', beforeExport, onDone, onClose }: {
+export function ExportDialog({ workbookId, sheetId, initialFormat = 'xlsx', beforeExport, onDone, onClose, onPdf }: {
   workbookId: string; sheetId: string; initialFormat?: ExportFormat; beforeExport: () => Promise<boolean>;
   onDone: (filename: string) => void; onClose: () => void;
+  /** PDF: lo hace el navegador desde Imprimir (se abre la vista previa). */
+  onPdf?: () => void;
 }) {
   const { t } = usePreferences();
   const s = t.sheets;
   const errorText = useErrorText();
-  const [format, setFormat] = useState<ExportFormat>(initialFormat);
+  const [format, setFormat] = useState<ExportFormat | 'pdf'>(initialFormat);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const groups: { legend: string; options: { value: ExportFormat; label: string; hint: string }[] }[] = [
+  const groups: { legend: string; options: { value: ExportFormat | 'pdf'; label: string; hint: string }[] }[] = [
     {
       legend: s.exportBook,
       options: [
@@ -183,6 +185,7 @@ export function ExportDialog({ workbookId, sheetId, initialFormat = 'xlsx', befo
         { value: 'json', label: s.exportJson, hint: s.exportJsonHint },
         { value: 'html', label: s.exportHtml, hint: s.exportHtmlHint },
         { value: 'sql', label: s.exportSql, hint: s.exportSqlHint },
+        ...(onPdf ? [{ value: 'pdf' as const, label: s.exportPdf, hint: s.exportPdfHint }] : []),
       ],
     },
   ];
@@ -190,6 +193,10 @@ export function ExportDialog({ workbookId, sheetId, initialFormat = 'xlsx', befo
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (format === 'pdf') {
+      onPdf?.();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {

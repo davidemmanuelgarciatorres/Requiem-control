@@ -1,3 +1,5 @@
+import type { PageSetup } from './print';
+
 /** Tipos de REQUIEM Spreadsheet (coinciden con la API /api/workbooks). Filas y columnas empiezan en 0. */
 
 export type CellValue = { t: 'n'; v: number } | { t: 's'; v: string } | { t: 'b'; v: boolean } | { t: 'e'; v: string };
@@ -19,6 +21,8 @@ export type SheetMeta = {
   row_count: number; col_count: number; frozen_rows: number; frozen_cols: number;
   col_widths: Record<string, number>; row_heights: Record<string, number>;
   hidden_rows: [number, number][]; hidden_cols: [number, number][]; merges: [number, number, number, number][];
+  /** Diseño de página (solo lo distinto a lo predeterminado; ver model/print.ts). */
+  page_setup?: Partial<PageSetup>;
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */

@@ -5,7 +5,7 @@
  */
 
 /** Última fase terminada del plan de REQUIEM Spreadsheet. */
-export const CURRENT_PHASE = 2;
+export const CURRENT_PHASE = 3;
 
 export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'ai', 'format', 'tools', 'extensions', 'help'] as const;
 export type MenuId = (typeof MENU_IDS)[number];
@@ -102,7 +102,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 };
 
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
-export const READY_EARLY: ReadonlySet<string> = new Set(['import', 'export', 'download', 'nameManager', 'defineName', 'xmlImport', 'xmlExport', 'getData', 'importData']);
+export const READY_EARLY: ReadonlySet<string> = new Set<string>();
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);
 

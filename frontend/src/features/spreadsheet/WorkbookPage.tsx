@@ -15,12 +15,14 @@ import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDial
 import { ExportDialog, ImportDialog } from './FileDialogs';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { NameManagerDialog } from './NameDialogs';
+import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { a1, area, contains, key, parseRange, rectLabel, toList } from './model/a1';
 import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, selectionRef, visibleNames } from './model/names';
+import { fullSetup, paginate, printRange, sizesOf } from './model/print';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import type { Cell, CellStyle, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import { useClipboard } from './useClipboard';
@@ -30,7 +32,8 @@ import { blockCount, useWorkbook } from './useWorkbook';
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'importInto' | 'names' | 'defineName' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'importInto' | 'names' | 'defineName' | 'print' }
+  | { kind: 'pageSetup'; section?: 'page' | 'margins' | 'headerFooter' | 'sheet' }
   | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
   | null;
@@ -89,7 +92,7 @@ function WorkbookPage({ id }: { id: string }) {
   const [saved, setSaved] = useState<Record<string, Selection>>({});
   const [editing, setEditing] = useState<Editing>(null);
   const [zoom, setZoom] = useState(1);
-  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false });
+  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false, pageBreaks: false });
   const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' } | null>(null);
@@ -126,6 +129,32 @@ function WorkbookPage({ id }: { id: string }) {
 
   const rect = useMemo(() => selRect(selection), [selection]);
   const active = selection.active;
+  // Vista de saltos de página: el área que se imprime y dónde empieza cada página (como en Excel).
+  const [usedRange, setUsedRange] = useState<[number, number] | null>(null);
+  const revisionNow = wb?.revision;
+  useEffect(() => {
+    if (!view.pageBreaks || !sheetId) return;
+    let alive = true;
+    sheetsApi.cells(id, sheetId, { r0: 0, c0: 0, r1: 0, c1: 0 }).then((res) => alive && setUsedRange(res.used), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [view.pageBreaks, id, sheetId, revisionNow]);
+  const pageLines = useMemo(() => {
+    if (!view.pageBreaks || !sheet) return null;
+    const setup = fullSetup(sheet.page_setup);
+    const area = printRange(setup, usedRange);
+    if (!area) return null;
+    const { width, height } = sizesOf(sheet, { col: 100, row: DEFAULT_ROW_HEIGHT });
+    const { pages } = paginate(setup, area, width, height);
+    return {
+      area,
+      rows: [...new Set(pages.map((p) => p.rows[0]))].filter((r) => r > area.r0),
+      cols: [...new Set(pages.map((p) => p.cols[0]))].filter((c) => c > area.c0),
+      manualRows: setup.row_breaks,
+      manualCols: setup.col_breaks,
+    };
+  }, [view.pageBreaks, sheet, usedRange]);
   // Nombres definidos que valen en esta hoja (sugerencias al escribir y lista del cuadro de nombres).
   const names = useMemo(() => visibleNames(wb?.names ?? [], sheetId), [wb?.names, sheetId]);
   const getCell = useCallback((r: number, c: number) => cellOf(sheetId, r, c), [cellOf, sheetId]);
@@ -511,7 +540,12 @@ function WorkbookPage({ id }: { id: string }) {
     trace: () => setDialog({ kind: 'trace' }),
     errorCheck: () => setDialog({ kind: 'errors' }),
     calc,
-    t: { goToPrompt: s.goToPrompt, rowHeightPrompt: s.rowHeightPrompt, colWidthPrompt: s.colWidthPrompt, invalidRef: s.invalidRef },
+    pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
+    pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
+    t: {
+      goToPrompt: s.goToPrompt, rowHeightPrompt: s.rowHeightPrompt, colWidthPrompt: s.colWidthPrompt, invalidRef: s.invalidRef,
+      printAreaSet: s.printAreaSet, pageBreakAdded: s.pageBreakAdded, pageBreakHint: s.pageBreakHint,
+    },
   } : null;
 
   const raw: Record<string, () => void> = ctx ? { ...availableHandlers(ctx), undo: wbs.undo, redo: wbs.redo } : {};
@@ -737,7 +771,7 @@ function WorkbookPage({ id }: { id: string }) {
           onAutoFit={(axis, index) => void autoFit(axis, index)} onContextMenu={(x, y, kind) => setMenu({ x, y, target: kind })}
           onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
           readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
-          showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} />
+          showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null} />
@@ -766,7 +800,15 @@ function WorkbookPage({ id }: { id: string }) {
       )}
       {dialog?.kind === 'export' && (
         <ExportDialog workbookId={id} sheetId={sheet.id} initialFormat={dialog.format} beforeExport={() => wbs.saved()} onClose={closeDialog}
+          onPdf={() => setDialog({ kind: 'print' })}
           onDone={(file) => { setDialog(null); notify(interpolate(s.exportDone, { file })); }} />
+      )}
+      {dialog?.kind === 'print' && (
+        <PrintPreviewDialog workbookId={id} book={wb.name} sheet={sheet} settings={wb.settings} ensure={ensure} getCell={cellOf}
+          canSetup={!readOnly} onSetup={() => setDialog({ kind: 'pageSetup' })} onClose={closeDialog} />
+      )}
+      {dialog?.kind === 'pageSetup' && (
+        <PageSetupDialog sheet={sheet} rect={rect} section={dialog.section} save={wbs.sendChecked} onClose={closeDialog} />
       )}
       {dialog?.kind === 'importInto' && (
         <ImportDialog onClose={closeDialog} into={{

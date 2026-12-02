@@ -248,6 +248,28 @@ como en Excel. Se guardan con el libro (`workbooks.names`, JSON: nombre, ámbito
 | Archivos | `files/` | XLSX: nombres del libro y de hoja (`localSheetId`) con comentario. ODS: `table:named-range` y `table:named-expression` del libro y de hoja (también las expresiones que LibreOffice guarda sin `of:=`). Los ocultos o con vínculos a otros libros se informan y no se importan |
 | Interfaz | `NameDialogs.tsx`, `model/names.ts` | Administrador de nombres (buscar, ir al rango, editar, eliminar con confirmación) y «Definir nombre» con la selección como «Se refiere a»; el cuadro de nombres lleva a un nombre y, como en Excel, **escribir un nombre nuevo ahí lo define para la selección**; las sugerencias al escribir una fórmula incluyen los nombres; «Rastrear precedentes» muestra los rangos a los que se llega por un nombre |
 
+### 2.8 Configuración de página e impresión (Fase 3, migración `0022_spreadsheet_page_setup`)
+
+Cada hoja guarda su **Diseño de página** (`workbook_sheets.page_setup`, solo lo distinto a lo predeterminado;
+`app/sheets/page.py`): orientación, papel (Carta, Oficio, Tabloide, A3, A4, A5), márgenes en pulgadas (en la pantalla,
+en cm), escala o «ajustar a N páginas de ancho por M de alto», área de impresión, filas y columnas que se repiten,
+encabezado y pie (izquierda, centro, derecha) con los códigos de Excel (`&P` página, `&N` total, `&D` fecha, `&T` hora,
+`&A` hoja, `&F` libro), líneas de cuadrícula, encabezados de filas y columnas, centrado y saltos de página manuales.
+
+- Es una operación más (`page_setup`) con deshacer, que queda en el historial («Diseño de página»). Insertar o eliminar
+  filas y columnas mueve el área, los títulos y los saltos como Excel; duplicar la hoja copia la configuración.
+- Viaja en XLSX en ambos sentidos (Excel y LibreOffice la usan al imprimir; LibreOffice la conserva al guardar).
+- **Imprimir y PDF los hace el navegador**, sin servicios externos: `model/print.ts` reparte el área (o de A1 a la
+  última celda con datos) en páginas como Excel (hacia abajo y luego a la derecha, con la escala o el ajuste, los
+  títulos repetidos y los saltos manuales); `PrintDialogs.tsx` muestra la vista previa con las páginas reales y, al
+  imprimir, entrega al navegador solo esas páginas en su tamaño real (`@page` con el papel elegido). «Guardar como PDF»
+  del navegador produce el PDF; Exportar → PDF abre esta misma vista previa.
+- Menús: Archivo → Imprimir / Vista previa; Diseño de página → Márgenes, Orientación, Tamaño, Escala, Ajustar a
+  página (abren «Configurar página»), Área de impresión (la selección, como Excel) y Saltos de página (empieza una
+  página en la celda activa); Insertar → Encabezado / Pie de página; Vista → Normal, Vista de impresión (la vista
+  previa) y Vista previa de saltos de página (dibuja en la hoja el área y dónde empieza cada página; los saltos
+  manuales con línea continua).
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -262,7 +284,8 @@ como en Excel. Se guardan con el libro (`workbooks.names`, JSON: nombre, ámbito
 | Fórmulas | ✅ cálculo en el servidor, 190 funciones, recálculo incremental, referencias relativas/absolutas/mixtas y entre hojas, errores de Excel, modo manual |
 | Ayuda al escribir fórmulas | ✅ sugerencias, sintaxis, F4, insertar función, autosuma, mostrar fórmulas, comprobar errores; 🟡 precedentes/dependientes como lista (sin flechas) |
 | Nombres definidos | ✅ del libro y de hoja, Administrador de nombres, «Definir nombre», cuadro de nombres, sugerencias, ajuste al cambiar la estructura, renombrar en las fórmulas, XLSX y ODS |
-| Importar y exportar | ✅ XLSX (y XLSM sin macros), ODS, CSV, TSV · 🔧 otros formatos e impresión |
+| Importar y exportar | ✅ XLSX (y XLSM sin macros), XLS (valores y formato), ODS, XML de Excel 2003, HTML, CSV, TSV, TXT, JSON, SQL; a un libro nuevo o al libro abierto |
+| Impresión | ✅ configuración de página, vista previa, saltos de página, imprimir y PDF desde el navegador (XLSX conserva la configuración) |
 | Guardado | ✅ automático por cambio, con estado visible (Guardado / Guardando / Sin conexión / Error) |
 | Recuperación | ✅ deshacer/rehacer, papelera de libros, hojas eliminadas recuperables con deshacer, reintento sin conexión |
 | Historial | ✅ lista de cambios por revisión (versiones restaurables: Fase 11) |
@@ -275,7 +298,7 @@ parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del pl
 externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡 2 · 🔧 14 · ⏳ 151
+Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 141 · 🟡 2 · 🔧 61 · ⏳ 90
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
@@ -291,8 +314,8 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Archivo | Descargar | ✅ Implementada | mismo diálogo que «Exportar»: pytest + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Compartir | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Archivo | Publicar | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Archivo | Imprimir | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Archivo | Vista previa de impresión | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Archivo | Imprimir | ✅ Implementada | e2e (escritorio y teléfono): vista previa con las páginas reales e impresión con el PDF real del navegador (2 páginas), axe + unitaria (paginación) |
+| Archivo | Vista previa de impresión | ✅ Implementada | mismo diálogo que «Imprimir»: e2e (escritorio y teléfono) + unitaria (comando y paginación) |
 | Archivo | Información | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Historial de cambios | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Versiones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -315,8 +338,8 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Inicio | Subrayado | ✅ Implementada | pytest + unitaria |
 | Inicio | Doble subrayado | ✅ Implementada | pytest + unitaria |
 | Inicio | Tachado | ✅ Implementada | pytest + unitaria |
-| Inicio | Subíndice | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Superíndice | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Inicio | Subíndice | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Superíndice | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Alinear a la izquierda | ✅ Implementada | pytest + unitaria |
 | Inicio | Centrar | ✅ Implementada | pytest + unitaria |
 | Inicio | Alinear a la derecha | ✅ Implementada | pytest + unitaria |
@@ -324,23 +347,23 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Inicio | Alinear en medio | ✅ Implementada | pytest + unitaria |
 | Inicio | Alinear abajo | ✅ Implementada | pytest + unitaria |
 | Inicio | Ajustar texto | ✅ Implementada | pytest + unitaria |
-| Inicio | Orientación del texto | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Reducir hasta ajustar | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Inicio | Orientación del texto | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Reducir hasta ajustar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Aumentar sangría | ✅ Implementada | pytest + unitaria |
 | Inicio | Disminuir sangría | ✅ Implementada | pytest + unitaria |
 | Inicio | Combinar celdas | ✅ Implementada | pytest + unitaria |
 | Inicio | Separar celdas | ✅ Implementada | pytest + unitaria |
 | Inicio | Aumentar decimales | ✅ Implementada | pytest + unitaria |
 | Inicio | Disminuir decimales | ✅ Implementada | pytest + unitaria |
-| Inicio | Estilos de celda | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Formato condicional | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Dar formato como tabla | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Insertar celdas | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Inicio | Estilos de celda | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Formato condicional | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Dar formato como tabla | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Insertar celdas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Insertar fila arriba | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Inicio | Insertar fila abajo | ✅ Implementada | pytest + unitaria |
 | Inicio | Insertar columna a la izquierda | ✅ Implementada | pytest + unitaria |
 | Inicio | Insertar columna a la derecha | ✅ Implementada | pytest + unitaria |
-| Inicio | Eliminar celdas | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Inicio | Eliminar celdas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Eliminar filas | ✅ Implementada | pytest + unitaria |
 | Inicio | Eliminar columnas | ✅ Implementada | pytest + unitaria |
 | Inicio | Alto de fila… | ✅ Implementada | pytest + unitaria |
@@ -351,65 +374,65 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Inicio | Mostrar columnas | ✅ Implementada | pytest + unitaria |
 | Inicio | Autosuma | ✅ Implementada | e2e (escritorio y teléfono) (una celda: propone el rango de números de arriba o de la izquierda) + unitaria (con un rango: una SUMA debajo de cada columna) |
 | Inicio | Relleno rápido | ⏳ Pendiente · Fase 5 (Datos) | — |
-| Inicio | Buscar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Reemplazar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Ordenar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Filtrar | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Inicio | Buscar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Reemplazar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Ordenar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Filtrar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Rellenar hacia abajo | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
 | Inicio | Rellenar hacia la derecha | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
 | Inicio | Ir a… | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
-| Inicio | Ir a especial | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Inicio | Seleccionar objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Inicio | Ir a especial | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Seleccionar objetos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Borrar todo | ✅ Implementada | pytest + unitaria |
 | Inicio | Borrar contenido | ✅ Implementada | pytest + unitaria |
 | Inicio | Borrar formato | ✅ Implementada | pytest + unitaria |
 | Insertar | Nueva hoja | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Insertar | Insertar fila arriba | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Insertar | Insertar columna a la izquierda | ✅ Implementada | pytest + unitaria |
-| Insertar | Tabla | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Tabla dinámica | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Gráfico | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Gráfico dinámico | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Imagen | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Imagen en celda | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Imagen sobre celdas | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Formas | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Íconos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Dibujo | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Diagrama | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Cuadro de texto | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Hipervínculo | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Insertar | Tabla | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Tabla dinámica | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Gráfico | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Gráfico dinámico | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Imagen | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Imagen en celda | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Imagen sobre celdas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Formas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Íconos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Dibujo | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Diagrama | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Cuadro de texto | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Hipervínculo | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Insertar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Insertar | Nota | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Insertar | Casilla de verificación | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Lista desplegable | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Insertar | Casilla de verificación | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Lista desplegable | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Insertar | Función | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
 | Insertar | Función con nombre | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Insertar | Formulario | ⏳ Pendiente · Fase 10 (Automatización) | — |
-| Insertar | Símbolo | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Ecuación | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Insertar | Encabezado | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Insertar | Pie de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Insertar | Símbolo | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Ecuación | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Encabezado | ✅ Implementada | «Configurar página» → Encabezado y pie, con códigos de página, total, fecha, hora, hoja y libro: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) (pie «Página X de Y») |
+| Insertar | Pie de página | ✅ Implementada | «Configurar página» → Encabezado y pie: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) |
 | Insertar | Chips inteligentes | ⏳ Pendiente · Fase 8 (Bases de datos) | — |
 | Insertar | Elementos interactivos | ⏳ Pendiente · Fase 10 (Automatización) | — |
-| Diseño de página | Temas | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Colores | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Fuentes | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Efectos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Márgenes | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Orientación de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Tamaño de papel | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Área de impresión | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Saltos de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Escala | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Ajustar a página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Diseño de página | Fondo | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Diseño de página | Temas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Colores | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Fuentes | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Efectos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Márgenes | ✅ Implementada | «Configurar página» → Márgenes (normales, anchos, estrechos o a la medida, centrado): pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria |
+| Diseño de página | Orientación de página | ✅ Implementada | pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) (horizontal) |
+| Diseño de página | Tamaño de papel | ✅ Implementada | Carta, Oficio, Tabloide, A3, A4, A5: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria |
+| Diseño de página | Área de impresión | ✅ Implementada | la selección, como Excel (con deshacer): pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) |
+| Diseño de página | Saltos de página | ✅ Implementada | empieza una página en la celda activa: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) (salto manual en la vista de saltos) |
+| Diseño de página | Escala | ✅ Implementada | porcentaje de escala: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria (escala en la paginación) |
+| Diseño de página | Ajustar a página | ✅ Implementada | ajustar a N páginas de ancho por M de alto (solo reduce): pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria (ajuste en la paginación) |
+| Diseño de página | Fondo | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Diseño de página | Líneas de cuadrícula | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Diseño de página | Encabezados de filas y columnas | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
-| Diseño de página | Alinear objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Agrupar objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Desagrupar objetos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Diseño de página | Panel de selección | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Diseño de página | Alinear objetos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Agrupar objetos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Desagrupar objetos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Diseño de página | Panel de selección | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Fórmulas | Insertar función | ✅ Implementada | e2e (escritorio y teléfono): buscar, ver la sintaxis e insertar + unitaria |
 | Fórmulas | Biblioteca de funciones | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
 | Fórmulas | Usadas recientemente | ✅ Implementada | unitaria (comando). Las recientes se recuerdan en este navegador. |
@@ -430,10 +453,10 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Fórmulas | Referencia mixta | ✅ Implementada | unitaria (comando y `setAllRefs`); F4 al escribir tiene e2e |
 | Fórmulas | Rastrear precedentes | 🟡 Parcial | e2e (escritorio y teléfono) + pytest. Lista de precedentes y dependientes con botón «Ir»; todavía no dibuja flechas sobre la hoja como Excel. |
 | Fórmulas | Rastrear dependientes | 🟡 Parcial | pytest + unitaria (comando); mismo diálogo que «Rastrear precedentes» (e2e). Sin flechas sobre la hoja. |
-| Fórmulas | Evaluar fórmula | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Fórmulas | Evaluar fórmula | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Fórmulas | Comprobar errores | ✅ Implementada | e2e (escritorio y teléfono) + pytest (explica cada error y lleva a la celda) |
 | Fórmulas | Mostrar fórmulas | ✅ Implementada | e2e (escritorio y teléfono) + unitaria |
-| Fórmulas | Ventana de inspección | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Fórmulas | Ventana de inspección | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Fórmulas | Calcular ahora | ✅ Implementada | pytest (recálculo completo) + unitaria (comando). Atajo F9. |
 | Fórmulas | Calcular hoja | ✅ Implementada | pytest + unitaria (comando). Recalcula el libro completo (en Excel, solo la hoja activa): el resultado de la hoja es el mismo. |
 | Fórmulas | Cálculo automático | ✅ Implementada | pytest + unitaria (comando) |
@@ -442,21 +465,21 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Datos | Importar datos | ✅ Implementada | pytest (como hojas nuevas con nombres y fórmulas que siguen a sus hojas, o en la celda seleccionada como pegar; deshacer y rehacer; coma decimal; permisos y plan) + unitaria + e2e (escritorio y teléfono) (con deshacer y axe) |
 | Datos | Transformar datos | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Actualizar conexiones | ⏳ Pendiente · Fase 5 (Datos) | — |
-| Datos | Ordenar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Filtrar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Filtro avanzado | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Vistas de filtro | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Segmentaciones | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Validación de datos | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Lista desplegable | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Datos | Ordenar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Filtrar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Filtro avanzado | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Vistas de filtro | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Segmentaciones | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Validación de datos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Lista desplegable | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Datos | Quitar duplicados | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Recortar espacios | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Dividir texto en columnas | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Texto en columnas | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Consolidar | ⏳ Pendiente · Fase 5 (Datos) | — |
-| Datos | Agrupar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Desagrupar | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Datos | Subtotales | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Datos | Agrupar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Desagrupar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Subtotales | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Datos | Relaciones | ⏳ Pendiente · Fase 8 (Bases de datos) | — |
 | Datos | Administrar conexiones | ⏳ Pendiente · Fase 8 (Bases de datos) | — |
 | Datos | Consultas | ⏳ Pendiente · Fase 8 (Bases de datos) | — |
@@ -471,7 +494,7 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Revisar | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
 | Revisar | Diccionario | ⏳ Pendiente · Fase 6 (IA) | — |
 | Revisar | Sinónimos | ⏳ Pendiente · Fase 6 (IA) | — |
-| Revisar | Comprobar accesibilidad | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Revisar | Comprobar accesibilidad | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Revisar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Respuestas | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Menciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -482,10 +505,10 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Revisar | Permisos | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Historial de cambios | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Revisar | Inspeccionar documento | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Vista | Vista normal | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Vista | Vista de impresión | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Vista | Vista previa de saltos de página | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Vista | Vistas personalizadas | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Vista | Vista normal | ✅ Implementada | quita las líneas de página: unitaria (comando) + e2e (escritorio y teléfono) |
+| Vista | Vista de impresión | ✅ Implementada | abre la vista previa de impresión (las páginas tal como se imprimen): unitaria (comando); el diálogo tiene e2e |
+| Vista | Vista previa de saltos de página | ✅ Implementada | dibuja el área de impresión y dónde empieza cada página (manuales con línea continua): unitaria + e2e (escritorio y teléfono) |
+| Vista | Vistas personalizadas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Vista | Acercar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Alejar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Zoom al 100 % | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
@@ -501,7 +524,7 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Vista | Inmovilizar fila superior | ✅ Implementada | pytest + unitaria |
 | Vista | Inmovilizar primera columna | ✅ Implementada | pytest + unitaria |
 | Vista | Movilizar paneles | ✅ Implementada | pytest + unitaria |
-| Vista | Dividir ventana | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Vista | Dividir ventana | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Vista | Abrir en otra ventana | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Organizar ventanas | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Automatizar | Crear macro | ⏳ Pendiente · Fase 10 (Automatización) | — |
@@ -545,7 +568,7 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | IA | Generar informe con IA | ⏳ Pendiente · Fase 6 (IA) | — |
 | IA | Explicar con IA | ⏳ Pendiente · Fase 6 (IA) | — |
 | IA | Cambios hechos por IA | ⏳ Pendiente · Fase 6 (IA) | — |
-| Formato | Temas | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Formato | Temas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Formato | Formato de número | ✅ Implementada | pytest + unitaria |
 | Formato | Negrita | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Formato | Cursiva | ✅ Implementada | pytest + unitaria |
@@ -555,16 +578,16 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 127 · 🟡
 | Formato | Centrar | ✅ Implementada | pytest + unitaria |
 | Formato | Alinear a la derecha | ✅ Implementada | pytest + unitaria |
 | Formato | Ajustar texto | ✅ Implementada | pytest + unitaria |
-| Formato | Orientación del texto | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Formato | Orientación del texto | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Formato | Combinar celdas | ✅ Implementada | pytest + unitaria |
 | Formato | Separar celdas | ✅ Implementada | pytest + unitaria |
-| Formato | Formato condicional | ⏳ Pendiente · Fase 4 (Análisis) | — |
-| Formato | Colores alternos | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Formato | Formato condicional | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Formato | Colores alternos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Formato | Borrar formato | ✅ Implementada | pytest + unitaria |
 | Herramientas | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
 | Herramientas | Notificaciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Herramientas | Proteger hoja | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Herramientas | Comprobar accesibilidad | ⏳ Pendiente · Fase 4 (Análisis) | — |
+| Herramientas | Comprobar accesibilidad | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Herramientas | Configuración regional y de cálculo | ✅ Implementada | pytest (configuración regional, modo de cálculo manual y «Calcular ahora») + unitaria (comando) |
 | Extensiones | Complementos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Extensiones | Ejecutar macro | ⏳ Pendiente · Fase 10 (Automatización) | — |
@@ -618,17 +641,27 @@ Parciales:
 | pytest | `backend/tests/test_spreadsheet_files.py` (21) | **Nombres:** del libro y de hoja con comentario hacia XLSX y ODS y de vuelta; LibreOffice los calcula igual y los conserva; un ODS de LibreOffice con nombres se importa; ocultos e internos de Excel. **ODS:** OpenFormula y formatos numéricos en ambos sentidos, exportar y reimportar idéntico (formatos, combinadas, tamaños, ocultas, inmovilizado, color de pestaña), LibreOffice en ambos sentidos con los 359 casos de funciones, macros de Basic, archivo cifrado y un millón de filas repetidas sin expandir. **XLSX/CSV/TSV:** traducción de fórmulas y nombres de hoja; archivos manipulados (nombres de hoja repetidos o largos, combinadas encimadas); importar XLSX con valores, fechas, fórmulas, formatos, colores del tema, combinadas, tamaños, ocultas, inmovilizado y todo lo que no se importa en el informe; XLSM sin macros; archivos rechazados sin dejar nada a medias; límite del plan y permisos; exportar XLSX (fórmulas, resultados guardados, formatos) y reimportarlo idéntico; resultado alterado en el archivo detectado; CSV/TSV (coma decimal, Windows-1252, protección contra inyección); límites; **LibreOffice** abre y recalcula igual, y los casos de funciones coinciden salvo diferencias documentadas |
 | pytest | `backend/tests/test_spreadsheet_names.py` (6) | Nombres en el evaluador (rangos, constantes, anidados, ciclos, ámbito); crear, cambiar, renombrar (también en las fórmulas) y eliminar con deshacer/rehacer exactos y recálculo de quien los usa; reglas y errores (inválido, ocupado, inexistente, lote rechazado completo); el nombre de la hoja gana al del libro; insertar/eliminar filas, renombrar y eliminar hojas, cortar y pegar con deshacer; duplicar libro; precedentes a través de un nombre |
 | pytest | `backend/tests/test_spreadsheet_formats.py` (25) | **Importar datos al libro abierto:** como hojas nuevas (después de la actual, nombres únicos que las fórmulas siguen, nombres definidos que chocan se avisan, deshacer y rehacer completos, historial, plan) y en la celda seleccionada (como pegar, con lo que ya leía esas celdas recalculado y deshacer exacto); libro con coma decimal; permisos, hoja inexistente, fuera de la hoja, modo inválido, edición en paralelo (se vuelve a leer todo) y límite del plan. **Formatos:** | Notación F1C1 en ambos sentidos (10 casos y referencias fuera de la hoja); JSON con tipos y TXT; **SQL ejecutado en SQLite y en PostgreSQL** (tipos por columna, comillas y punto y coma en el texto, errores como NULL); HTML escapado (un `<script>` escrito en una celda queda como texto) con formato, combinadas y tamaños; XML de Excel 2003 exportado y reimportado igual, con nombres, y **LibreOffice lo abre y calcula igual**; XML 2003 de otro sistema (estilos con herencia, formatos con nombre, fechas, lógicos, errores, combinadas, columnas repetidas, hoja oculta, inmovilizado, nombres) también como `.xls`; página web con tablas (colspan/rowspan, `<th>`, estilos en línea, script ignorado, tabla anidada, una fórmula que llega como texto) también como `.xls`; texto separado por tabuladores como `.xls`; `.xls` dañado; **`.xls` de Excel 97-2003 escrito por LibreOffice** (valores, fechas, formatos, bordes, combinadas, ocultas, nombres); permisos y límites |
+| pytest | `backend/tests/test_spreadsheet_page.py` (4) | Configuración de página como operación con deshacer e historial; errores (área fuera de la hoja, márgenes sin espacio, valores inválidos, Observador); insertar/eliminar filas y columnas mueve área, títulos y saltos con deshacer exacto; duplicar copia la configuración; ida y vuelta por XLSX y **LibreOffice la conserva** |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
-| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Importar datos en la celda seleccionada (lo que se envía y «Deshacer» activo); reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Importar datos:** un CSV como hoja nueva y en la celda seleccionada, con deshacer y axe. **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `model/print.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Paginación como Excel (papel y orientación, columnas ocultas, ajustar a 1 página de ancho o a una sola página, nunca agrandar, saltos manuales, títulos repetidos), códigos de encabezado y pie, títulos escritos a mano; importar datos en la celda seleccionada (lo que se envía y «Deshacer» activo); reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Impresión:** orientación y pie «Página X de Y» con los botones de códigos, área de impresión con la selección, vista previa (2 páginas con su pie, axe), imprimir con **el PDF real que genera el navegador** (2 páginas), salto manual y vista de saltos de página. **Importar datos:** un CSV como hoja nueva y en la celda seleccionada, con deshacer y axe. **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
-## 6. Limitaciones conocidas (Fases 1, 2 y 3 en curso)
+## 6. Limitaciones conocidas (Fases 1 a 3)
+
+Impresión:
+
+- El PDF lo genera el navegador con «Guardar como PDF» desde Imprimir; el servidor todavía no genera PDF por sí solo
+  (lo necesitarán los reportes automáticos de la Fase 10). Se preparan hasta 300 páginas o 200,000 celdas por vez; para
+  más, se pide un área de impresión.
+- La configuración de página viaja en XLSX; en ODS y en XML de Excel 2003 todavía no (se exporta sin ella).
+- Encabezado y pie: un solo juego para todas las páginas (Excel permite primera página y pares/impares distintos; al
+  importarlos se avisa) y sin imágenes. Los códigos de fuente de Excel (`&"Arial,Negrita"`, `&12`) se conservan pero
+  no se aplican al imprimir. En la vista de saltos de página las líneas no se arrastran (se cambian con los menús).
 
 Importar y exportar:
 
-- La impresión (con PDF desde el navegador) está en desarrollo en esta fase. Los binarios `.xlsb` no se pueden
-  importar (se pide guardarlos como `.xlsx`).
+- Los binarios `.xlsb` no se pueden importar (se pide guardarlos como `.xlsx`).
 - Importar «en la celda seleccionada» trae solo la primera hoja del archivo, sin combinar celdas ni tamaños de filas y
   columnas (el informe lo dice; como hojas nuevas se conserva todo). Las fórmulas que apuntan a otras hojas del archivo
   quedan en `#REF!` si el libro no tiene hojas con esos nombres.
@@ -682,13 +715,13 @@ Núcleo:
 - Las vistas (zoom, líneas de cuadrícula, encabezados, barra de fórmulas, mostrar fórmulas) no se guardan entre visitas.
 - En la demostración sin servidor el módulo muestra «disponible en la versión con servidor».
 
-## 7. Siguiente iteración: Fase 3 — impresión y otros formatos
+## 7. Siguiente iteración: Fase 4 — Análisis
 
-1. ~~ODS~~ ✅ (importar y exportar con la biblioteca estándar de Python, verificado con LibreOffice).
-2. ~~Nombres definidos~~ ✅ (Administrador de nombres, «Definir nombre», cuadro de nombres, fórmulas, XLSX y ODS).
-3. **Configuración de página e impresión** (márgenes, orientación, tamaño, área de impresión, ajustar a página,
-   encabezado y pie), vista previa e impresión o PDF desde el navegador; exportar TXT, JSON, XML, HTML y SQL; importar
-   a hojas del libro abierto. Al terminar: reporte completo de la Fase 3.
+La Fase 3 (Compatibilidad) está terminada. La Fase 4 empieza, en este orden: buscar y reemplazar, ordenar y filtrar
+(con vistas de filtro), validación de datos y listas desplegables, formato condicional, tablas con formato, estilos de
+celda, insertar/eliminar celdas desplazando, hipervínculos, agrupar y subtotales, evaluar fórmula y ventana de
+inspección; después gráficos, tablas dinámicas e imágenes. Pendientes que se arrastran de la Fase 3: configuración de
+página en ODS y PDF generado en el servidor (Fase 10).
 
 ## 8. Documento maestro completo: secciones 14 a 28
 

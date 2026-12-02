@@ -301,6 +301,44 @@
 .rc-fx-assist__list li.is-name b { color: var(--rc-info, #7DD3FC); }
 .rc-fx-assist__list li.is-name.is-on b { color: var(--rc-accent); }
 
+/* --- Saltos de página en la hoja (Vista → Vista previa de saltos de página) -------------- */
+.rc-grid-pages { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 2; }
+.rc-grid-pages__area { position: absolute; box-sizing: border-box; border: 2px solid var(--rc-info); }
+.rc-grid-pages__line { position: absolute; box-sizing: border-box; }
+.rc-grid-pages__line--row { height: 0; border-top: 2px dashed var(--rc-info); }
+.rc-grid-pages__line--col { width: 0; border-left: 2px dashed var(--rc-info); }
+.rc-grid-pages__line.is-manual { border-style: solid; }
+
+/* --- Configurar página e imprimir -------------------------------------------------- */
+.rc-page-setup__tabs { flex-wrap: wrap; gap: 6px; }
+.rc-page-setup__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--rc-space-2); }
+.rc-page-setup__num { width: 84px; }
+.rc-page-setup__band { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 6px; }
+.rc-page-setup__codes { flex-wrap: wrap; gap: 6px; }
+.rc-print-preview { display: grid; gap: var(--rc-space-2); }
+.rc-print-pages { display: grid; gap: 14px; justify-items: start; max-height: 58dvh; overflow: auto; overscroll-behavior: contain; padding: 4px; }
+.rc-print-thumb { overflow: hidden; background: #fff; border-radius: 2px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
+.rc-print-page {
+  position: relative; overflow: hidden; box-sizing: border-box; background: #fff; color: #000;
+  font-family: Calibri, Arial, sans-serif; font-size: 10pt; print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+.rc-print-hf { position: absolute; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; font-size: 9pt; color: #000; }
+.rc-print-hf span { white-space: pre; overflow: hidden; }
+.rc-print-hf span:nth-child(2) { text-align: center; }
+.rc-print-hf span:nth-child(3) { text-align: right; }
+.rc-print-body { position: absolute; overflow: hidden; }
+.rc-print-table { border-collapse: collapse; table-layout: fixed; transform-origin: top left; color: #000; }
+.rc-print-table td { padding: 0 4px; line-height: 1.25; box-sizing: border-box; }
+.rc-print-table.has-grid td { border: 1px solid #c8c8c8; }
+.rc-print-table th { padding: 0 2px; background: #f2f2f2; border: 1px solid #c8c8c8; font-weight: 400; font-size: 8pt; color: #333; text-align: center; }
+.rc-print-root { display: none; }
+@media print {
+  body.rc-printing-sheet > :not(.rc-print-root) { display: none !important; }
+  body.rc-printing-sheet .rc-print-root { display: block !important; }
+  .rc-print-root .rc-print-page { break-after: page; page-break-after: always; }
+  .rc-print-root .rc-print-page:last-child { break-after: auto; page-break-after: auto; }
+}
+
 /* --- Lista de libros ------------------------------------------------------------- */
 .rc-sheet-book { align-items: center; }
 .rc-sheet-book__icon { color: var(--rc-accent); flex-shrink: 0; }

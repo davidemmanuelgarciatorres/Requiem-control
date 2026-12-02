@@ -44,6 +44,8 @@ type Props = {
   fns?: FunctionInfo[];
   names?: DefinedName[];
   lang?: 'es' | 'en';
+  /** Vista de saltos de página: el área que se imprime y dónde empieza cada página (los manuales, línea continua). */
+  pageLines?: { area: Rect; rows: number[]; cols: number[]; manualRows: number[]; manualCols: number[] } | null;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -585,6 +587,26 @@ export function Grid(p: Props) {
           {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
           {renderBlock(r0, r1, c0, c1, 0, 0)}
           {selectionBox(0, 0)}
+          {p.pageLines && (() => {
+            const { area, rows: pr, cols: pc, manualRows, manualCols } = p.pageLines;
+            const left = cols.start(area.c0);
+            const top = rows.start(area.r0);
+            const w = cols.start(area.c1 + 1) - left;
+            const h = rows.start(area.r1 + 1) - top;
+            return (
+              <div className="rc-grid-pages" aria-hidden="true">
+                <div className="rc-grid-pages__area" style={{ left, top, width: w, height: h }} />
+                {pr.map((r) => (
+                  <div key={`r${r}`} className={`rc-grid-pages__line rc-grid-pages__line--row${manualRows.includes(r) ? ' is-manual' : ''}`}
+                    style={{ left, top: rows.start(r), width: w }} />
+                ))}
+                {pc.map((c) => (
+                  <div key={`c${c}`} className={`rc-grid-pages__line rc-grid-pages__line--col${manualCols.includes(c) ? ' is-manual' : ''}`}
+                    style={{ left: cols.start(c), top, height: h }} />
+                ))}
+              </div>
+            );
+          })()}
           {(fr > 0 || fc > 0) && (
             // Filas y columnas inmovilizadas: quedan fijas en la esquina con «sticky», dentro de la cuadrícula.
             <div className="rc-grid-sticky">

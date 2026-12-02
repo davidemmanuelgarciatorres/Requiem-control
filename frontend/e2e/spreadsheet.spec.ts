@@ -420,6 +420,87 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('page setup and printing: orientation, footer codes, print area, preview, page breaks and a real PDF', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    // 100 filas de datos (con Importar datos, más rápido que escribirlas).
+    const csv = test.info().outputPath('inventario.csv');
+    await writeFile(csv, ['Producto,Existencia', ...Array.from({ length: 99 }, (_, i) => `Artículo ${i + 1},${i + 1}`)].join('\n'));
+    await menu(page, 'Datos').click();
+    await page.getByRole('menuitem', { name: 'Importar datos' }).click();
+    const imp = page.getByRole('dialog', { name: 'Importar datos' });
+    await imp.getByLabel('Archivo', { exact: true }).setInputFiles(csv);
+    await imp.getByRole('button', { name: 'Importar' }).click();
+    await imp.getByRole('button', { name: 'Cerrar' }).last().click();
+    await expect(page.getByRole('tab', { name: 'inventario' })).toHaveAttribute('aria-selected', 'true');
+
+    // Orientación horizontal y pie de página con «Página X de Y».
+    await menu(page, 'Diseño de página').click();
+    await page.getByRole('menuitem', { name: 'Orientación de página' }).click();
+    const setup = page.getByRole('dialog', { name: 'Configurar página' });
+    await setup.getByRole('radio', { name: 'Horizontal' }).check();
+    const axeSetup = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeSetup.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await setup.getByRole('tab', { name: 'Encabezado y pie' }).click();
+    const footer = setup.getByRole('group', { name: 'Pie de página' }).getByLabel('Centro');
+    await footer.fill('Página ');
+    await setup.getByRole('button', { name: 'Página', exact: true }).click();
+    await footer.press('End');
+    await footer.pressSequentially(' de ');
+    await setup.getByRole('button', { name: 'Páginas', exact: true }).click();
+    await expect(footer).toHaveValue('Página &[Página] de &[Páginas]');
+    await setup.getByRole('button', { name: 'Guardar' }).click();
+    await expect(setup).toHaveCount(0);
+
+    // Área de impresión con la selección (A1:B40), como en Excel.
+    await goTo(page, 'A1:B40');
+    await menu(page, 'Diseño de página').click();
+    await page.getByRole('menuitem', { name: 'Área de impresión' }).click();
+    await expect(page.getByText('Área de impresión: A1:B40. Usa Deshacer para quitarla.')).toBeVisible();
+
+    // Vista previa: 40 filas en carta horizontal (28 por página) son 2 páginas, con su pie.
+    await menu(page, 'Archivo').click();
+    await page.getByRole('menuitem', { name: 'Imprimir' }).click();
+    const preview = page.getByRole('dialog', { name: 'Imprimir' });
+    await expect(preview.getByText('2 páginas · Carta Horizontal · 100 %')).toBeVisible();
+    await expect(preview.getByRole('region', { name: 'Página 1 de 2' })).toContainText('Página 1 de 2');
+    await expect(preview.getByRole('region', { name: 'Página 2 de 2' })).toContainText('Artículo 39');
+    const axePreview = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axePreview.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    // Imprimir: el navegador recibe las 2 páginas en tamaño real (aquí se guarda el PDF que daría «Guardar como PDF»).
+    await page.evaluate(() => {
+      const w = window as unknown as { __printed: number };
+      w.__printed = 0;
+      window.print = () => { w.__printed += 1; };
+    });
+    await preview.getByRole('button', { name: 'Imprimir o guardar PDF' }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+    await expect(page.locator('.rc-print-root')).toHaveAttribute('data-pages', '2');
+    const pdf = (await page.pdf()).toString('latin1');
+    expect(pdf.match(/\/Type\s*\/Page[^s]/g)?.length).toBe(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await expect(page.locator('.rc-print-root')).toHaveCount(0);
+    await preview.getByRole('button', { name: 'Cerrar' }).last().click();
+
+    // Vista de saltos de página: marca el área y dónde empieza cada página; un salto manual en A21.
+    await goTo(page, 'A21');
+    await menu(page, 'Diseño de página').click();
+    await page.getByRole('menuitem', { name: 'Saltos de página' }).click();
+    await expect(page.getByText('Salto de página agregado en A21: ahí empieza una página nueva.')).toBeVisible();
+    await menu(page, 'Vista').click();
+    await page.getByRole('menuitem', { name: 'Vista previa de saltos de página' }).click();
+    await expect(page.locator('.rc-grid-pages__area')).toHaveCount(1);
+    await expect(page.locator('.rc-grid-pages__line.is-manual')).toHaveCount(1);
+    await menu(page, 'Vista').click();
+    await page.getByRole('menuitem', { name: 'Vista normal' }).click();
+    await expect(page.locator('.rc-grid-pages__area')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('defined names: define from the menu and the name box, suggest, rename everywhere, undo, delete and keep after reloading', async ({ page }) => {
     test.setTimeout(120_000);
     const errors: string[] = [];
