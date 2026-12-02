@@ -57,10 +57,12 @@ export type TraceResult = {
 
 export type CellError = { r: number; c: number; i: string | null; error: string };
 
-export type ExportFormat = 'xlsx' | 'ods' | 'csv' | 'tsv';
+export type ExportFormat = 'xlsx' | 'ods' | 'xml' | 'csv' | 'tsv' | 'txt' | 'json' | 'html' | 'sql';
+/** Formatos que llevan el libro completo (los demás, solo la hoja actual). */
+export const BOOK_FORMATS: ReadonlySet<ExportFormat> = new Set(['xlsx', 'ods', 'xml']);
 export type ImportWarning = { code: string; count: number; sheets: string[]; items: string[] };
 export type ImportReport = {
-  format: 'xlsx' | 'ods' | 'csv' | 'tsv';
+  format: 'xlsx' | 'xls' | 'ods' | 'xml' | 'html' | 'csv' | 'tsv';
   sheets: { name: string; cells: number; formulas: number; hidden: boolean }[];
   warnings: ImportWarning[];
   details: { delimiter?: string; encoding?: string; date1904?: boolean };

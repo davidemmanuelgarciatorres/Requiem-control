@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
@@ -313,6 +313,64 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'libro-ods' })).toBeVisible();
     await expect(cell(page, 'B4')).toHaveText('1500.5');
     await expect(cell(page, 'B3')).toHaveText('$300.00');
+    expect(errors).toEqual([]);
+  });
+
+  test('more formats: JSON, SQL and Excel 2003 XML downloads, and a web page saved as .xls imports', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Producto');
+    await typeIn(page, 'B1', 'Monto');
+    await typeIn(page, 'A2', 'Martillo');
+    await typeIn(page, 'B2', '1200.5');
+    await typeIn(page, 'B3', '=B2*2');
+    await expect(cell(page, 'B3')).toHaveText('2401');
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    const download = async (label: RegExp) => {
+      await menu(page, 'Archivo').click();
+      await page.getByRole('menuitem', { name: 'Descargar' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Descargar' });
+      await dialog.getByRole('radio', { name: label }).check();
+      const [file] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Descargar' }).click()]);
+      return file;
+    };
+    const json = await download(/JSON/);
+    expect(json.suggestedFilename()).toBe('Libro sin título - Hoja 1.json');
+    const doc = JSON.parse(await readFile((await json.path())!, 'utf-8')) as { columns: string[]; rows: unknown[] };
+    expect(doc.columns).toEqual(['Producto', 'Monto']);
+    expect(doc.rows).toEqual([{ Producto: 'Martillo', Monto: 1200.5 }, { Producto: null, Monto: 2401 }]);
+    const sql = await download(/SQL/);
+    const script = await readFile((await sql.path())!, 'utf-8');
+    expect(script).toContain('CREATE TABLE "Hoja 1"');
+    expect(script).toContain("('Martillo', 1200.5)");
+    // Desarrollador → Exportar XML abre el mismo diálogo con el XML de Excel 2003 elegido.
+    await menu(page, 'Desarrollador').click();
+    await page.getByRole('menuitem', { name: 'Exportar XML' }).click();
+    const dl = page.getByRole('dialog', { name: 'Descargar' });
+    await expect(dl.getByRole('radio', { name: /XML de Excel 2003/ })).toBeChecked();
+    const axeDl = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeDl.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    const [xml] = await Promise.all([page.waitForEvent('download'), dl.getByRole('button', { name: 'Descargar' }).click()]);
+    expect(xml.suggestedFilename()).toBe('Libro sin título.xml');
+    expect(await readFile((await xml.path())!, 'utf-8')).toContain('ss:Formula="=R[-1]C*2"');
+
+    // Una «hoja de Excel» que en realidad es una página web (así la descargan muchos sistemas).
+    const fake = test.info().outputPath('estado de cuenta.xls');
+    await writeFile(fake, '<html><body><table><tr><th>Fecha</th><th>Importe</th></tr><tr><td>30/11/2026</td><td>$1,234.50</td></tr></table></body></html>');
+    await page.getByRole('link', { name: 'Volver a mis libros' }).click();
+    await page.getByRole('button', { name: 'Importar' }).click();
+    const imp = page.getByRole('dialog', { name: 'Importar archivo' });
+    await imp.getByLabel('Archivo').setInputFiles(fake);
+    await imp.getByRole('button', { name: 'Importar' }).click();
+    await expect(imp.getByText('Se importaron 1 hoja con 4 celdas y 0 fórmulas.')).toBeVisible();
+    await imp.getByRole('button', { name: 'Abrir libro' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'estado de cuenta' })).toBeVisible();
+    await expect(cell(page, 'B2')).toHaveText('$1,234.50');
+    await expect(cell(page, 'A2')).toHaveText('30/11/2026');
     expect(errors).toEqual([]);
   });
 

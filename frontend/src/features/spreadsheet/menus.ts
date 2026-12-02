@@ -102,7 +102,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 };
 
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
-export const READY_EARLY: ReadonlySet<string> = new Set(['import', 'export', 'download', 'nameManager', 'defineName']);
+export const READY_EARLY: ReadonlySet<string> = new Set(['import', 'export', 'download', 'nameManager', 'defineName', 'xmlImport', 'xmlExport']);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);
 

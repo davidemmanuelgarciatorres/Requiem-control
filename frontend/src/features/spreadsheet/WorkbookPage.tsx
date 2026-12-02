@@ -22,7 +22,7 @@ import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, selectionRef, visibleNames } from './model/names';
 import { MAX_COPY, optimisticStyle } from './model/paste';
-import type { Cell, CellStyle, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
+import type { Cell, CellStyle, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
 import { blockCount, useWorkbook } from './useWorkbook';
@@ -30,7 +30,8 @@ import { blockCount, useWorkbook } from './useWorkbook';
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'export' | 'names' | 'defineName' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'names' | 'defineName' }
+  | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
   | null;
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
@@ -494,6 +495,7 @@ function WorkbookPage({ id }: { id: string }) {
     newWindow: () => void window.open(`/sheets/${id}`, '_blank', 'noopener'),
     ask: (label, initial, onOk) => setDialog({ kind: 'prompt', label, initial, onOk }),
     dialog: (kind) => setDialog({ kind }),
+    exportAs: (format) => setDialog({ kind: 'export', format }),
     notify,
     zoom: (z) => setZoom((prev) => clamp(typeof z === 'function' ? z(prev) : z, 0.5, 2)),
     zoomToSelection,
@@ -763,7 +765,7 @@ function WorkbookPage({ id }: { id: string }) {
         <ImportDialog onClose={closeDialog} onOpen={(res) => { setDialog(null); navigate(`/sheets/${res.workbook.id}`); }} />
       )}
       {dialog?.kind === 'export' && (
-        <ExportDialog workbookId={id} sheetId={sheet.id} beforeExport={() => wbs.saved()} onClose={closeDialog}
+        <ExportDialog workbookId={id} sheetId={sheet.id} initialFormat={dialog.format} beforeExport={() => wbs.saved()} onClose={closeDialog}
           onDone={(file) => { setDialog(null); notify(interpolate(s.exportDone, { file })); }} />
       )}
       {(dialog?.kind === 'names' || dialog?.kind === 'defineName') && (

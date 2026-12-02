@@ -5,10 +5,10 @@ import { formatNumber, interpolate } from '../../lib/format';
 import { errorMessage } from '../auth/errors';
 import { sheetsApi } from './api';
 import { Modal } from './Chrome';
-import type { ExportFormat, ImportReport, ImportResult } from './model/types';
+import { BOOK_FORMATS, type ExportFormat, type ImportReport, type ImportResult } from './model/types';
 
 /** Formatos que se pueden importar (el servidor valida el contenido, no la extensión). */
-export const IMPORT_ACCEPT = '.xlsx,.xlsm,.xltx,.xltm,.ods,.ots,.csv,.tsv,.txt';
+export const IMPORT_ACCEPT = '.xlsx,.xlsm,.xltx,.xltm,.xls,.xlt,.ods,.ots,.xml,.htm,.html,.csv,.tsv,.txt';
 
 function useErrorText() {
   const { t } = usePreferences();
@@ -128,21 +128,37 @@ export function ImportSummary({ report }: { report: ImportReport }) {
   );
 }
 
-/** Descargar el libro (XLSX) o la hoja actual (CSV o TSV). */
-export function ExportDialog({ workbookId, sheetId, beforeExport, onDone, onClose }: {
-  workbookId: string; sheetId: string; beforeExport: () => Promise<boolean>; onDone: (filename: string) => void; onClose: () => void;
+/** Descargar el libro completo (XLSX, ODS, XML 2003) o la hoja actual (CSV, TSV, TXT, JSON, HTML o SQL). */
+export function ExportDialog({ workbookId, sheetId, initialFormat = 'xlsx', beforeExport, onDone, onClose }: {
+  workbookId: string; sheetId: string; initialFormat?: ExportFormat; beforeExport: () => Promise<boolean>;
+  onDone: (filename: string) => void; onClose: () => void;
 }) {
   const { t } = usePreferences();
   const s = t.sheets;
   const errorText = useErrorText();
-  const [format, setFormat] = useState<ExportFormat>('xlsx');
+  const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const options: { value: ExportFormat; label: string; hint: string }[] = [
-    { value: 'xlsx', label: s.exportXlsx, hint: s.exportXlsxHint },
-    { value: 'ods', label: s.exportOds, hint: s.exportOdsHint },
-    { value: 'csv', label: s.exportCsv, hint: s.exportSheetHint },
-    { value: 'tsv', label: s.exportTsv, hint: s.exportSheetHint },
+  const groups: { legend: string; options: { value: ExportFormat; label: string; hint: string }[] }[] = [
+    {
+      legend: s.exportBook,
+      options: [
+        { value: 'xlsx', label: s.exportXlsx, hint: s.exportXlsxHint },
+        { value: 'ods', label: s.exportOds, hint: s.exportOdsHint },
+        { value: 'xml', label: s.exportXml, hint: s.exportXmlHint },
+      ],
+    },
+    {
+      legend: s.exportSheet,
+      options: [
+        { value: 'csv', label: s.exportCsv, hint: s.exportSheetHint },
+        { value: 'tsv', label: s.exportTsv, hint: s.exportSheetHint },
+        { value: 'txt', label: s.exportTxt, hint: s.exportTxtHint },
+        { value: 'json', label: s.exportJson, hint: s.exportJsonHint },
+        { value: 'html', label: s.exportHtml, hint: s.exportHtmlHint },
+        { value: 'sql', label: s.exportSql, hint: s.exportSqlHint },
+      ],
+    },
   ];
 
   const submit = async (e: FormEvent) => {
@@ -155,8 +171,7 @@ export function ExportDialog({ workbookId, sheetId, beforeExport, onDone, onClos
         setError(s.exportWaitSave);
         return;
       }
-      const whole = format === 'xlsx' || format === 'ods';
-      const { blob, filename } = await sheetsApi.exportFile(workbookId, format, whole ? undefined : sheetId);
+      const { blob, filename } = await sheetsApi.exportFile(workbookId, format, BOOK_FORMATS.has(format) ? undefined : sheetId);
       saveBlob(blob, filename);
       onDone(filename);
     } catch (err) {
@@ -169,18 +184,20 @@ export function ExportDialog({ workbookId, sheetId, beforeExport, onDone, onClos
   return (
     <Modal title={s.exportTitle} onClose={onClose}>
       <form className="rc-form" onSubmit={(e) => void submit(e)} aria-busy={busy}>
-        <fieldset className="rc-sheet-choices">
-          <legend className="rc-field__label">{s.exportFormat}</legend>
-          {options.map((o) => (
-            <label key={o.value} className={`rc-sheet-choice${format === o.value ? ' is-on' : ''}`}>
-              <input type="radio" name="export-format" value={o.value} checked={format === o.value} onChange={() => setFormat(o.value)} />
-              <span>
-                <b>{o.label}</b>
-                <span className="rc-list__meta">{o.hint}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
+        {groups.map((g) => (
+          <fieldset key={g.legend} className="rc-sheet-choices">
+            <legend className="rc-field__label">{g.legend}</legend>
+            {g.options.map((o) => (
+              <label key={o.value} className={`rc-sheet-choice${format === o.value ? ' is-on' : ''}`}>
+                <input type="radio" name="export-format" value={o.value} checked={format === o.value} onChange={() => setFormat(o.value)} />
+                <span>
+                  <b>{o.label}</b>
+                  <span className="rc-list__meta">{o.hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        ))}
         {error && <p className="rc-form__error" role="alert">{error}</p>}
         <div className="rc-row">
           <button type="submit" className="rc-btn rc-btn--primary rc-btn--sm" disabled={busy}>{busy ? s.exporting : s.exportAction}</button>

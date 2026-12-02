@@ -166,6 +166,29 @@ def tokenize(section: str, spanish: bool = False) -> list[Tok]:
     return toks
 
 
+def date_kind(fmt: str | None) -> str | None:
+    """¿El formato muestra una fecha? "date", "datetime", "time" o None (número). Para exportar valores con tipo."""
+    if not fmt or fmt.lower() == "general":
+        return None
+    section = re.sub(r"\[([hHmMsS]+)\]", r"\1", split_sections(fmt)[0])  # [h]:mm (horas acumuladas)
+    toks = [t.lower() for k, t in tokenize(section) if k == "date"]
+    has_date = has_time = False
+    for i, t in enumerate(toks):
+        prev, nxt = (toks[i - 1] if i else ""), (toks[i + 1] if i + 1 < len(toks) else "")
+        if t[0] in "dy":
+            has_date = True
+        elif t[0] in "hs" or t in ("am/pm", "a/p"):
+            has_time = True
+        elif t[0] == "m":  # minutos junto a horas o segundos; si no, mes
+            if len(t) <= 2 and (prev.startswith("h") or nxt.startswith("s")):
+                has_time = True
+            else:
+                has_date = True
+    if has_date:
+        return "datetime" if has_time else "date"
+    return "time" if has_time else None
+
+
 def _group(int_part: str, sep: str) -> str:
     return re.sub(r"\B(?=(\d{3})+(?!\d))", sep, int_part)
 

@@ -21,8 +21,20 @@ from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.functions import VOLATILE, lookup
 from app.sheets.calc.lexer import Ref, is_formula
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import delimited, ods_read, ods_write, xlsx_read, xlsx_write
+from app.sheets.files import (
+    data_write,
+    delimited,
+    html_read,
+    html_write,
+    ods_read,
+    ods_write,
+    xls_read,
+    xlsx_read,
+    xlsx_write,
+    xml2003,
+)
 from app.sheets.files.model import MAX_LIST, BookData, SheetData
+from app.sheets.files.table import SheetTable
 from app.sheets.ops import MAX_NAMES, Applier, check_name, qualify
 from app.sheets.refs import a1
 
@@ -38,13 +50,24 @@ _EXTENSIONS = {
     "csv": "csv",
     "tsv": "tsv",
     "txt": "csv",
+    "xls": "xls",  # .xls: binario de Excel 97-2003, o una página web / XML / texto que un sistema llamó .xls
+    "xlt": "xls",
+    "xml": "xml",
+    "htm": "html",
+    "html": "html",
 }
 MEDIA = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "ods": "application/vnd.oasis.opendocument.spreadsheet",
+    "xml": "application/xml",
     "csv": "text/csv; charset=utf-8",
     "tsv": "text/tab-separated-values; charset=utf-8",
+    "txt": "text/plain; charset=utf-8",
+    "json": "application/json",
+    "html": "text/html; charset=utf-8",
+    "sql": "application/sql",
 }
+WORKBOOK_FORMATS = ("xlsx", "ods", "xml")  # el libro completo; los demás exportan una hoja
 
 
 # ---- importar
@@ -65,18 +88,29 @@ def read_file(content: bytes, filename: str) -> BookData:
     if ext == "xlsb":
         raise ApiError(422, "import.unsupported_format", "Los libros binarios (.xlsb) no se pueden importar.")
     if kind is None:
-        raise ApiError(422, "import.unsupported_format", "Formato no admitido. Usa XLSX, ODS, CSV o TSV.")
+        raise ApiError(422, "import.unsupported_format", "Formato no admitido. Usa XLSX, XLS, ODS, CSV o TSV.")
     if content.startswith(OLE_SIGNATURE):
+        if kind == "xls":
+            return xls_read.read_xls(content)
         raise ApiError(422, "import.legacy_or_encrypted", "Libro .xls antiguo o protegido con contraseña.")
     if content.startswith(ZIP_SIGNATURE):
         limit = get_settings().max_uncompressed_bytes
-        if kind == "xlsx":
+        if kind in ("xlsx", "xls"):  # un .xlsx con la extensión .xls también se abre
             return xlsx_read.read_xlsx(content, max_uncompressed=limit)
         if kind == "ods":
             return ods_read.read_ods(content, max_uncompressed=limit)
         raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
     if kind in ("xlsx", "ods"):
         raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
+    if kind in ("xml", "xls") and xml2003.is_spreadsheet_xml(content):
+        return xml2003.read_xml(content)
+    if kind in ("html", "xls") and html_read.looks_like_html(content):
+        return html_read.read_html(content, sheet_name=stem)
+    if kind == "xml":
+        raise ApiError(422, "import.unsupported_format", "El XML no es una hoja de cálculo de Excel 2003.")
+    if kind == "html":
+        raise ApiError(422, "import.empty", "La página no tiene tablas con datos.")
+    # Texto: CSV/TSV (algunos sistemas también llaman .xls a un texto separado por tabuladores).
     return delimited.read_delimited(content, tab=ext == "tsv", sheet_name=stem)
 
 
@@ -309,7 +343,7 @@ def export(
     """Devuelve (contenido, tipo MIME, Content-Disposition)."""
     settings = {**books.DEFAULT_SETTINGS, **(wb.settings or {})}
     sheets = books.live_sheets(db, wb.id)
-    if fmt in ("xlsx", "ods"):
+    if fmt in WORKBOOK_FORMATS:
         total = db.execute(
             select(func.count()).select_from(SheetCell).where(SheetCell.sheet_id.in_([s.id for s in sheets]))
         ).scalar_one()
@@ -318,7 +352,7 @@ def export(
                 422, "export.too_large", "El libro es demasiado grande para exportarlo.", {"limit": MAX_EXPORT_CELLS}
             )
         rows = [xlsx_write.SheetRows(s, _cells(db, s.id)) for s in sheets]
-        build = xlsx_write.build_xlsx if fmt == "xlsx" else ods_write.build_ods
+        build = {"xlsx": xlsx_write.build_xlsx, "ods": ods_write.build_ods, "xml": xml2003.build_xml}[fmt]
         data = build(wb.name, settings, rows, list(wb.names or []))
         name = wb.name
     else:
@@ -329,7 +363,14 @@ def export(
         )
         if sheet is None:
             raise ApiError(404, "sheet.not_found", "La hoja no existe.")
-        data = delimited.write_delimited(_grid(db, sheet, settings), tab=fmt == "tsv", decimal=settings["decimal"])
+        if fmt in ("csv", "tsv", "txt"):
+            data = delimited.write_delimited(_grid(db, sheet, settings), tab=fmt != "csv", decimal=settings["decimal"])
+        elif fmt == "json":
+            data = data_write.build_json(wb.name, _table(db, sheet))
+        elif fmt == "sql":
+            data = data_write.build_sql(wb.name, _table(db, sheet))
+        else:
+            data = html_write.build_html(wb.name, sheet, _table(db, sheet), settings)
         name = f"{wb.name} - {sheet.name}"
     audit.record(
         db,
@@ -352,6 +393,23 @@ def _cells(db: Session, sheet_id: uuid.UUID) -> list[tuple[int, int, str | None,
             .order_by(SheetCell.row, SheetCell.col)
         ).all()
     ]
+
+
+def _table(db: Session, sheet: WorkbookSheet) -> SheetTable:
+    """La hoja de A1 a la última celda con contenido, con entrada, valor y formato de cada celda."""
+    used = db.execute(
+        text("SELECT max(row), max(col) FROM sheet_cells WHERE sheet_id = :s AND input IS NOT NULL"),
+        {"s": sheet.id},
+    ).one()
+    if used[0] is None:
+        return SheetTable(sheet.name, 0, 0)
+    rows, cols = used[0] + 1, used[1] + 1
+    if rows * cols > MAX_DELIMITED_FIELDS:
+        raise ApiError(
+            422, "export.too_large", "La hoja es demasiado grande para exportarla.", {"limit": MAX_DELIMITED_FIELDS}
+        )
+    cells = {(r, c): (i, v, st) for r, c, i, v, st in _cells(db, sheet.id) if r < rows and c < cols}
+    return SheetTable(sheet.name, rows, cols, cells)
 
 
 def _grid(db: Session, sheet: WorkbookSheet, settings: dict[str, Any]) -> list[list[str]]:

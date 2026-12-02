@@ -97,12 +97,13 @@ def get_workbook(
 @router.get("/{workbook_id}/export")
 def export_workbook(
     workbook_id: UUID,
-    fmt: Literal["xlsx", "ods", "csv", "tsv"] = Query("xlsx", alias="format"),
+    fmt: Literal["xlsx", "ods", "xml", "csv", "tsv", "txt", "json", "html", "sql"] = Query("xlsx", alias="format"),
     sheet: UUID | None = None,
     ctx: AuthContext = Depends(require_permission("data.read")),
     db: Session = Depends(get_db, scope="function"),
 ) -> Response:
-    """Descarga el libro como XLSX u ODS, o una hoja como CSV o TSV (la primera visible si no se indica)."""
+    """Descarga el libro (XLSX, ODS o XML de Excel 2003) o una hoja (CSV, TSV, TXT, JSON, HTML o SQL; la primera
+    visible si no se indica)."""
     wb = service.get(db, ctx.require_org().id, workbook_id)
     data, media, disposition = files.export(db, wb, ctx.user.id, fmt, sheet)
     return Response(

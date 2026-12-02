@@ -20,7 +20,8 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
   const ctx: CommandContext = {
     sheet: SHEET, rect, active: { r: rect.r0, c: rect.c0 }, activeStyle: { b: true, nf: '#,##0.00' },
     send: spy('send'), style: spy('style'), clipboard: spy('clipboard'), paste: spy('paste'), painter: spy('painter'), undo: spy('undo'),
-    redo: spy('redo'), go: spy('go'), newWindow: spy('newWindow'), ask: spy('ask'), dialog: spy('dialog'), notify: spy('notify'), zoom: spy('zoom'),
+    redo: spy('redo'), go: spy('go'), newWindow: spy('newWindow'), ask: spy('ask'), dialog: spy('dialog'), exportAs: spy('exportAs'),
+    notify: spy('notify'), zoom: spy('zoom'),
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),

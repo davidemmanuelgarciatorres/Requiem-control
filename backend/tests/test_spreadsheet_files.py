@@ -219,7 +219,7 @@ def test_macros_are_dropped_with_a_warning_and_bad_files_are_refused(client, mon
         z.writestr("mimetype", "application/zip")
         z.writestr("content.xml", "<x/>")
     refused("libro.ods", not_ods.getvalue(), "import.unsupported_format")
-    refused("viejo.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "import.unsupported_format")
+    refused("viejo.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "import.corrupt")  # .xls dañado
     refused("viejo.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "import.legacy_or_encrypted")
     refused("datos.csv", plain, "import.extension_mismatch")
     refused("datos.xlsx", b"a,b\n1,2\n", "import.extension_mismatch")

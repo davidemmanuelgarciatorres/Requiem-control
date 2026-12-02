@@ -1,6 +1,6 @@
 import { toList } from './model/a1';
 import { changeDecimals } from './model/numfmt';
-import type { CellStyle, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
+import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
 import type { Pos } from './Grid';
 
 /** Todo lo que necesitan los comandos; la página lo construye con su estado actual. */
@@ -20,6 +20,8 @@ export type CommandContext = {
   newWindow: () => void;
   ask: (label: string, initial: string, onOk: (value: string) => void) => void;
   dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'export' | 'names' | 'defineName') => void;
+  /** «Descargar» con un formato ya elegido (p. ej. Desarrollador → Exportar XML). */
+  exportAs: (format: ExportFormat) => void;
   notify: (message: string) => void;
   zoom: (z: number | ((z: number) => number)) => void;
   zoomToSelection: () => void;
@@ -75,6 +77,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     import: () => ctx.dialog('import'),
     export: () => ctx.dialog('export'),
     download: () => ctx.dialog('export'),
+    xmlImport: () => ctx.dialog('import'),
+    xmlExport: () => ctx.exportAs('xml'),
     nameManager: () => ctx.dialog('names'),
     defineName: () => ctx.dialog('defineName'),
     history: () => ctx.dialog('history'),

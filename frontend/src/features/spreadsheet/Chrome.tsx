@@ -14,7 +14,7 @@ import type { CellStyle, DefinedName, SheetMeta, StylePatch } from './model/type
 /** Comandos que no cambian el libro (los puede usar quien solo tiene permiso de lectura). */
 export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo',
   'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
-  'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList', 'nameManager']);
+  'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList', 'nameManager', 'xmlExport']);
 
 export const PALETTE = ['#F4F7FB', '#B3BCCB', '#8590A3', '#4A5568', '#1F2633', '#030407', '#B8F0CC', '#7DD3FC', '#C4B5FD', '#F9A8D4', '#FCA5A5', '#FCD34D',
   '#22C55E', '#0EA5E9', '#8B5CF6', '#EC4899', '#EF4444', '#F59E0B', '#166534', '#075985', '#5B21B6', '#9D174D', '#991B1B', '#92400E'];

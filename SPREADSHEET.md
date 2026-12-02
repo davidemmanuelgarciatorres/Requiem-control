@@ -23,8 +23,10 @@ REQUIEM Spreadsheet se construye **dentro** de REQUIEM Control, sin reconstruir 
 | `app/automations.py`, `app/agents`, `app/worker.py` | Fase 10: automatización |
 | `app/integrations` (Google Sheets/Drive) | Motor de integraciones |
 
-**Dependencias nuevas: ninguna** en la Fase 1 ni en la Fase 2 (el motor de cálculo usa solo la biblioteca estándar de
-Python; la interfaz, solo lo que ya tenía REQUIEM).
+**Dependencias nuevas:** ninguna en las Fases 1 y 2 (el motor de cálculo usa solo la biblioteca estándar de Python; la
+interfaz, solo lo que ya tenía REQUIEM). En la Fase 3, **xlrd 2.0.2** (licencia BSD, Python puro, gratuita) para leer
+libros `.xls` de Excel 97-2003, y sus tipos `types-xlrd` solo para el análisis estático. Todo lo demás (ODS, XML de
+Excel 2003, HTML, JSON, SQL) usa la biblioteca estándar.
 
 ## 2. Arquitectura: los 14 motores
 
@@ -177,7 +179,15 @@ Archivos en `backend/app/sheets/files/`:
 | `ods_read.py` / `ods_write.py` | ODS (LibreOffice, OpenOffice): lectura en *streaming* (las filas y columnas repetidas vacías no se expanden) y escritura como texto fila por fila; mismos elementos que XLSX, con fechas y horas como tales |
 | `odf_formulas.py` | OpenFormula ↔ REQUIEM: referencias `[.A1:.B2]`, `[$'Hoja'.A1]`, `;`, `TRUE()`/`FALSE()` y el prefijo `COM.MICROSOFT.` de 20 funciones (lista tomada de cómo las guarda LibreOffice al convertir los casos de las 190 funciones) |
 | `odf_numfmt.py` | Formatos numéricos: códigos de Excel ↔ estilos de número de ODS (números, miles, escala, científico, porcentaje, moneda, fechas, horas, horas acumuladas, AM/PM, texto, secciones para negativos y cero, colores básicos) |
-| `service.py` | Importar a un libro nuevo (una transacción), comparar fórmulas y exportar |
+| `xml2003.py` | XML de Excel 2003 (SpreadsheetML) en ambos sentidos: fórmulas en notación F1C1 (`=SUM(R[-3]C:R[-1]C)`) ↔ A1, formatos (también los con nombre como «Short Date»), combinadas, anchos, altos, ocultas, inmovilizado, hojas ocultas y nombres |
+| `xls_read.py` | `.xls` de Excel 97-2003 con xlrd: valores, fechas, formatos, fuentes, rellenos, bordes, combinadas, tamaños, ocultas y nombres; **sin fórmulas** (xlrd solo lee su resultado: el informe lo avisa siempre) |
+| `html_read.py` / `html_write.py` | Páginas web: cada `<table>` es una hoja (combinadas, encabezados en negrita, estilos en línea; un texto que empieza con «=» nunca se vuelve fórmula); exportar la hoja como tabla con su formato, sin scripts, todo escapado |
+| `table.py` / `data_write.py` | La hoja como datos con tipo (las fechas como fechas): JSON (registros) y SQL estándar (`CREATE TABLE` + `INSERT`, tipos por columna, comillas escapadas) |
+| `service.py` | Detectar el formato por el contenido, importar a un libro nuevo (una transacción), comparar fórmulas y exportar |
+
+**Formatos:** importar XLSX/XLSM, XLS, ODS, XML de Excel 2003, HTML, CSV, TSV y TXT; un archivo `.xls` se lee según lo
+que realmente contiene (binario de Excel, página web, XML o texto separado por tabuladores, como lo descargan muchos
+sistemas). Exportar el libro como XLSX, ODS o XML de Excel 2003, y la hoja actual como CSV, TSV, TXT, JSON, HTML o SQL.
 
 **Importar** crea un libro nuevo (nombre = nombre del archivo). Después del recálculo con el motor de REQUIEM se compara
 cada fórmula con el resultado que guardó la aplicación que creó el archivo: el informe dice cuántas coinciden, cuáles no
@@ -257,19 +267,19 @@ parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del pl
 externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 123 · 🟡 2 · 🔧 18 · ⏳ 151
+Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 125 · 🟡 2 · 🔧 16 · ⏳ 151
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
 | Archivo | Nuevo libro | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Abrir | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Recientes | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Archivo | Importar | ✅ Implementada | pytest (XLSX con formatos, colores del tema, fórmulas, combinadas y tamaños; XLSM sin macros; ODS; CSV y TSV; archivos rechazados; límite del plan; permisos) + LibreOffice + unitaria + e2e (escritorio y teléfono) |
+| Archivo | Importar | ✅ Implementada | pytest (XLSX con formatos, colores del tema, fórmulas, combinadas y tamaños; XLSM sin macros; XLS 97-2003 con xlrd; ODS; XML de Excel 2003; páginas web con tablas; CSV, TSV y «.xls» que son HTML, XML o texto; archivos rechazados; límite del plan; permisos) + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Guardar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Guardar como | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Guardar una copia | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Cambiar nombre | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Archivo | Exportar | ✅ Implementada | pytest (XLSX y ODS: fórmulas al formato de cada uno, resultado guardado, formatos, nombres de hoja largos; CSV/TSV con protección contra inyección) + LibreOffice abre y recalcula igual + unitaria + e2e (escritorio y teléfono) (descarga real y reimportación) |
+| Archivo | Exportar | ✅ Implementada | pytest (XLSX, ODS y XML de Excel 2003: fórmulas al formato de cada uno, resultado guardado, formatos, nombres; CSV/TSV/TXT con protección contra inyección; JSON con tipos; SQL ejecutado en SQLite y PostgreSQL; HTML escapado) + LibreOffice abre y recalcula igual + unitaria + e2e (escritorio y teléfono) (descarga real y reimportación) |
 | Archivo | Descargar | ✅ Implementada | mismo diálogo que «Exportar»: pytest + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Compartir | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Archivo | Publicar | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -517,8 +527,8 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 123 · 🟡
 | Desarrollador | Eventos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Desarrollador | Depuración | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Desarrollador | Registros | ⏳ Pendiente · Fase 10 (Automatización) | — |
-| Desarrollador | Importar XML | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
-| Desarrollador | Exportar XML | 🔧 En desarrollo · Fase 3 (Compatibilidad) | — |
+| Desarrollador | Importar XML | ✅ Implementada | mismo diálogo que «Importar» (XML de Excel 2003): pytest + unitaria (comando) + e2e (escritorio y teléfono) |
+| Desarrollador | Exportar XML | ✅ Implementada | abre «Descargar» con el XML de Excel 2003 elegido: pytest (F1C1, reimportación, LibreOffice) + unitaria (comando) + e2e (escritorio y teléfono) |
 | Desarrollador | Complementos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | IA | Panel de IA | ⏳ Pendiente · Fase 6 (IA) | — |
 | IA | Fórmula con lenguaje natural | ⏳ Pendiente · Fase 6 (IA) | — |
@@ -599,18 +609,24 @@ Parciales:
 | pytest | `backend/tests/test_spreadsheet_formulas.py` (7) | Cadenas entre hojas, ciclos, un lote que actualiza todo; insertar/eliminar filas y columnas ajusta fórmulas en todas las hojas y se deshace exacto; renombrar y eliminar hojas; rellenar, cortar y pegar con referencias; volátiles, modo manual, recálculo y libros duplicados; límite de recálculo que rechaza el lote entero; catálogo, precedentes/dependientes y celdas con error |
 | pytest | `backend/tests/test_spreadsheet_files.py` (21) | **Nombres:** del libro y de hoja con comentario hacia XLSX y ODS y de vuelta; LibreOffice los calcula igual y los conserva; un ODS de LibreOffice con nombres se importa; ocultos e internos de Excel. **ODS:** OpenFormula y formatos numéricos en ambos sentidos, exportar y reimportar idéntico (formatos, combinadas, tamaños, ocultas, inmovilizado, color de pestaña), LibreOffice en ambos sentidos con los 359 casos de funciones, macros de Basic, archivo cifrado y un millón de filas repetidas sin expandir. **XLSX/CSV/TSV:** traducción de fórmulas y nombres de hoja; archivos manipulados (nombres de hoja repetidos o largos, combinadas encimadas); importar XLSX con valores, fechas, fórmulas, formatos, colores del tema, combinadas, tamaños, ocultas, inmovilizado y todo lo que no se importa en el informe; XLSM sin macros; archivos rechazados sin dejar nada a medias; límite del plan y permisos; exportar XLSX (fórmulas, resultados guardados, formatos) y reimportarlo idéntico; resultado alterado en el archivo detectado; CSV/TSV (coma decimal, Windows-1252, protección contra inyección); límites; **LibreOffice** abre y recalcula igual, y los casos de funciones coinciden salvo diferencias documentadas |
 | pytest | `backend/tests/test_spreadsheet_names.py` (6) | Nombres en el evaluador (rangos, constantes, anidados, ciclos, ámbito); crear, cambiar, renombrar (también en las fórmulas) y eliminar con deshacer/rehacer exactos y recálculo de quien los usa; reglas y errores (inválido, ocupado, inexistente, lote rechazado completo); el nombre de la hoja gana al del libro; insertar/eliminar filas, renombrar y eliminar hojas, cortar y pegar con deshacer; duplicar libro; precedentes a través de un nombre |
+| pytest | `backend/tests/test_spreadsheet_formats.py` (21) | Notación F1C1 en ambos sentidos (10 casos y referencias fuera de la hoja); JSON con tipos y TXT; **SQL ejecutado en SQLite y en PostgreSQL** (tipos por columna, comillas y punto y coma en el texto, errores como NULL); HTML escapado (un `<script>` escrito en una celda queda como texto) con formato, combinadas y tamaños; XML de Excel 2003 exportado y reimportado igual, con nombres, y **LibreOffice lo abre y calcula igual**; XML 2003 de otro sistema (estilos con herencia, formatos con nombre, fechas, lógicos, errores, combinadas, columnas repetidas, hoja oculta, inmovilizado, nombres) también como `.xls`; página web con tablas (colspan/rowspan, `<th>`, estilos en línea, script ignorado, tabla anidada, una fórmula que llega como texto) también como `.xls`; texto separado por tabuladores como `.xls`; `.xls` dañado; **`.xls` de Excel 97-2003 escrito por LibreOffice** (valores, fechas, formatos, bordes, combinadas, ocultas, nombres); permisos y límites |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
 | Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
 ## 6. Limitaciones conocidas (Fases 1, 2 y 3 en curso)
 
 Importar y exportar:
 
-- Se importa siempre a un libro nuevo; importar a hojas del libro abierto («Datos → Importar datos») llega en una
-  siguiente iteración. Impresión y PDF, y los formatos TXT, JSON, XML, HTML y SQL están en desarrollo en esta fase; los libros `.xls` antiguos y los binarios `.xlsb` no se pueden importar (se pide guardarlos
-  como `.xlsx`).
+- Se importa siempre a un libro nuevo; importar a hojas del libro abierto («Datos → Importar datos») y la impresión
+  (con PDF desde el navegador) están en desarrollo en esta fase. Los binarios `.xlsb` no se pueden importar (se pide
+  guardarlos como `.xlsx`).
+- `.xls` (Excel 97-2003): llegan los valores y el formato, no las fórmulas (quedan sus resultados; el informe lo dice).
+  Una página web importada no trae fórmulas ni imágenes. JSON y SQL exportan los valores (no las fórmulas) de la hoja
+  actual, con la primera fila como nombres de columna si es texto; las filas vacías no se exportan; en SQL, una celda
+  con error en una columna de números se escribe como NULL (el archivo lo indica). El XML de Excel 2003 no tiene
+  color de pestaña.
 - No se importan: gráficos, imágenes, tablas dinámicas (quedan sus valores), validaciones, formatos condicionales,
   comentarios, hipervínculos (queda el texto), filtros, protección, grupos y configuración de impresión; el informe
   los cuenta. Las fuentes que REQUIEM no tiene se cambian por la predeterminada; texto girado, «reducir hasta ajustar»
@@ -686,8 +702,8 @@ Núcleo:
 
 ## 9. Instalación y mantenimiento (sección 27 del documento maestro)
 
-- **Instalación:** no requiere nada adicional a REQUIEM Control (sin dependencias nuevas en las fases 1 a 3). Las
-  migraciones `0019` y `0020` se aplican con `alembic upgrade head`. LibreOffice es opcional y solo se usa en pruebas.
+- **Instalación:** `pip install -r requirements.txt` (incluye xlrd para los `.xls`); las migraciones `0019` a `0021`
+  se aplican con `alembic upgrade head`. LibreOffice es opcional y solo se usa en las pruebas como verificador.
 - **Variables de entorno:** `MAX_UPLOAD_BYTES` (10 MB) y `MAX_UNCOMPRESSED_BYTES` (100 MB) limitan los archivos que
   se importan; el resto usa la configuración general de REQUIEM Control.
 - **Mantenimiento:** si cambia el motor de cálculo, subir `CALC_VERSION` (`app/sheets/calc/engine.py`): cada libro se
