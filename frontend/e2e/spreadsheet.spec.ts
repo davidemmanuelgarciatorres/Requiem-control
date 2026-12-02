@@ -227,7 +227,7 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
-  test('download as XLSX and CSV, then import the XLSX back: same values and every formula checked', async ({ page }) => {
+  test('download as XLSX, ODS and CSV, then import XLSX and ODS back: same values and every formula checked', async ({ page }) => {
     test.setTimeout(120_000);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -269,6 +269,18 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     const text = await readFile((await csv.path())!, 'utf-8');
     expect(text.replace('﻿', '').split('\r\n').slice(0, 5)).toEqual(['Producto,Monto', 'Martillo,1200.5', 'Taladro,$300.00', ',1500.5', ',alto']);
 
+    // También como ODS (LibreOffice / OpenOffice).
+    await menu(page, 'Archivo').click();
+    await page.getByRole('menuitem', { name: 'Descargar' }).click();
+    await page.getByRole('dialog', { name: 'Descargar' }).getByRole('radio', { name: /OpenDocument/ }).check();
+    const [ods] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('dialog', { name: 'Descargar' }).getByRole('button', { name: 'Descargar' }).click(),
+    ]);
+    expect(ods.suggestedFilename()).toBe('Libro sin título.ods');
+    const odsPath = test.info().outputPath('libro-ods.ods');
+    await ods.saveAs(odsPath);
+
     // Importar el XLSX descargado: libro nuevo, mismas cifras, y cada fórmula coincide con el resultado guardado.
     await page.getByRole('link', { name: 'Volver a mis libros' }).click();
     await page.getByRole('button', { name: 'Importar' }).click();
@@ -286,6 +298,18 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     await expect(cell(page, 'B3')).toHaveText('$300.00');
     await goTo(page, 'B4');
     await expect(page.getByRole('textbox', { name: 'Barra de fórmulas' })).toHaveValue('=SUM(B2:B3)');
+
+    // Y el ODS: mismas cifras y fórmulas comprobadas.
+    await page.getByRole('link', { name: 'Volver a mis libros' }).click();
+    await page.getByRole('button', { name: 'Importar' }).click();
+    const imp2 = page.getByRole('dialog', { name: 'Importar archivo' });
+    await imp2.getByLabel('Archivo').setInputFiles(odsPath);
+    await imp2.getByRole('button', { name: 'Importar' }).click();
+    await expect(imp2.getByText('Comprobado: 2 fórmulas dan el mismo resultado que guardó el archivo.')).toBeVisible();
+    await imp2.getByRole('button', { name: 'Abrir libro' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'libro-ods' })).toBeVisible();
+    await expect(cell(page, 'B4')).toHaveText('1500.5');
+    await expect(cell(page, 'B3')).toHaveText('$300.00');
     expect(errors).toEqual([]);
   });
 

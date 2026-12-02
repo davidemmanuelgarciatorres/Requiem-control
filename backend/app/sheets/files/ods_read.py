@@ -1,0 +1,593 @@
+"""Lectura de ODS (LibreOffice, OpenOffice, Google Sheets al descargar ODS) a `BookData`.
+
+El contenido se lee en streaming (fila por fila, liberando lo ya leído): un ODS puede declarar millones de filas o
+columnas repetidas vacías, que no se expanden. Se conservan valores, fechas, fórmulas (OpenFormula → REQUIEM),
+formatos (fuente, colores, relleno, alineación, ajuste, bordes, formatos numéricos), combinadas, anchos y altos,
+ocultas, inmovilizado (settings.xml), color de pestaña y hojas ocultas. Las macros nunca se ejecutan.
+"""
+
+import bisect
+import io
+import math
+import re
+import zipfile
+from datetime import date, datetime
+from typing import Any
+from xml.etree import ElementTree
+
+from app.errors import ApiError
+from app.sheets import values
+from app.sheets.calc import xl
+from app.sheets.calc.engine import parse_formula
+from app.sheets.calc.functions import lookup
+from app.sheets.calc.parser import calls_in
+from app.sheets.files.model import BookData, Key, Report, SheetData
+from app.sheets.files.odf_formulas import from_odf
+from app.sheets.files.odf_numfmt import Unsupported, excel_code
+from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, _overlaps, _px, _valid, input_for
+from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
+from app.sheets.refs import MAX_COLS, MAX_ROWS, a1
+from app.sheets.styles import FONTS
+
+MIMETYPES = {
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.spreadsheet-template",
+}
+MAX_ZIP_ENTRIES = 5000
+MAX_COMPRESSION_RATIO = 200
+DEFAULT_COL_PX = 100
+LO_DEFAULT_COL_PX = 85  # 2.258 cm, ancho predeterminado de LibreOffice
+MAX_STYLE_ONLY_SPAN = 100  # celdas solo con formato repetidas más que esto (áreas enteras con formato) se omiten
+_NS = {
+    "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+    "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+    "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+    "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0",
+    "fo": "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0",
+    "number": "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0",
+    "calcext": "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0",
+    "tableooo": "http://openoffice.org/2009/table",
+    "config": "urn:oasis:names:tc:opendocument:xmlns:config:1.0",
+    "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
+    "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+    "manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0",
+}
+_UNITS = {"cm": 96 / 2.54, "mm": 96 / 25.4, "in": 96.0, "pt": 96 / 72, "pc": 16.0, "px": 1.0}
+_LENGTH = re.compile(r"^\s*([0-9.]+)\s*(cm|mm|in|pt|pc|px)\s*$")
+_DURATION = re.compile(r"^-?P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$")
+_BORDER = re.compile(r"([0-9.]+)(pt|cm|mm|in|px)?\s+(\S+)\s+(#[0-9A-Fa-f]{6})")
+
+
+def q(name: str) -> str:
+    prefix, _, local = name.partition(":")
+    return f"{{{_NS[prefix]}}}{local}"
+
+
+def _px_length(value: str | None) -> float | None:
+    m = _LENGTH.match(value or "")
+    return float(m.group(1)) * _UNITS[m.group(2)] if m else None
+
+
+def check_package(content: bytes, max_uncompressed: int) -> bool:
+    """Valida el paquete ODS. Devuelve True si trae macros (no se importan ni se ejecutan)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_ZIP_ENTRIES:
+                raise ApiError(422, "import.suspicious", "El archivo tiene una estructura sospechosa.")
+            names = {i.filename for i in infos}
+            if "mimetype" not in names or "content.xml" not in names:
+                raise ApiError(422, "import.unsupported_format", "No es una hoja de cálculo ODS válida.")
+            uncompressed = sum(i.file_size for i in infos)
+            compressed = max(1, sum(i.compress_size for i in infos))
+            if uncompressed > max_uncompressed or uncompressed / compressed > MAX_COMPRESSION_RATIO:
+                raise ApiError(422, "import.suspicious", "El archivo descomprimido es demasiado grande.")
+            if zf.read("mimetype").decode("ascii", "replace").strip() not in MIMETYPES:
+                raise ApiError(422, "import.unsupported_format", "No es una hoja de cálculo ODS válida.")
+            if "META-INF/manifest.xml" in names and b"encryption-data" in zf.read("META-INF/manifest.xml"):
+                raise ApiError(422, "import.encrypted", "El archivo está protegido con contraseña.")
+            return any(n.startswith(("Basic/", "Scripts/")) for n in names)
+    except zipfile.BadZipFile as e:
+        raise ApiError(422, "import.corrupt", "El archivo está dañado o incompleto.") from e
+
+
+def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
+    macros = check_package(content, max_uncompressed)
+    report = Report("ods")
+    if macros:
+        report.warn("macros")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            names = set(zf.namelist())
+            styles_xml = zf.read("styles.xml") if "styles.xml" in names else None
+            settings_xml = zf.read("settings.xml") if "settings.xml" in names else None
+            reader = _Reader(report)
+            if styles_xml:
+                reader.load_styles(ElementTree.fromstring(styles_xml))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+            reader.frozen = _frozen_panes(settings_xml)
+            with zf.open("content.xml") as stream:
+                reader.read_content(stream)
+    except ElementTree.ParseError as e:
+        raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo ODS.") from e
+    if not reader.sheets:
+        raise ApiError(422, "import.no_sheets", "El libro no tiene hojas con celdas.")
+    return BookData(reader.sheets, report)
+
+
+def _frozen_panes(xml: bytes | None) -> dict[str, tuple[int, int]]:
+    """Filas y columnas inmovilizadas por hoja (settings.xml de LibreOffice)."""
+    if not xml:
+        return {}
+    try:
+        root = ElementTree.fromstring(xml)  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+    except ElementTree.ParseError:
+        return {}
+    out: dict[str, tuple[int, int]] = {}
+    for named in root.iter(q("config:config-item-map-named")):
+        if named.get(q("config:name")) != "Tables":
+            continue
+        for entry in named.findall(q("config:config-item-map-entry")):
+            items = {i.get(q("config:name")): (i.text or "") for i in entry.findall(q("config:config-item"))}
+            rows = int(items.get("VerticalSplitPosition") or 0) if items.get("VerticalSplitMode") == "2" else 0
+            cols = int(items.get("HorizontalSplitPosition") or 0) if items.get("HorizontalSplitMode") == "2" else 0
+            out[entry.get(q("config:name")) or ""] = (rows, cols)
+    return out
+
+
+class _Reader:
+    def __init__(self, report: Report) -> None:
+        self.report = report
+        self.sheets: list[SheetData] = []
+        self.frozen: dict[str, tuple[int, int]] = {}
+        self.styles: dict[str, ElementTree.Element] = {}  # estilos de celda, columna, fila y tabla por nombre
+        self.number_styles: dict[str, ElementTree.Element] = {}
+        self.fonts: dict[str, str] = {}
+        self.default_props: dict[str, str] = {}
+        self.cell_cache: dict[str | None, dict[str, Any] | None] = {}
+        self.sheet: SheetData | None = None
+
+    # ---- estilos
+
+    def _collect(self, container: ElementTree.Element) -> None:
+        for el in container:
+            tag = el.tag
+            name = el.get(q("style:name"))
+            if tag == q("style:style") and name:
+                self.styles[name] = el
+            elif tag.startswith(f"{{{_NS['number']}}}") and name:
+                self.number_styles[name] = el
+            elif tag == q("style:default-style") and el.get(q("style:family")) == "table-cell":
+                self.default_props = self._props(el)
+            elif tag == q("style:font-face") and name:
+                family = (el.get(q("svg:font-family")) or name).strip("'\"")
+                self.fonts[name] = family
+
+    def load_styles(self, root: ElementTree.Element) -> None:
+        for section in ("office:font-face-decls", "office:styles", "office:automatic-styles"):
+            for container in root.iter(q(section)):
+                self._collect(container)
+        default = self.styles.get("Default")
+        if default is not None:
+            self.default_props = {**self.default_props, **self._resolve("Default")}
+
+    def _props(self, el: ElementTree.Element) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for child in el:
+            out.update({k: v for k, v in child.attrib.items()})
+        if el.get(q("style:data-style-name")):
+            out["data-style"] = el.get(q("style:data-style-name")) or ""
+        return out
+
+    def _resolve(self, name: str | None, depth: int = 0) -> dict[str, str]:
+        el = self.styles.get(name or "")
+        if el is None or depth > 10:
+            return {}
+        parent = el.get(q("style:parent-style-name"))
+        return {**(self._resolve(parent, depth + 1) if parent else {}), **self._props(el)}
+
+    def cell_style(self, name: str | None) -> dict[str, Any] | None:
+        if name not in self.cell_cache:
+            self.cell_cache[name] = self._cell_style(name)
+        return self.cell_cache[name]
+
+    def _cell_style(self, name: str | None) -> dict[str, Any] | None:
+        if not name:
+            return None
+        p = self._resolve(name)
+        base = self.default_props
+        st: dict[str, Any] = {}
+
+        def changed(key: str) -> str | None:
+            value = p.get(q(key))
+            return value if value is not None and value != base.get(q(key)) else None
+
+        weight = p.get(q("fo:font-weight"), "normal")
+        if weight == "bold" or (weight.isdigit() and int(weight) >= 600):
+            st["b"] = True
+        if p.get(q("fo:font-style")) in ("italic", "oblique"):
+            st["i"] = True
+        underline = p.get(q("style:text-underline-style"), "none")
+        if underline != "none":
+            st["u"] = "double" if p.get(q("style:text-underline-type")) == "double" else "single"
+        if p.get(q("style:text-line-through-style"), "none") != "none":
+            st["s"] = True
+        font = p.get(q("style:font-name"))
+        family = self.fonts.get(font or "", font) if font else p.get(q("fo:font-family"))
+        base_font = base.get(q("style:font-name"))
+        base_family = self.fonts.get(base_font or "", base_font) if base_font else base.get(q("fo:font-family"))
+        if family and family.strip("'\"") != (base_family or "").strip("'\""):
+            family = family.strip("'\"")
+            if family in FONTS:
+                st["ff"] = family
+            else:
+                self.report.warn("fonts", self.sheet.name if self.sheet else None, item=family)
+        if size := changed("fo:font-size"):
+            pt = _px_length(size)
+            if pt is not None:
+                st["fs"] = min(72, max(6, round(pt * 72 / 96)))
+        bg = p.get(q("fo:background-color"))
+        if bg and re.match(r"^#[0-9A-Fa-f]{6}$", bg):
+            st["bg"] = bg.upper()
+        color = p.get(q("fo:color"))
+        if color and re.match(r"^#[0-9A-Fa-f]{6}$", color):
+            color = color.upper()
+            if color != "#000000" or "bg" in st:
+                st["fc"] = color
+        elif "bg" in st:
+            st["fc"] = "#000000"  # texto automático sobre un relleno: negro, como en LibreOffice
+        if p.get(q("style:text-align-source"), "fix") == "fix" and (align := p.get(q("fo:text-align"))):
+            ha = {
+                "start": "left",
+                "left": "left",
+                "center": "center",
+                "end": "right",
+                "right": "right",
+                "justify": "justify",
+            }
+            if align in ha and changed("fo:text-align"):
+                st["ha"] = ha[align]
+        va = p.get(q("style:vertical-align"))
+        if va in ("top", "middle"):
+            st["va"] = va
+        if p.get(q("fo:wrap-option")) == "wrap":
+            st["wr"] = True
+        if (margin := _px_length(p.get(q("fo:margin-left")))) and margin >= 6:
+            st["ind"] = min(15, max(1, round(margin / 12)))
+        if p.get(q("style:rotation-angle"), "0") not in ("0", "0deg", "360"):
+            self.report.warn("rotation", self.sheet.name if self.sheet else None)
+        if p.get(q("style:shrink-to-fit")) == "true":
+            self.report.warn("shrink", self.sheet.name if self.sheet else None)
+        all_sides = p.get(q("fo:border"))
+        for side, key in (("top", "bt"), ("bottom", "bb"), ("left", "bl"), ("right", "br")):
+            border = _border(p.get(q(f"fo:border-{side}")) or all_sides)
+            if border:
+                st[key] = border
+        if ds := p.get("data-style"):
+            try:
+                code = excel_code(ds, self.number_styles)
+            except Unsupported:
+                code = None
+                self.report.warn("number_formats", self.sheet.name if self.sheet else None)
+            if code and code != "General":
+                if len(code) <= 64:
+                    st["nf"] = code
+                else:
+                    self.report.warn("number_formats", self.sheet.name if self.sheet else None, item=code[:40])
+        return _valid(st)
+
+    # ---- contenido
+
+    def read_content(self, stream: Any) -> None:
+        cols: list[tuple[int, int, str | None]] = []  # (desde, hasta, estilo de celda predeterminado)
+        col_starts: list[int] = []
+        state: dict[str, Any] = {}
+        depth_group = 0
+        for event, el in ElementTree.iterparse(stream, events=("start", "end")):  # noqa: S314 - expat ≥ 2.4
+            tag = el.tag
+            if event == "start":
+                if tag == q("table:table"):
+                    if len(self.sheets) >= MAX_SHEETS:
+                        raise ApiError(
+                            422, "import.too_many_sheets", "El libro tiene demasiadas hojas.", {"limit": MAX_SHEETS}
+                        )
+                    self._start_sheet(el, state)
+                    cols, col_starts = [], []
+                elif tag in (q("table:table-row-group"), q("table:table-column-group")):
+                    depth_group += 1
+                    if self.sheet:
+                        self.report.warn("groups", self.sheet.name)
+                continue
+            if tag in (q("office:automatic-styles"), q("office:font-face-decls")):
+                self._collect(el)
+                self.cell_cache.clear()
+                el.clear()
+            elif tag == q("table:table-column") and self.sheet is not None:
+                self._column(el, state, cols, col_starts)
+                el.clear()
+            elif tag == q("table:table-row") and self.sheet is not None:
+                self._row(el, state, cols, col_starts)
+                el.clear()
+            elif tag == q("table:table") and self.sheet is not None:
+                self._finish_sheet(state)
+                el.clear()
+            elif tag == q("draw:frame") and self.sheet is not None:
+                is_image = el.find(q("draw:image")) is not None and el.find(q("draw:object")) is None
+                self.report.warn("images" if is_image else "charts", self.sheet.name)
+            elif tag == q("table:named-expressions"):
+                for named in el:
+                    self.report.warn("defined_names", item=named.get(q("table:name")))
+                el.clear()
+            elif tag == q("table:content-validations"):
+                self.report.warn("validations", n=len(list(el)))
+                el.clear()
+            elif tag == q("table:data-pilot-tables"):
+                self.report.warn("pivots", n=len(list(el)))
+                el.clear()
+            elif tag == q("table:database-ranges"):
+                self.report.warn("filters", n=sum(1 for r in el if r.get(q("table:display-filter-buttons")) == "true"))
+                el.clear()
+            elif tag == q("calcext:conditional-formats") and self.sheet is not None:
+                self.report.warn("conditional_formats", self.sheet.name, len(list(el)))
+                el.clear()
+            elif tag in (q("table:table-row-group"), q("table:table-column-group")):
+                depth_group -= 1
+
+    def _start_sheet(self, el: ElementTree.Element, state: dict[str, Any]) -> None:
+        name = el.get(q("table:name")) or f"Hoja {len(self.sheets) + 1}"
+        props = self._resolve(el.get(q("table:style-name")))
+        color = props.get(q("tableooo:tab-color"))
+        self.sheet = SheetData(
+            name=name,
+            hidden=props.get(q("table:display")) == "false",
+            color=color.upper() if color and re.match(r"^#[0-9A-Fa-f]{6}$", color) else None,
+        )
+        if el.get(q("table:protected")) == "true":
+            self.report.warn("protection", name)
+        if el.get(q("table:print-ranges")):
+            self.report.warn("print_settings", name)
+        state.clear()
+        state.update(r=0, max_r=0, max_c=0, widths={}, hidden_cols=[], hidden_rows=[], col=0)
+
+    def _column(self, el: ElementTree.Element, state: dict[str, Any], cols: list[Any], starts: list[int]) -> None:
+        repeat = int(el.get(q("table:number-columns-repeated")) or 1)
+        start = state["col"]
+        end = min(start + repeat, MAX_COLS)
+        state["col"] = start + repeat
+        if start >= MAX_COLS:
+            return
+        default_style = el.get(q("table:default-cell-style-name"))
+        cols.append((start, end - 1, default_style if default_style != "Default" else None))
+        starts.append(start)
+        width = _px_length(self._resolve(el.get(q("table:style-name"))).get(q("style:column-width")))
+        px = _px(width) if width else LO_DEFAULT_COL_PX
+        if repeat <= MAX_STYLE_ONLY_SPAN:  # las corridas enormes son «el resto de la hoja»: solo se usan las usadas
+            for c in range(start, end):
+                state["widths"][c] = px
+        else:
+            state["tail_px"] = px
+        if el.get(q("table:visibility")) in ("collapse", "filter"):
+            state["hidden_cols"].append([start, end - 1])
+
+    def _column_style(self, c: int, cols: list[Any], starts: list[int]) -> str | None:
+        i = bisect.bisect_right(starts, c) - 1
+        if i >= 0 and cols[i][0] <= c <= cols[i][1]:
+            style: str | None = cols[i][2]
+            return style
+        return None
+
+    def _row(self, el: ElementTree.Element, state: dict[str, Any], cols: list[Any], starts: list[int]) -> None:
+        sheet = self.sheet
+        assert sheet is not None
+        repeat = int(el.get(q("table:number-rows-repeated")) or 1)
+        r0 = state["r"]
+        state["r"] = r0 + repeat
+        if r0 >= MAX_ROWS:
+            return
+        repeat = min(repeat, MAX_ROWS - r0)
+        if el.get(q("table:visibility")) in ("collapse", "filter"):
+            state["hidden_rows"].append([r0, r0 + repeat - 1])
+        props = self._resolve(el.get(q("table:style-name")))
+        if props.get(q("style:use-optimal-row-height")) == "false" and repeat <= MAX_STYLE_ONLY_SPAN:
+            height = _px_length(props.get(q("style:row-height")))
+            if height:
+                for r in range(r0, r0 + repeat):
+                    if len(sheet.row_heights) >= MAX_ROW_HEIGHTS:
+                        self.report.warn("row_heights", sheet.name)
+                        break
+                    sheet.row_heights[str(r)] = _px(height)
+        c = 0
+        for cell in el:
+            crep = int(cell.get(q("table:number-columns-repeated")) or 1)
+            if cell.tag != q("table:table-cell") or c >= MAX_COLS:
+                c += crep
+                continue
+            span_c = int(cell.get(q("table:number-columns-spanned")) or 1)
+            span_r = int(cell.get(q("table:number-rows-spanned")) or 1)
+            got = self._cell(cell, cols, starts, c, (r0, c))
+            if got is None and (span_c > 1 or span_r > 1):
+                got = (None, None, None, None, False)  # combinada vacía: no tiene contenido, pero sí su área
+            if got is None:
+                c += crep
+                continue
+            raw, value, style, cached, is_formula = got
+            if raw is None and value is None and (crep > MAX_STYLE_ONLY_SPAN or repeat > MAX_STYLE_ONLY_SPAN):
+                c += crep  # un área enorme solo con formato (filas o columnas enteras): no se copia celda por celda
+                continue
+            for rr in range(r0, r0 + repeat):
+                for cc in range(c, min(c + crep, MAX_COLS)):
+                    key = (rr, cc)
+                    if raw is not None or value is not None or style is not None:
+                        sheet.cells[key] = (raw, value, style)
+                    if is_formula:
+                        sheet.cached[key] = cached
+                    if span_c > 1 or span_r > 1:
+                        box = [rr, cc, min(rr + span_r - 1, MAX_ROWS - 1), min(cc + span_c - 1, MAX_COLS - 1)]
+                        if not _overlaps(box, sheet.merges):
+                            sheet.merges.append(box)
+                            state["max_r"] = max(state["max_r"], box[2])
+                            state["max_c"] = max(state["max_c"], box[3])
+                    if len(sheet.cells) > MAX_SHEET_CELLS:
+                        raise ApiError(
+                            422,
+                            "import.too_many_cells",
+                            "Una hoja tiene demasiadas celdas.",
+                            {"sheet": sheet.name, "limit": MAX_SHEET_CELLS},
+                        )
+            state["max_r"] = max(state["max_r"], r0 + repeat - 1)
+            state["max_c"] = max(state["max_c"], min(c + crep, MAX_COLS) - 1)
+            c += crep
+
+    def _cell(
+        self, cell: ElementTree.Element, cols: list[Any], starts: list[int], c: int, key: Key
+    ) -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, bool] | None:
+        sheet = self.sheet
+        assert sheet is not None
+        style = self.cell_style(cell.get(q("table:style-name")) or self._column_style(c, cols, starts))
+        if cell.find(q("office:annotation")) is not None:
+            self.report.warn("comments", sheet.name)
+        if cell.find(f".//{q('text:a')}") is not None:
+            self.report.warn("hyperlinks", sheet.name)
+        typed = _typed(cell)
+        formula = cell.get(q("table:formula"))
+        if formula:
+            raw, external = from_odf(formula)
+            if raw is not None:
+                if external:
+                    self.report.warn("external_links", sheet.name, item=a1(*key))
+                node = parse_formula(raw, ".")
+                if node is None:
+                    self.report.warn("formula_errors", sheet.name, item=a1(*key))
+                else:
+                    for name in sorted(calls_in(node)):
+                        if lookup(name) is None:
+                            self.report.warn("unknown_functions", sheet.name, item=name.upper())
+                return raw, None, style, typed, True
+        if typed is None:
+            return (None, None, style, None, False) if style else None
+        return input_for(typed, (style or {}).get("nf")), typed, style, None, False
+
+    def _finish_sheet(self, state: dict[str, Any]) -> None:
+        sheet = self.sheet
+        assert sheet is not None
+        max_r, max_c = state["max_r"], state["max_c"]
+        tail = state.get("tail_px", LO_DEFAULT_COL_PX)
+        for c in range(max_c + 1):
+            px = state["widths"].get(c, tail)
+            if px != DEFAULT_COL_PX:
+                sheet.col_widths[str(c)] = px
+        for c, px in state["widths"].items():
+            if c > max_c and px not in (LO_DEFAULT_COL_PX, DEFAULT_COL_PX):
+                sheet.col_widths[str(c)] = px  # columnas con ancho propio aunque estén vacías
+        sheet.hidden_cols = _merge_ranges(state["hidden_cols"], MAX_COLS)
+        sheet.hidden_rows = _merge_ranges(state["hidden_rows"], MAX_ROWS)
+        rows, cols = self.frozen.get(sheet.name, (0, 0))
+        if rows > 500 or cols > 100:
+            self.report.warn("frozen_too_large", sheet.name)
+        sheet.frozen_rows, sheet.frozen_cols = min(max(rows, 0), 500), min(max(cols, 0), 100)
+        hidden_end = max([0] + [b for _, b in sheet.hidden_rows if b < 1_000_000])
+        sheet.row_count = min(MAX_ROWS, max(1000, max_r + 1, sheet.frozen_rows + 1, min(hidden_end + 1, MAX_ROWS)))
+        sheet.col_count = min(MAX_COLS, max(26, max_c + 1, sheet.frozen_cols + 1))
+        self.sheets.append(sheet)
+        self.sheet = None
+
+
+# ---- valores
+
+
+def _paragraph_text(p: ElementTree.Element) -> str:
+    out = [p.text or ""]
+    for child in p:
+        tag = child.tag
+        if tag == q("text:s"):
+            out.append(" " * int(child.get(q("text:c")) or 1))
+        elif tag == q("text:tab"):
+            out.append("\t")
+        elif tag == q("text:line-break"):
+            out.append("\n")
+        elif tag in (q("office:annotation"), q("office:annotation-end")):
+            pass
+        else:  # text:span, text:a…: su texto
+            out.append(_paragraph_text(child))
+        out.append(child.tail or "")
+    return "".join(out)
+
+
+def cell_text(cell: ElementTree.Element) -> str | None:
+    paragraphs = [_paragraph_text(p) for p in cell.findall(q("text:p"))]
+    return "\n".join(paragraphs) if paragraphs else None
+
+
+def _serial_from_date(text: str) -> float | None:
+    try:
+        if "T" in text:
+            return xl.datetime_serial(datetime.fromisoformat(text[:26]))
+        return xl.date_serial(date.fromisoformat(text[:10]))
+    except ValueError:
+        return None
+
+
+def _duration(text: str) -> float | None:
+    m = _DURATION.match(text.strip())
+    if not m:
+        return None
+    days, hours, minutes, seconds = (float(x) if x else 0.0 for x in m.groups())
+    total = days + (hours * 3600 + minutes * 60 + seconds) / 86400
+    return -total if text.strip().startswith("-") else total
+
+
+def _typed(cell: ElementTree.Element) -> dict[str, Any] | None:
+    """Valor tipado de la celda (o el resultado guardado de una fórmula)."""
+    kind = cell.get(q("calcext:value-type")) or cell.get(q("office:value-type"))
+    if kind == "error":
+        code = (cell_text(cell) or "").strip().upper()
+        return {"t": "e", "v": code} if code in values.ERRORS else None
+    kind = cell.get(q("office:value-type")) or kind
+    if kind in ("float", "percentage", "currency"):
+        try:
+            n = float(cell.get(q("office:value")) or "")
+        except ValueError:
+            return None
+        return {"t": "n", "v": n} if math.isfinite(n) else {"t": "e", "v": "#NUM!"}
+    if kind == "date":
+        serial = _serial_from_date(cell.get(q("office:date-value")) or "")
+        return {"t": "n", "v": serial} if serial is not None else None
+    if kind == "time":
+        frac = _duration(cell.get(q("office:time-value")) or "")
+        return {"t": "n", "v": frac} if frac is not None else None
+    if kind == "boolean":
+        return {"t": "b", "v": (cell.get(q("office:boolean-value")) or "").lower() == "true"}
+    text = cell.get(q("office:string-value"))
+    if text is None:
+        text = cell_text(cell)
+    if text is None or (kind is None and text == ""):
+        return None
+    return {"t": "s", "v": text[: values.MAX_INPUT]}
+
+
+def _border(value: str | None) -> dict[str, str] | None:
+    if not value or value == "none":
+        return None
+    m = _BORDER.search(value)
+    if not m:
+        return None
+    width = (_px_length(m.group(1) + (m.group(2) or "pt")) or 1) * 72 / 96
+    kind = m.group(3)
+    if kind.startswith("double") or kind in ("thick-thin", "thin-thick"):  # LibreOffice: double, double-thin…
+        style = "double"
+    elif kind in ("dashed", "fine-dashed", "dash-dot", "dash-dot-dot"):
+        style = "dashed"
+    elif kind == "dotted":
+        style = "dotted"
+    else:
+        style = "thin" if width < 1.5 else "medium" if width < 2.5 else "thick"
+    return {"s": style, "c": m.group(4).upper()}
+
+
+def _merge_ranges(items: list[list[int]], limit: int) -> list[list[int]]:
+    out: list[list[int]] = []
+    for a, b in sorted([max(0, a), min(b, limit - 1)] for a, b in items):
+        if out and a <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out

@@ -200,7 +200,12 @@ def test_macros_are_dropped_with_a_warning_and_bad_files_are_refused(client, mon
 
     refused("vacio.xlsx", b"", "import.empty")
     refused("informe.pdf", b"%PDF-1.4", "import.unsupported_format")
-    refused("libro.ods", b"PK\x03\x04", "import.unsupported_format")
+    refused("libro.ods", b"PK\x03\x04", "import.corrupt")
+    not_ods = io.BytesIO()
+    with zipfile.ZipFile(not_ods, "w") as z:
+        z.writestr("mimetype", "application/zip")
+        z.writestr("content.xml", "<x/>")
+    refused("libro.ods", not_ods.getvalue(), "import.unsupported_format")
     refused("viejo.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "import.unsupported_format")
     refused("viejo.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "import.legacy_or_encrypted")
     refused("datos.csv", plain, "import.extension_mismatch")
@@ -594,3 +599,221 @@ def test_sheet_names_are_made_valid_and_unique():
         "Hoja 4 (2)",
         "x" * 100,
     ]
+
+
+# ---- ODS (LibreOffice / OpenOffice) ------------------------------------------------------------------------------
+
+ODS = "application/vnd.oasis.opendocument.spreadsheet"
+
+
+def test_openformula_travels_between_requiem_and_ods():
+    from app.sheets.files.odf_formulas import from_odf, to_odf
+    from app.sheets.files.ods_write import paragraphs
+
+    sheets = {"Hoja 1", "Mi hoja", "Ciclo"}
+    assert from_odf("of:=SUM([.A1:.A3];[$'Mi hoja'.B1])") == ("=SUM(A1:A3,'Mi hoja'!B1)", False)
+    assert from_odf('of:=COM.MICROSOFT.CONCAT([.A1];" ";[.$B$2])') == ('=CONCAT(A1," ",$B$2)', False)
+    assert from_odf("of:=IF(TRUE();1;SUM([.C:.C]))")[0] == "=IF(TRUE(),1,SUM(C:C))"
+    assert from_odf("of:=[$Ciclo.A1:.B2]")[0] == "=Ciclo!A1:B2"
+    assert from_odf("of:=['file:///x.ods'#$Hoja1.A1]") == ("=#REF!", True)
+    assert from_odf("of:=[.#REF!]+1")[0] == "=#REF!+1"
+    assert from_odf('of:="[.A1]"&[.A1]')[0] == '="[.A1]"&A1'  # dentro de un texto no se toca
+    assert from_odf("texto") == (None, False)
+    assert to_odf("=SUMA(A1:A3;'Mi hoja'!B1)", ".", sheets) == "of:=SUM([.A1:.A3];[$'Mi hoja'.B1])"
+    assert to_odf('=SI(A1>1,5;VERDADERO;"no")', ",", sheets) == 'of:=IF([.A1]>1.5;TRUE();"no")'
+    assert to_odf("=CONCAT(A1;B:B)+Nada!A1+Ciclo!$A$1", ".", sheets) == (
+        "of:=COM.MICROSOFT.CONCAT([.A1];[.B:.B])+#REF!+[$Ciclo.$A$1]"
+    )
+    assert to_odf("=SUMA(", ".", sheets) is None
+    # Texto en ODF: los espacios repetidos, tabuladores y saltos de línea se escriben aparte.
+    assert paragraphs("a b") == "<text:p>a b</text:p>"
+    assert (
+        paragraphs("  a\tb  \nc")
+        == '<text:p><text:s text:c="2"/>a<text:tab/>b<text:s text:c="2"/></text:p><text:p>c</text:p>'
+    )
+
+
+def test_number_formats_travel_between_excel_codes_and_ods():
+    from xml.etree import ElementTree
+
+    from app.sheets.files.odf_numfmt import NS, excel_code, odf_number_styles, styles_by_name
+
+    def back(code):
+        xml = odf_number_styles(code, "N1")
+        if xml is None:
+            return None
+        root = ElementTree.fromstring("<r " + " ".join(f'xmlns:{k}="{v}"' for k, v in NS.items()) + f">{xml}</r>")  # noqa: S314 - XML generado por la prueba
+        return excel_code("N1", styles_by_name(list(root)))
+
+    for same in ["0", "0.00", "#,##0", "#,##0.00", "#,#00", "0%", "0.00%", "0.00E+00", "#,##0,", "dd/mm/yyyy"]:
+        assert back(same) == same, same
+    for same in [
+        "dd/mm/yyyy hh:mm",
+        "hh:mm",
+        "h:mm:ss",
+        "[h]:mm",
+        "d mmm yyyy",
+        "hh:mm AM/PM",
+        "@",
+        "#,##0.00;[Red]-#,##0.00",
+    ]:
+        assert back(same) == same, same
+    assert back('"$"#,##0.00') == "$#,##0.00"
+    assert back("# ?/?") is None  # las fracciones no tienen equivalente: quedan con el formato automático
+
+
+def test_export_ods_keeps_everything_and_reimports_identically(client):
+    client.register("ana@example.com")
+    wb, s1, _s2, long_name = build_requiem_book(client)
+    r = export(client, wb["id"], "ods")
+    assert r.headers["content-type"] == ODS and 'filename="Cierre.ods"' in r.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        first = z.infolist()[0]
+        assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
+        content = z.read("content.xml").decode()
+    assert 'table:formula="of:=SUM([.B2:.B3])"' in content
+    assert "COM.MICROSOFT.CONCAT" in content and "COM.MICROSOFT.STDEV.S" in content
+    assert f"[$'{long_name}'.A1]" in content  # en ODS los nombres de hoja no se recortan
+
+    back = upload(client, "Cierre.ods", r.content)
+    assert back["report"]["format"] == "ods" and back["report"]["mismatch_count"] == 0
+    assert back["report"]["checked"] == 7  # las 6 fórmulas + el #N/A escrito a mano, que en ODS va como =#N/A
+    got_wb = back["workbook"]
+    assert [s["name"] for s in got_wb["sheets"]] == ["Cierre", long_name]
+    original, again = cells(client, wb, s1), cells(client, got_wb, got_wb["sheets"][0]["id"])
+    assert {k: v["v"] for k, v in again.items()} == {k: v["v"] for k, v in original.items()}
+    for key in [(0, 0), (0, 1), (4, 1), (3, 1), (2, 1)]:
+        assert again[key]["s"] == original[key]["s"], key
+    assert again[(4, 1)]["i"] == "=SUM(B2:B3)" and again[(3, 1)]["i"] == "30/11/2026"
+    meta, orig = got_wb["sheets"][0], wb_meta(client, wb)
+    for field in ("merges", "frozen_rows", "frozen_cols", "hidden_rows", "col_widths", "row_heights"):
+        assert meta[field] == orig[field], field
+    assert got_wb["sheets"][1]["color"] == "#00B050"
+
+
+def wb_meta(client, wb):
+    return client.get(f"/api/workbooks/{wb['id']}").json()["sheets"][0]
+
+
+@pytest.mark.skipif(SOFFICE is None, reason="LibreOffice no está instalado")
+def test_libreoffice_reads_our_ods_and_requiem_reads_libreoffice_ods(client, tmp_path):
+    client.register("ana@example.com")
+    wb, _s1, _s2, _long = build_requiem_book(client)
+    # LibreOffice abre nuestro ODS, recalcula con su motor y lo guarda como XLSX: fórmulas y resultados intactos.
+    xlsx = libreoffice_convert(tmp_path / "a", export(client, wb["id"], "ods").content, "Cierre.ods", "xlsx")
+    ws = load_workbook(io.BytesIO(xlsx))["Cierre"]
+    assert ws["B5"].value == "=SUM(B2:B3)" and ws["B6"].value == '=IF(B5>100,"alto","bajo")'
+    vals = load_workbook(io.BytesIO(xlsx), data_only=True)["Cierre"]
+    assert (
+        vals["B5"].value == pytest.approx(1200.65) and vals["B7"].value == "Martillo Taladro" and vals["B8"].value == 42
+    )
+    assert vals["B4"].value == datetime(2026, 11, 30) and ws["A1"].font.b
+    # (El inmovilizado va en settings.xml, que LibreOffice solo aplica con una ventana abierta, no al convertir sin
+    # pantalla: lo prueba la ida y vuelta con REQUIEM.)
+    # Un ODS escrito por LibreOffice (con formatos): REQUIEM lo importa y cada fórmula coincide con LibreOffice.
+    lo_ods = libreoffice_convert(tmp_path / "b", export(client, wb["id"]).content, "Cierre.xlsx", "ods")
+    got = upload(client, "Cierre LibreOffice.ods", lo_ods)
+    report = got["report"]
+    assert report["format"] == "ods" and report["checked"] >= 6 and report["mismatch_count"] == 0, report["mismatches"]
+    sheet = got["workbook"]["sheets"][0]
+    assert sheet["merges"] == [[14, 0, 14, 2]]
+    # LibreOffice pasa el ancho de Excel (en caracteres) a su medida con sus propias fuentes: ±10 %.
+    assert sheet["hidden_rows"] == [[20, 21]] and abs(sheet["col_widths"]["0"] - 150) <= 15
+    c = cells(client, got["workbook"], sheet["id"])
+    assert c[(0, 0)]["s"]["b"] is True and c[(0, 0)]["s"]["bg"] == "#1F4E78" and c[(0, 0)]["s"]["fc"] == "#FFFFFF"
+    assert c[(4, 1)]["s"]["nf"] == "#,##0.00" and c[(4, 1)]["s"]["bb"]["s"] == "double"
+    assert c[(3, 1)]["v"] == {"t": "n", "v": 46356} and c[(3, 1)]["i"] == "30/11/2026"
+
+
+@pytest.mark.skipif(SOFFICE is None, reason="LibreOffice no está instalado")
+def test_function_cases_written_by_libreoffice_as_ods_agree_with_requiem(client, tmp_path):
+    """Los casos de las 190 funciones, guardados por LibreOffice en ODS (OpenFormula), importados en REQUIEM."""
+    from app.sheets.files.ods_read import read_ods
+    from tests.test_formula_functions import CASES, DATOS
+
+    client.register("ana@example.com")
+    names = {"Datos": "Datos", "Hoja 2": "Hoja 2", "Ciclo": "Ciclo"}
+    book = XWorkbook()
+    ws = book.active
+    ws.title = "Datos"
+    from app.sheets import values
+
+    for ref, v in DATOS.items():
+        if isinstance(v, str) and v.startswith("="):
+            ws[ref] = "=" + to_excel(v, ".", names)
+        elif isinstance(v, str):
+            typed = values.parse_input(v, decimal=".", dmy=True).value
+            ws[ref] = typed["v"]
+            if typed["t"] == "s":
+                ws[ref].data_type = "s"
+        else:
+            ws[ref] = v
+    other = book.create_sheet("Hoja 2")
+    other["A1"], other["B1"] = 100, "=A1*2"
+    loop = book.create_sheet("Ciclo")
+    loop["A1"], loop["B1"] = "=B1", "=A1"
+    rows = {}
+    for i, (formula, expected) in enumerate(CASES):
+        if (f := to_excel(formula, ".", names)) is not None and "RAND" not in f and "NOW" not in f and "TODAY" not in f:
+            ws.cell(row=200 + i, column=26).value = "=" + f
+            rows[(199 + i, 25)] = (formula, expected)
+    lo_ods = libreoffice_convert(tmp_path, xlsx_bytes(book), "casos.xlsx", "ods")
+    imported = upload(client, "casos.ods", lo_ods)
+    sheet = imported["workbook"]["sheets"][0]
+    ours = cells(client, imported["workbook"], sheet["id"], (199, 25, 199 + len(CASES), 25))
+    theirs = read_ods(lo_ods, max_uncompressed=100 * 1024 * 1024).sheets[0].cached
+    unexplained = []
+    for key, (formula, expected) in rows.items():
+        got, lo = ours[key]["v"], theirs.get(key)
+        same = lo is None or (
+            math.isclose(got["v"], lo["v"], rel_tol=1e-9, abs_tol=1e-9)
+            if got and lo and got["t"] == lo["t"] == "n"
+            else (got or {"t": "s", "v": ""}) == lo
+        )
+        if not same and not _lo_explains(formula, expected, lo):
+            unexplained.append((formula, got, lo))
+    assert len(rows) > 350 and unexplained == []
+
+
+def test_ods_safety_macros_encryption_and_huge_repeats(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client, "Base")
+    apply(client, wb, put(s1, (0, 0, "1"), (1, 0, "=A1*2")))
+    base = export(client, wb["id"], "ods").content
+
+    def patched(extra=None, replace=None):
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(base)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if replace and item.filename in replace:
+                    data = replace[item.filename](data)
+                dst.writestr(item, data)
+            for name, data in (extra or {}).items():
+                dst.writestr(name, data)
+        return out.getvalue()
+
+    # Macros de LibreOffice Basic: se avisa; no se importan ni se ejecutan.
+    got = upload(client, "macros.ods", patched(extra={"Basic/Standard/Module1.xml": "<x/>"}))
+    assert warning(got["report"], "macros") is not None
+    assert cells(client, got["workbook"], got["workbook"]["sheets"][0]["id"])[(1, 0)]["v"] == {"t": "n", "v": 2}
+    # Cifrado: se pide quitar la contraseña.
+    encrypted = patched(
+        replace={
+            "META-INF/manifest.xml": lambda d: d.replace(
+                b"</manifest:manifest>", b"<manifest:encryption-data/></manifest:manifest>"
+            )
+        }
+    )
+    assert upload(client, "cifrado.ods", encrypted, status=422)["error"]["code"] == "import.encrypted"
+
+    # Un millón de filas repetidas y columnas enteras con formato: se leen sin expandirlas.
+    def huge(content):
+        row = (
+            b'<table:table-row table:number-rows-repeated="1048000">'
+            b'<table:table-cell table:number-columns-repeated="16000" table:style-name="ce1"/></table:table-row>'
+        )
+        return content.replace(b"</table:table>", row + b"</table:table>", 1)
+
+    got = upload(client, "enorme.ods", patched(replace={"content.xml": huge}))
+    assert got["report"]["sheets"][0]["cells"] == 2

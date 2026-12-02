@@ -18,16 +18,27 @@ from app.sheets import service as books
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.functions import VOLATILE, lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import delimited, xlsx_read, xlsx_write
+from app.sheets.files import delimited, ods_read, ods_write, xlsx_read, xlsx_write
 from app.sheets.files.model import MAX_LIST, BookData, SheetData
 from app.sheets.ops import Applier
 from app.sheets.refs import a1
 
-MAX_EXPORT_CELLS = 1_000_000  # celdas con contenido por exportación a XLSX
+MAX_EXPORT_CELLS = 1_000_000  # celdas con contenido por exportación a XLSX u ODS
 MAX_DELIMITED_FIELDS = 5_000_000  # filas × columnas de una hoja exportada a CSV/TSV
-_EXTENSIONS = {"xlsx": "xlsx", "xlsm": "xlsx", "xltx": "xlsx", "xltm": "xlsx", "csv": "csv", "tsv": "tsv", "txt": "csv"}
+_EXTENSIONS = {
+    "xlsx": "xlsx",
+    "xlsm": "xlsx",
+    "xltx": "xlsx",
+    "xltm": "xlsx",
+    "ods": "ods",
+    "ots": "ods",
+    "csv": "csv",
+    "tsv": "tsv",
+    "txt": "csv",
+}
 MEDIA = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ods": "application/vnd.oasis.opendocument.spreadsheet",
     "csv": "text/csv; charset=utf-8",
     "tsv": "text/tab-separated-values; charset=utf-8",
 }
@@ -48,19 +59,20 @@ def read_file(content: bytes, filename: str) -> BookData:
         raise ApiError(422, "import.empty", "El archivo está vacío.")
     stem, ext = _split_name(filename)
     kind = _EXTENSIONS.get(ext)
-    if ext == "ods":
-        raise ApiError(422, "import.unsupported_format", "Los archivos ODS todavía no se pueden importar.")
     if ext == "xlsb":
         raise ApiError(422, "import.unsupported_format", "Los libros binarios (.xlsb) no se pueden importar.")
     if kind is None:
-        raise ApiError(422, "import.unsupported_format", "Formato no admitido. Usa XLSX, CSV o TSV.")
+        raise ApiError(422, "import.unsupported_format", "Formato no admitido. Usa XLSX, ODS, CSV o TSV.")
     if content.startswith(OLE_SIGNATURE):
         raise ApiError(422, "import.legacy_or_encrypted", "Libro .xls antiguo o protegido con contraseña.")
     if content.startswith(ZIP_SIGNATURE):
-        if kind != "xlsx":
-            raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
-        return xlsx_read.read_xlsx(content, max_uncompressed=get_settings().max_uncompressed_bytes)
-    if kind == "xlsx":
+        limit = get_settings().max_uncompressed_bytes
+        if kind == "xlsx":
+            return xlsx_read.read_xlsx(content, max_uncompressed=limit)
+        if kind == "ods":
+            return ods_read.read_ods(content, max_uncompressed=limit)
+        raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
+    if kind in ("xlsx", "ods"):
         raise ApiError(422, "import.extension_mismatch", "El contenido no coincide con la extensión del archivo.")
     return delimited.read_delimited(content, tab=ext == "tsv", sheet_name=stem)
 
@@ -252,7 +264,7 @@ def export(
     """Devuelve (contenido, tipo MIME, Content-Disposition)."""
     settings = {**books.DEFAULT_SETTINGS, **(wb.settings or {})}
     sheets = books.live_sheets(db, wb.id)
-    if fmt == "xlsx":
+    if fmt in ("xlsx", "ods"):
         total = db.execute(
             select(func.count()).select_from(SheetCell).where(SheetCell.sheet_id.in_([s.id for s in sheets]))
         ).scalar_one()
@@ -260,7 +272,9 @@ def export(
             raise ApiError(
                 422, "export.too_large", "El libro es demasiado grande para exportarlo.", {"limit": MAX_EXPORT_CELLS}
             )
-        data = xlsx_write.build_xlsx(wb.name, settings, [xlsx_write.SheetRows(s, _cells(db, s.id)) for s in sheets])
+        rows = [xlsx_write.SheetRows(s, _cells(db, s.id)) for s in sheets]
+        build = xlsx_write.build_xlsx if fmt == "xlsx" else ods_write.build_ods
+        data = build(wb.name, settings, rows)
         name = wb.name
     else:
         sheet = (

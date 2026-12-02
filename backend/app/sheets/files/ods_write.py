@@ -1,0 +1,493 @@
+"""Escritura de un libro de REQUIEM como ODS (OpenDocument, el formato de LibreOffice).
+
+El XML se escribe como texto, fila por fila (un árbol en memoria con un millón de celdas sería enorme). Se
+conservan valores (fechas y horas como tales), fórmulas en OpenFormula con su resultado, formatos (fuente, colores,
+relleno, alineación, ajuste, sangría, bordes y formatos numéricos), combinadas, anchos y altos, filas y columnas
+ocultas, inmovilizado, color de pestaña y hojas ocultas.
+"""
+
+import io
+import itertools
+import json
+import math
+import zipfile
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+from xml.sax.saxutils import escape, quoteattr
+
+from app.sheets import values
+from app.sheets.calc import numfmt
+from app.sheets.calc.lexer import is_formula
+from app.sheets.files.delimited import display
+from app.sheets.files.odf_formulas import to_odf
+from app.sheets.files.odf_numfmt import odf_number_styles
+from app.sheets.files.xlsx_write import SheetRows
+
+DEFAULT_COL_PX = 100
+DEFAULT_ROW_PX = 24
+MIMETYPE = "application/vnd.oasis.opendocument.spreadsheet"
+_NAMESPACES = (
+    'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+    'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+    'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+    'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+    'xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" '
+    'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+    'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" '
+    'xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" '
+    'xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" '
+    'xmlns:tableooo="http://openoffice.org/2009/table" '
+    'xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" '
+    'xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" '
+    'xmlns:dc="http://purl.org/dc/elements/1.1/"'
+)
+_BORDER_WIDTH = {"thin": "0.74pt", "medium": "1.76pt", "thick": "2.49pt", "dashed": "0.74pt", "dotted": "0.74pt"}
+_ALIGN = {"left": "start", "center": "center", "right": "end", "justify": "justify"}
+
+
+def _inches(px: float) -> str:
+    return f"{px / 96:.4f}in"
+
+
+def paragraphs(text: str) -> str:
+    """Texto → <text:p> (los espacios repetidos, tabuladores y saltos de línea se escriben como pide ODF)."""
+    out = []
+    for line in text.split("\n"):
+        parts: list[str] = []
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if ch == "\t":
+                parts.append("<text:tab/>")
+                i += 1
+            elif ch == " ":
+                j = i
+                while j < len(line) and line[j] == " ":
+                    j += 1
+                run = j - i
+                lone = run == 1 and i > 0 and j < len(line)  # un espacio entre palabras va tal cual
+                parts.append(" " if lone else f'<text:s text:c="{run}"/>' if run > 1 else "<text:s/>")
+                i = j
+            else:
+                j = i
+                while j < len(line) and line[j] not in " \t":
+                    j += 1
+                parts.append(escape(line[i:j]))
+                i = j
+        out.append(f"<text:p>{''.join(parts)}</text:p>")
+    return "".join(out)
+
+
+class _Styles:
+    """Estilos automáticos (celdas, números, columnas, filas, tablas), sin repetir los iguales."""
+
+    def __init__(self) -> None:
+        self.cells: dict[str, str] = {}
+        self.numbers: dict[str, str | None] = {}
+        self.columns: dict[int, str] = {}
+        self.rows: dict[tuple[int, bool], str] = {}
+        self.tables: dict[tuple[bool, str | None], str] = {}
+        self.xml: list[str] = []
+
+    def number(self, code: str) -> str | None:
+        if code not in self.numbers:
+            name = f"N{len(self.numbers) + 1}"
+            xml = odf_number_styles(code, name)
+            self.numbers[code] = name if xml else None
+            if xml:
+                self.xml.insert(0, xml)  # los estilos de número van antes de los de celda que los usan
+        return self.numbers[code]
+
+    def cell(self, st: dict[str, Any]) -> str:
+        key = json.dumps(st, sort_keys=True)
+        if key in self.cells:
+            return self.cells[key]
+        name = f"ce{len(self.cells) + 1}"
+        self.cells[key] = name
+        attrs = f'style:name="{name}" style:family="table-cell" style:parent-style-name="Default"'
+        if st.get("nf") and (data := self.number(st["nf"])):
+            attrs += f' style:data-style-name="{data}"'
+        cell_props = []
+        if st.get("bg"):
+            cell_props.append(f'fo:background-color="{st["bg"]}"')
+        if st.get("wr"):
+            cell_props.append('fo:wrap-option="wrap"')
+        if st.get("va"):
+            cell_props.append(f'style:vertical-align="{st["va"]}"')
+        for key2, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
+            if b := st.get(key2):
+                kind = b.get("s", "thin")
+                line = (
+                    "double"
+                    if kind == "double"
+                    else "dashed"
+                    if kind == "dashed"
+                    else "dotted"
+                    if kind == "dotted"
+                    else "solid"
+                )
+                cell_props.append(
+                    f'fo:border-{side}="{_BORDER_WIDTH.get(kind, "2.01pt")} {line} {b.get("c", "#000000")}"'
+                )
+        if st.get("ha"):
+            cell_props.append('style:text-align-source="fix"')
+        para = []
+        if st.get("ha"):
+            para.append(f'fo:text-align="{_ALIGN[st["ha"]]}"')
+        if st.get("ind"):
+            para.append(f'fo:margin-left="{_inches(int(st["ind"]) * 12)}"')
+        text = []
+        if st.get("b"):
+            text.append('fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"')
+        if st.get("i"):
+            text.append('fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic"')
+        if st.get("u"):
+            text.append(
+                'style:text-underline-style="solid" style:text-underline-width="auto" '
+                'style:text-underline-color="font-color"'
+            )
+            if st["u"] == "double":
+                text.append('style:text-underline-type="double"')
+        if st.get("s"):
+            text.append('style:text-line-through-style="solid"')
+        if st.get("fc"):
+            text.append(f'fo:color="{st["fc"]}"')
+        if st.get("fs"):
+            text.append(f'fo:font-size="{int(st["fs"])}pt"')
+        if st.get("ff"):
+            text.append(f"fo:font-family={quoteattr(st['ff'])}")
+        body = ""
+        if cell_props:
+            body += f"<style:table-cell-properties {' '.join(cell_props)}/>"
+        if para:
+            body += f"<style:paragraph-properties {' '.join(para)}/>"
+        if text:
+            body += f"<style:text-properties {' '.join(text)}/>"
+        self.xml.append(f"<style:style {attrs}>{body}</style:style>")
+        return name
+
+    def column(self, px: int) -> str:
+        if px not in self.columns:
+            name = f"co{len(self.columns) + 1}"
+            self.columns[px] = name
+            self.xml.append(
+                f'<style:style style:name="{name}" style:family="table-column">'
+                f'<style:table-column-properties fo:break-before="auto" style:column-width="{_inches(px)}"/>'
+                "</style:style>"
+            )
+        return self.columns[px]
+
+    def row(self, px: int, custom: bool) -> str:
+        key = (px, custom)
+        if key not in self.rows:
+            name = f"ro{len(self.rows) + 1}"
+            self.rows[key] = name
+            self.xml.append(
+                f'<style:style style:name="{name}" style:family="table-row"><style:table-row-properties '
+                f'style:row-height="{_inches(px)}" fo:break-before="auto" '
+                f'style:use-optimal-row-height="{"false" if custom else "true"}"/></style:style>'
+            )
+        return self.rows[key]
+
+    def table(self, hidden: bool, color: str | None) -> str:
+        key = (hidden, color)
+        if key not in self.tables:
+            name = f"ta{len(self.tables) + 1}"
+            self.tables[key] = name
+            extra = f' tableooo:tab-color="{color}"' if color else ""
+            self.xml.append(
+                f'<style:style style:name="{name}" style:family="table">'
+                f'<style:table-properties table:display="{"false" if hidden else "true"}" '
+                f'style:writing-mode="lr-tb"{extra}/></style:style>'
+            )
+        return self.tables[key]
+
+
+def _is_date(nf: str | None) -> tuple[bool, bool]:
+    """(tiene fecha, solo hora) según el código de formato."""
+    if not nf or nf.lower() == "general":
+        return False, False
+    toks = [t.lower() for k, t in numfmt.tokenize(numfmt.split_sections(nf)[0]) if k == "date"]
+    if not toks:
+        return False, False
+    has_date = any(t[0] in "dy" for t in toks) or any(t[0] == "m" and len(t) >= 3 for t in toks)
+    return True, not has_date
+
+
+def _value_attrs(value: dict[str, Any] | None, nf: str | None) -> str:
+    if not value:
+        return ""
+    t, v = value.get("t"), value.get("v")
+    if t == "n":
+        n = float(v or 0)
+        if not math.isfinite(n):
+            return 'office:value-type="string" calcext:value-type="error"'
+        dated, only_time = _is_date(nf)
+        if dated and only_time and 0 <= n < 1:
+            secs = round(n * 86400)
+            return (
+                'office:value-type="time" '
+                f'office:time-value="PT{secs // 3600:02d}H{secs // 60 % 60:02d}M{secs % 60:02d}S" '
+                'calcext:value-type="time"'
+            )
+        if dated and n >= 61:  # antes del 1/3/1900 Excel cuenta un día de más; esas se guardan como número
+            when = values.serial_to_datetime(n)
+            stamp = when.date().isoformat() if n.is_integer() else when.replace(microsecond=0).isoformat()
+            return f'office:value-type="date" office:date-value="{stamp}" calcext:value-type="date"'
+        kind = "percentage" if nf and "%" in nf and '"%' not in nf else "float"
+        return f'office:value-type="{kind}" office:value="{n!r}" calcext:value-type="{kind}"'
+    if t == "b":
+        flag = "true" if v else "false"
+        return f'office:value-type="boolean" office:boolean-value="{flag}" calcext:value-type="boolean"'
+    if t == "e":
+        return 'office:value-type="float" office:value="0" calcext:value-type="error"'
+    return 'office:value-type="string" calcext:value-type="string"'
+
+
+def _cell_xml(
+    raw: str | None, value: dict[str, Any] | None, style: dict[str, Any] | None, ctx: dict[str, Any], span: str
+) -> str:
+    styles: _Styles = ctx["styles"]
+    attrs = []
+    if style:
+        attrs.append(f'table:style-name="{styles.cell(style)}"')
+    nf = (style or {}).get("nf")
+    text = ""
+    if raw is not None and is_formula(raw):
+        odf = to_odf(raw, ctx["decimal"], ctx["sheets"])
+        if odf is None:  # fórmula que REQUIEM no puede leer: se guarda como texto
+            attrs.append('office:value-type="string" calcext:value-type="string"')
+            text = paragraphs(raw)
+        else:
+            attrs.append(f"table:formula={quoteattr(odf)}")
+            attrs.append(_value_attrs(value, nf))
+            if value is not None:
+                text = paragraphs(display(value, nf, ctx["settings"]))
+    elif value is not None:
+        if value.get("t") == "e":  # un error escrito a mano: como LibreOffice, una fórmula que da ese error
+            attrs.append(f"table:formula={quoteattr('of:=' + str(value.get('v')))}")
+        attrs.append(_value_attrs(value, nf))
+        text = paragraphs(display(value, nf, ctx["settings"]))
+    attrs.append(span)
+    joined = " ".join(a for a in attrs if a)
+    return f"<table:table-cell {joined}>{text}</table:table-cell>" if text else f"<table:table-cell {joined}/>"
+
+
+def build_ods(name: str, settings: dict[str, Any], sheets: list[SheetRows]) -> bytes:
+    styles = _Styles()
+    ctx = {
+        "styles": styles,
+        "decimal": settings.get("decimal", "."),
+        "settings": settings,
+        "sheets": {s.sheet.name for s in sheets},
+    }
+    tables = [_table(rows, ctx) for rows in sheets]
+    content = (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NAMESPACES} office:version="1.3">'
+        f"<office:automatic-styles>{''.join(styles.xml)}</office:automatic-styles>"
+        f"<office:body><office:spreadsheet>{''.join(tables)}</office:spreadsheet></office:body>"
+        "</office:document-content>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(zipfile.ZipInfo("mimetype"), MIMETYPE, compress_type=zipfile.ZIP_STORED)  # primero y sin comprimir
+        zf.writestr("content.xml", content)
+        zf.writestr("styles.xml", _styles_xml())
+        zf.writestr("meta.xml", _meta_xml(name))
+        zf.writestr("settings.xml", _settings_xml(sheets))
+        zf.writestr("META-INF/manifest.xml", _MANIFEST)
+    return buf.getvalue()
+
+
+def _table(rows: SheetRows, ctx: dict[str, Any]) -> str:
+    s = rows.sheet
+    styles: _Styles = ctx["styles"]
+    cells: dict[int, list[tuple[int, str | None, dict[str, Any] | None, dict[str, Any] | None]]] = {}
+    max_c = 0
+    for r, c, raw, value, style in rows.cells:
+        cells.setdefault(r, []).append((c, raw, value, style))
+        max_c = max(max_c, c)
+    widths = {int(k): int(v) for k, v in (s.col_widths or {}).items()}
+    hidden_cols = [list(x) for x in s.hidden_cols or []]
+    merges = [list(m) for m in s.merges or []]
+    ncols = max([max_c + 1, *[c + 1 for c in widths], *[b + 1 for _, b in hidden_cols], *[m[3] + 1 for m in merges], 1])
+    ncols = min(ncols, 16384)
+    out = [f'<table:table table:name={quoteattr(s.name)} table:style-name="{styles.table(s.hidden, s.color)}">']
+    # columnas: corridas de igual ancho y visibilidad
+    c = 0
+    while c < ncols:
+        px = widths.get(c, DEFAULT_COL_PX)
+        hid = any(a <= c <= b for a, b in hidden_cols)
+        end = c + 1
+        while (
+            end < ncols and widths.get(end, DEFAULT_COL_PX) == px and any(a <= end <= b for a, b in hidden_cols) == hid
+        ):
+            end += 1
+        attrs = f'table:style-name="{styles.column(px)}"'
+        if end - c > 1:
+            attrs += f' table:number-columns-repeated="{end - c}"'
+        if hid:
+            attrs += ' table:visibility="collapse"'
+        out.append(f'<table:table-column {attrs} table:default-cell-style-name="Default"/>')
+        c = end
+    # filas: solo las que tienen algo se escriben una por una; los huecos van como filas repetidas
+    heights = {int(k): int(v) for k, v in (s.row_heights or {}).items()}
+    hidden_rows = [list(x) for x in s.hidden_rows or []]
+    covered: dict[int, list[tuple[int, int]]] = {}
+    tops: dict[tuple[int, int], tuple[int, int]] = {}
+    for r0, c0, r1, c1 in merges:
+        tops[(r0, c0)] = (r1 - r0 + 1, c1 - c0 + 1)
+        for r in range(r0, r1 + 1):
+            covered.setdefault(r, []).append((c0 + (1 if r == r0 else 0), c1))
+    special = sorted(set(cells) | set(covered) | set(heights))
+    default_row = styles.row(DEFAULT_ROW_PX, False)
+
+    def is_hidden(r: int) -> bool:
+        return any(a <= r <= b for a, b in hidden_rows)
+
+    def gap(start: int, end: int) -> None:
+        """Filas vacías [start, end): repetidas, partidas donde cambia si están ocultas."""
+        points = sorted(
+            {
+                start,
+                end,
+                *[a for a, _ in hidden_rows if start < a < end],
+                *[b + 1 for _, b in hidden_rows if start < b + 1 < end],
+            }
+        )
+        for a, b in itertools.pairwise(points):
+            vis = ' table:visibility="collapse"' if is_hidden(a) else ""
+            rep = f' table:number-rows-repeated="{b - a}"' if b - a > 1 else ""
+            empty = f'<table:table-cell table:number-columns-repeated="{ncols}"/>'
+            out.append(f'<table:table-row table:style-name="{default_row}"{rep}{vis}>{empty}</table:table-row>')
+
+    cur = 0
+    last = max([*special, *[b for _, b in hidden_rows if b < 1_048_576]], default=-1)
+    for r in special:
+        if r > cur:
+            gap(cur, r)
+        style = styles.row(heights[r], True) if r in heights else default_row
+        vis = ' table:visibility="collapse"' if is_hidden(r) else ""
+        body = _row_cells(r, cells.get(r, []), covered.get(r, []), tops, ncols, ctx)
+        out.append(f'<table:table-row table:style-name="{style}"{vis}>{body}</table:table-row>')
+        cur = r + 1
+    if last + 1 > cur:
+        gap(cur, last + 1)
+    if not special and last < 0:
+        gap(0, 1)
+    out.append("</table:table>")
+    return "".join(out)
+
+
+def _row_cells(
+    r: int,
+    row: list[tuple[int, str | None, dict[str, Any] | None, dict[str, Any] | None]],
+    covered: list[tuple[int, int]],
+    tops: dict[tuple[int, int], tuple[int, int]],
+    ncols: int,
+    ctx: dict[str, Any],
+) -> str:
+    by_col = {c: (raw, value, style) for c, raw, value, style in row}
+    cover: set[int] = set()
+    for a, b in covered:
+        cover.update(range(a, b + 1))
+    out: list[str] = []
+    c = 0
+    while c < ncols:
+        if c in cover:
+            end = c
+            while end + 1 < ncols and end + 1 in cover and end + 1 not in by_col:
+                end += 1
+            rep = f' table:number-columns-repeated="{end - c + 1}"' if end > c else ""
+            out.append(f"<table:covered-table-cell{rep}/>")
+            c = end + 1
+            continue
+        span = ""
+        if (r, c) in tops:
+            rows_n, cols_n = tops[(r, c)]
+            span = f'table:number-columns-spanned="{cols_n}" table:number-rows-spanned="{rows_n}"'
+        if c in by_col or span:
+            raw, value, style = by_col.get(c, (None, None, None))
+            out.append(_cell_xml(raw, value, style, ctx, span))
+            c += 1
+            continue
+        end = c
+        while end + 1 < ncols and end + 1 not in by_col and end + 1 not in cover and (r, end + 1) not in tops:
+            end += 1
+        rep = f' table:number-columns-repeated="{end - c + 1}"' if end > c else ""
+        out.append(f"<table:table-cell{rep}/>")
+        c = end + 1
+    return "".join(out)
+
+
+def _styles_xml() -> str:
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-styles {_NAMESPACES} office:version="1.3">'
+        "<office:styles>"
+        '<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="0.5in"/>'
+        '<style:text-properties fo:font-family="Arial" fo:font-size="10pt"/></style:default-style>'
+        '<style:style style:name="Default" style:family="table-cell"/>'
+        "</office:styles></office:document-styles>"
+    )
+
+
+def _meta_xml(name: str) -> str:
+    now = datetime.now(UTC).replace(microsecond=0, tzinfo=None).isoformat()
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-meta {_NAMESPACES} office:version="1.3"><office:meta>'
+        f"<meta:generator>REQUIEM Control</meta:generator><dc:title>{escape(name)}</dc:title>"
+        f"<meta:creation-date>{now}</meta:creation-date></office:meta></office:document-meta>"
+    )
+
+
+def _settings_xml(sheets: Iterable[SheetRows]) -> str:
+    entries = []
+    for rows in sheets:
+        s = rows.sheet
+        if not (s.frozen_rows or s.frozen_cols):
+            continue
+        items = {
+            "HorizontalSplitMode": ("short", 2 if s.frozen_cols else 0),
+            "VerticalSplitMode": ("short", 2 if s.frozen_rows else 0),
+            "HorizontalSplitPosition": ("int", s.frozen_cols),
+            "VerticalSplitPosition": ("int", s.frozen_rows),
+            "ActiveSplitRange": ("short", 2),
+            "PositionLeft": ("int", 0),
+            "PositionRight": ("int", s.frozen_cols),
+            "PositionTop": ("int", 0),
+            "PositionBottom": ("int", s.frozen_rows),
+        }
+        body = "".join(
+            f'<config:config-item config:name="{k}" config:type="{t}">{v}</config:config-item>'
+            for k, (t, v) in items.items()
+        )
+        entries.append(
+            f"<config:config-item-map-entry config:name={quoteattr(s.name)}>{body}</config:config-item-map-entry>"
+        )
+    tables = (
+        f'<config:config-item-map-named config:name="Tables">{"".join(entries)}</config:config-item-map-named>'
+        if entries
+        else ""
+    )
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-settings {_NAMESPACES} office:version="1.3">'
+        '<office:settings><config:config-item-set config:name="ooo:view-settings">'
+        '<config:config-item-map-indexed config:name="Views"><config:config-item-map-entry>'
+        '<config:config-item config:name="ViewId" config:type="string">view1</config:config-item>'
+        f"{tables}</config:config-item-map-entry></config:config-item-map-indexed>"
+        "</config:config-item-set></office:settings></office:document-settings>"
+    )
+
+
+_MANIFEST = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+    f'<manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{MIMETYPE}"/>'
+    '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+    '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+    '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>'
+    '<manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>'
+    "</manifest:manifest>"
+)

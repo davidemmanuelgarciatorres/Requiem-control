@@ -8,7 +8,7 @@ import { Modal } from './Chrome';
 import type { ExportFormat, ImportReport, ImportResult } from './model/types';
 
 /** Formatos que se pueden importar (el servidor valida el contenido, no la extensión). */
-export const IMPORT_ACCEPT = '.xlsx,.xlsm,.xltx,.xltm,.csv,.tsv,.txt';
+export const IMPORT_ACCEPT = '.xlsx,.xlsm,.xltx,.xltm,.ods,.ots,.csv,.tsv,.txt';
 
 function useErrorText() {
   const { t } = usePreferences();
@@ -140,6 +140,7 @@ export function ExportDialog({ workbookId, sheetId, beforeExport, onDone, onClos
   const [error, setError] = useState<string | null>(null);
   const options: { value: ExportFormat; label: string; hint: string }[] = [
     { value: 'xlsx', label: s.exportXlsx, hint: s.exportXlsxHint },
+    { value: 'ods', label: s.exportOds, hint: s.exportOdsHint },
     { value: 'csv', label: s.exportCsv, hint: s.exportSheetHint },
     { value: 'tsv', label: s.exportTsv, hint: s.exportSheetHint },
   ];
@@ -154,7 +155,8 @@ export function ExportDialog({ workbookId, sheetId, beforeExport, onDone, onClos
         setError(s.exportWaitSave);
         return;
       }
-      const { blob, filename } = await sheetsApi.exportFile(workbookId, format, format === 'xlsx' ? undefined : sheetId);
+      const whole = format === 'xlsx' || format === 'ods';
+      const { blob, filename } = await sheetsApi.exportFile(workbookId, format, whole ? undefined : sheetId);
       saveBlob(blob, filename);
       onDone(filename);
     } catch (err) {

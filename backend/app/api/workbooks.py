@@ -69,7 +69,7 @@ def import_workbook(
     ctx: AuthContext = Depends(require_permission("data.write")),
     db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
-    """Crea un libro con un archivo XLSX (o XLSM, sin sus macros), CSV o TSV y devuelve el informe de importación.
+    """Crea un libro con un archivo XLSX (o XLSM, sin sus macros), ODS, CSV o TSV y devuelve el informe de importación.
 
     Cuenta como una importación del plan (igual que en el módulo de Datos)."""
     limit = get_settings().max_upload_bytes
@@ -97,12 +97,12 @@ def get_workbook(
 @router.get("/{workbook_id}/export")
 def export_workbook(
     workbook_id: UUID,
-    fmt: Literal["xlsx", "csv", "tsv"] = Query("xlsx", alias="format"),
+    fmt: Literal["xlsx", "ods", "csv", "tsv"] = Query("xlsx", alias="format"),
     sheet: UUID | None = None,
     ctx: AuthContext = Depends(require_permission("data.read")),
     db: Session = Depends(get_db, scope="function"),
 ) -> Response:
-    """Descarga el libro como XLSX, o una hoja como CSV o TSV (la primera visible si no se indica)."""
+    """Descarga el libro como XLSX u ODS, o una hoja como CSV o TSV (la primera visible si no se indica)."""
     wb = service.get(db, ctx.require_org().id, workbook_id)
     data, media, disposition = files.export(db, wb, ctx.user.id, fmt, sheet)
     return Response(

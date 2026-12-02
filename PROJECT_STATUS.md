@@ -1,6 +1,6 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-12-01 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1 y 2 de 11 terminadas; Fase 3 en curso: importar y exportar XLSX, CSV y TSV listo); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-12-01 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1 y 2 de 11 terminadas; Fase 3 en curso: importar y exportar XLSX, ODS, CSV y TSV listo); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
 
@@ -14,7 +14,7 @@
 | Ayuda al escribir: sugerencias de funciones, sintaxis, F4, «Insertar función», Autosuma, mostrar fórmulas, comprobar errores, precedentes y dependientes (lista, sin flechas) | unitarias + e2e escritorio y Pixel 7 con axe |
 | Formato completo de celda, bordes, combinar, insertar/eliminar/ocultar/redimensionar filas y columnas, inmovilizar, deshacer/rehacer exactos, historial por revisión, conflictos entre ventanas | pytest + unitarias + e2e |
 | Copiar/cortar/pegar con REQUIEM, Excel y Google Sheets; pegado especial (con fórmulas: valores calculados o referencias ajustadas); pincel de formato; rellenar | pytest + unitarias + e2e (teclado real) |
-| Importar XLSX (y XLSM sin macros), CSV y TSV a un libro nuevo con informe de lo que no se conservó y comparación de cada fórmula con el resultado guardado en el archivo; descargar el libro como XLSX (fórmulas con su resultado) y una hoja como CSV/TSV protegido contra inyección | pytest (incluye LibreOffice como verificador independiente) + unitarias + e2e escritorio y Pixel 7 con descarga real y reimportación |
+| Importar XLSX (y XLSM sin macros), ODS, CSV y TSV a un libro nuevo con informe de lo que no se conservó y comparación de cada fórmula con el resultado guardado en el archivo; descargar el libro como XLSX u ODS (fórmulas con su resultado) y una hoja como CSV/TSV protegido contra inyección | pytest (incluye LibreOffice como verificador independiente) + unitarias + e2e escritorio y Pixel 7 con descarga real y reimportación |
 | 15 menús (se agregó «IA», documento maestro 21.2) con 294 entradas: 123 disponibles (2 parciales), 20 de la fase en curso y 151 de fases siguientes marcadas «Próximamente»; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
 
 
