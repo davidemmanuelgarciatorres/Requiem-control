@@ -235,6 +235,60 @@ describe('workbook page', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Nueva hoja' })).toBeEnabled();
   });
 
+  it('Ctrl+F busca en el servidor, recorre las coincidencias y Reemplazar todos es un cambio con deshacer', async () => {
+    const finds: unknown[] = [];
+    const ops: { ops: unknown[] }[] = [];
+    const match = (r: number, c: number) => ({ sheet: 's-1', r, c, i: 'Martillo', d: 'Martillo' });
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [{ r: 0, c: 0, i: 'Martillo', v: { t: 's', v: 'Martillo' }, s: null }], used: [4, 1], truncated: false }),
+      'POST /api/workbooks/wb-1/find': (body) => {
+        finds.push(body);
+        return { status: 200, body: { revision: 0, matches: [match(0, 0), match(4, 1)], truncated: false, incomplete: false } };
+      },
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        ops.push(body as { ops: unknown[] });
+        const res: OpsResult = {
+          revision: 1, op_id: 1, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 0, c: 0, input: 'Martillo', style: null }] }],
+          stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [], info: { replaced: 2, cells: 2 },
+          cells: [{ sheet: 's-1', r: 0, c: 0, i: 'Pinza', v: { t: 's', v: 'Pinza' }, s: null }],
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    expect(await screen.findByText('Martillo')).toBeInTheDocument();
+    screen.getByRole('grid', { name: 'Cuadrícula de la hoja' }).focus();
+    await user.keyboard('{Control>}f{/Control}');
+    const panel = await screen.findByRole('dialog', { name: 'Buscar' });
+    const query = within(panel).getByRole('textbox', { name: 'Buscar' });
+    await waitFor(() => expect(query).toHaveFocus());
+    await user.type(query, 'martillo{Enter}');
+    await waitFor(() => expect(within(panel).getByRole('status')).toHaveTextContent('2 de 2'));
+    expect(finds).toEqual([{ query: 'martillo', sheet: 's-1', scope: 'sheet', look_in: 'formulas', match_case: false, whole_cell: false, by: 'rows' }]);
+    // A1 ya era una coincidencia: «Buscar siguiente» fue a B5, y el panel conserva el foco.
+    expect(screen.getByRole('textbox', { name: 'Celda o rango' })).toHaveValue('B5');
+    expect(query).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Celda o rango' })).toHaveValue('A1'));
+    expect(within(panel).getByRole('status')).toHaveTextContent('1 de 2');
+    expect(finds).toHaveLength(1); // sin cambios en el libro, no vuelve a buscar
+    // Reemplazar todos.
+    await user.click(within(panel).getByRole('tab', { name: 'Reemplazar' }));
+    expect(screen.getByRole('dialog', { name: 'Buscar y reemplazar' })).toBe(panel);
+    await user.type(within(panel).getByRole('textbox', { name: 'Reemplazar con' }), 'Pinza');
+    await user.click(within(panel).getByRole('button', { name: 'Reemplazar todos' }));
+    await waitFor(() => expect(within(panel).getByRole('status')).toHaveTextContent('Listo: 2 reemplazos en 2 celdas.'));
+    expect(ops[0]!.ops).toEqual([{ type: 'replace', query: 'martillo', replacement: 'Pinza', match_case: false, whole_cell: false, sheet: 's-1' }]);
+    expect(await screen.findByText('Pinza')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deshacer' })).toBeEnabled();
+    // Escape cierra el panel y la hoja recupera el foco.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Buscar y reemplazar' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('grid', { name: 'Cuadrícula de la hoja' })).toHaveFocus());
+  });
+
   it('viewers can read but not edit', async () => {
     mockSignedIn(
       { 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) },

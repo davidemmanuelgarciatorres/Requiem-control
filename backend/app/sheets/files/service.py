@@ -21,6 +21,7 @@ from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.functions import VOLATILE, lookup
 from app.sheets.calc.lexer import Ref, is_formula
 from app.sheets.calc.parser import calls_in
+from app.sheets.display import display
 from app.sheets.files import (
     data_write,
     delimited,
@@ -557,5 +558,5 @@ def _grid(db: Session, sheet: WorkbookSheet, settings: dict[str, Any]) -> list[l
     for r, c, raw, value, style in _cells(db, sheet.id):
         if raw is None:
             continue
-        grid[r][c] = delimited.display(value, (style or {}).get("nf"), settings)
+        grid[r][c] = display(value, (style or {}).get("nf"), settings)
     return grid

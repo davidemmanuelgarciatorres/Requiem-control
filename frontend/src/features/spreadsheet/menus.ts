@@ -32,7 +32,8 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(1, 'decimalsMore', 'decimalsLess'), ...at(4, 'cellStyles', 'conditionalFormat', 'formatAsTable'), sep,
     ...at(4, 'insertCells'), ...at(1, 'insertRowAbove', 'insertRowBelow', 'insertColLeft', 'insertColRight'), ...at(4, 'deleteCells'),
     ...at(1, 'deleteRows', 'deleteCols', 'rowHeight', 'colWidth', 'hideRows', 'unhideRows', 'hideCols', 'unhideCols'), sep,
-    { id: 'autosum', phase: 2, shortcut: 'Alt+=' }, ...at(5, 'flashFill'), ...at(4, 'find', 'replace', 'sort', 'filter'),
+    { id: 'autosum', phase: 2, shortcut: 'Alt+=' }, ...at(5, 'flashFill'), { id: 'find', phase: 4, shortcut: 'Ctrl+F' }, { id: 'replace', phase: 4, shortcut: 'Ctrl+H' },
+    ...at(4, 'sort', 'filter'),
     { id: 'fillDown', phase: 1, shortcut: 'Ctrl+D' }, { id: 'fillRight', phase: 1, shortcut: 'Ctrl+R' },
     { id: 'goTo', phase: 1, shortcut: 'Ctrl+G' }, ...at(4, 'goToSpecial', 'selectObjects'), sep,
     ...at(1, 'clearAll', 'clearContents', 'clearFormats'),
@@ -102,7 +103,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 };
 
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
-export const READY_EARLY: ReadonlySet<string> = new Set<string>();
+export const READY_EARLY: ReadonlySet<string> = new Set<string>(['find', 'replace']);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);
 

@@ -12,7 +12,7 @@ import { NUMBER_FORMATS } from './model/numfmt';
 import type { CellStyle, DefinedName, SheetMeta, StylePatch } from './model/types';
 
 /** Comandos que no cambian el libro (los puede usar quien solo tiene permiso de lectura). */
-export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo',
+export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'info', 'history', 'settings', 'account', 'helpLink', 'reportProblem', 'exit', 'copy', 'goTo', 'find',
   'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
   'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'functionList', 'nameManager', 'xmlExport',
   'print', 'printPreview', 'printView', 'normalView', 'pageBreakPreview']);

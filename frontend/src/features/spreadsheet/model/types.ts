@@ -45,6 +45,8 @@ export type Op = { type: string; sheet?: string; [key: string]: unknown };
 export type OpsResult = {
   revision: number; op_id: number; inverse: Op[]; stale: boolean; new_sheet: string | null; refetch: string[];
   cells: (Cell & { sheet: string })[]; sheets: SheetMeta[]; names: DefinedName[];
+  /** Datos extra de algunas operaciones (Reemplazar: cuántas veces, en cuántas celdas y cuántas se saltaron). */
+  info?: { replaced?: number; cells?: number; skipped?: number };
 };
 
 export type HistoryEntry = { id: number; revision: number; kind: string; by: string | null; at: string; summary: Record<string, number> };

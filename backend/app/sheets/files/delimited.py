@@ -18,7 +18,6 @@ from typing import Any
 from app.errors import ApiError
 from app.ingestion.validation import UploadRejected, _detect_text_encoding
 from app.sheets import values
-from app.sheets.calc import numfmt, xl
 from app.sheets.calc.engine import auto_format
 from app.sheets.calc.lexer import normalize
 from app.sheets.files.model import BookData, Report, SheetData
@@ -96,24 +95,6 @@ def _sheet_name(name: str) -> str:
 
 
 # ---- exportar
-
-
-def display(value: dict[str, Any] | None, nf: str | None, settings: dict[str, Any]) -> str:
-    """El texto que se ve en la celda (como lo dibuja la hoja)."""
-    if value is None:
-        return ""
-    t, v = value.get("t"), value.get("v")
-    if t == "n":
-        try:
-            return numfmt.format_number(float(v or 0), nf or "General", settings["locale"], settings["decimal"])
-        except (xl.XlError, ValueError, OverflowError):
-            return xl.general(float(v or 0), settings["decimal"])
-    if t == "b":
-        return xl.bool_text(bool(v), settings)
-    if t == "e":
-        return str(v)
-    text = str(v if v is not None else "")
-    return numfmt.format_text(text, nf) if nf else text
 
 
 def safe(text: str) -> str:

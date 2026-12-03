@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape, quoteattr
 from app.sheets import values
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files.delimited import display
+from app.sheets.display import display
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
 from app.sheets.files.xlsx_write import SheetRows

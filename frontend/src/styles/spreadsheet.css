@@ -350,3 +350,31 @@
   .rc-sheet-formulabar__assist .rc-fx-assist { width: 100%; }
   .rc-sheet-status__stats { display: none; }
 }
+
+/* --- Buscar y reemplazar (panel que no bloquea la hoja) ---------------------------- */
+.rc-sheet-find {
+  position: fixed; right: 16px; bottom: 64px; z-index: 75; display: grid; gap: var(--rc-space-3);
+  width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 140px); overflow: auto;
+  padding: var(--rc-space-4); border-radius: var(--rc-radius-lg); box-shadow: var(--rc-shadow-2);
+}
+.rc-sheet-find__body { display: grid; gap: var(--rc-space-3); min-width: 0; }
+.rc-sheet-find__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rc-sheet-find__head .rc-card__title { margin: 0; }
+.rc-sheet-find__options { display: grid; gap: var(--rc-space-2); font-size: var(--rc-fs-sm); }
+.rc-sheet-find__options > summary { cursor: pointer; color: var(--rc-text-secondary); font-weight: 500; }
+.rc-sheet-find__options[open] > summary { margin-bottom: var(--rc-space-2); }
+.rc-sheet-find__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--rc-space-2); margin-bottom: var(--rc-space-2); }
+.rc-sheet-find__check { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; line-height: 1.35; }
+.rc-sheet-find__check input { width: 16px; height: 16px; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--rc-accent); }
+.rc-sheet-find__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.rc-sheet-find__status { margin: 0; min-height: 1.3em; font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); }
+.rc-sheet-find__status:empty { display: none; }
+.rc-sheet-find__list { display: grid; gap: 2px; max-height: 176px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.rc-sheet-find__hit {
+  display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; width: 100%; padding: 6px 8px; text-align: left;
+  border: 0; border-radius: 8px; background: transparent; color: var(--rc-text); font: inherit; font-size: var(--rc-fs-sm); cursor: pointer;
+}
+.rc-sheet-find__hit:hover, .rc-sheet-find__hit:focus-visible { background: var(--rc-glass-bg-hover, rgba(255, 255, 255, 0.06)); }
+.rc-sheet-find__ref { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rc-sheet-find__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-sheet-find__formula { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rc-text-muted); font-family: var(--rc-font-mono, ui-monospace, monospace); font-size: var(--rc-fs-xs); }

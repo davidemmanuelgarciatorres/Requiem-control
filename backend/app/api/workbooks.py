@@ -15,7 +15,7 @@ from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError
-from app.sheets import service
+from app.sheets import search, service
 from app.sheets.calc.functions.catalog import catalog
 from app.sheets.files import service as files
 from app.sheets.ops import OpsIn
@@ -222,6 +222,20 @@ def apply_ops(
 ) -> dict[str, Any]:
     wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
     return service.apply(db, wb, ctx.user.id, body)
+
+
+@router.post("/{workbook_id}/find")
+def find(
+    workbook_id: UUID,
+    body: search.FindIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Buscar (Inicio → Buscar y seleccionar): las celdas de la hoja, de la selección o del libro que coinciden.
+    Es una lectura; va por POST para que el texto buscado no quede en la dirección ni en los registros."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    settings = {**service.DEFAULT_SETTINGS, **(wb.settings or {})}
+    return search.find(db, wb, service.live_sheets(db, wb.id), body, settings)
 
 
 @router.get("/{workbook_id}/history")

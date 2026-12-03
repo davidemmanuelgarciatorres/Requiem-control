@@ -591,6 +591,82 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('find and replace: next and previous, find all in the workbook, replace one, replace all with undo', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Martillo');
+    await typeIn(page, 'A2', 'martillo rojo');
+    await typeIn(page, 'B3', 'Pinza');
+    await typeIn(page, 'B4', '=A1');
+    await expect(cell(page, 'B4')).toHaveText('Martillo');
+    await page.getByRole('button', { name: 'Agregar hoja' }).click();
+    await expect(page.getByRole('tab', { name: 'Hoja 2' })).toHaveAttribute('aria-selected', 'true');
+    await typeIn(page, 'C2', 'MARTILLO');
+    await page.getByRole('tab', { name: 'Hoja 1' }).click();
+    await goTo(page, 'A1');
+
+    // Inicio → Buscar: un panel que no bloquea la hoja.
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: /^Buscar/ }).click();
+    const panel = page.getByRole('dialog', { name: 'Buscar' });
+    const query = panel.getByRole('textbox', { name: 'Buscar' });
+    await expect(query).toBeFocused();
+    await query.fill('martillo');
+    await query.press('Enter'); // A1 ya coincide: la siguiente es A2
+    await expect(nameBox(page)).toHaveValue('A2');
+    await expect(panel.getByRole('status')).toHaveText('2 de 2');
+    await query.press('Enter'); // da la vuelta
+    await expect(nameBox(page)).toHaveValue('A1');
+    await query.press('Shift+Enter');
+    await expect(nameBox(page)).toHaveValue('A2');
+    await expect(query).toBeFocused();
+
+    // Buscar todos, en los valores de todo el libro: también B4 (=A1) y la otra hoja.
+    await panel.getByText('Opciones').click();
+    await panel.getByLabel('Dentro de').selectOption('workbook');
+    await panel.getByLabel('Buscar en').selectOption('values');
+    await panel.getByRole('button', { name: 'Buscar todos' }).click();
+    await expect(panel.getByRole('status')).toHaveText('4 celdas encontradas.');
+    const results = panel.getByRole('list', { name: 'Resultados' }).getByRole('button');
+    await expect(results).toHaveText(['Hoja 1!A1Martillo', 'Hoja 1!A2martillo rojo', 'Hoja 1!B4Martillo=A1', 'Hoja 2!C2MARTILLO']);
+    await results.nth(3).click();
+    await expect(page.getByRole('tab', { name: 'Hoja 2' })).toHaveAttribute('aria-selected', 'true');
+    await expect(nameBox(page)).toHaveValue('C2');
+    const axe = await new AxeBuilder({ page }).include('.rc-sheet-find').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+
+    // Reemplazar (Ctrl+H): solo la coincidencia actual, y luego pasa a la siguiente.
+    await query.press('Control+h');
+    const replacePanel = page.getByRole('dialog', { name: 'Buscar y reemplazar' });
+    await replacePanel.getByLabel('Dentro de').selectOption('sheet');
+    await replacePanel.getByLabel('Reemplazar con').fill('Mazo');
+    await replacePanel.getByRole('button', { name: 'Reemplazar', exact: true }).click();
+    await expect(cell(page, 'C2')).toHaveText('Mazo');
+    await page.getByRole('tab', { name: 'Hoja 1' }).click();
+
+    // Reemplazar todos en la hoja: un cambio con deshacer; la fórmula que leía A1 se recalcula.
+    await replacePanel.getByLabel('Reemplazar con').fill('Pinza');
+    await replacePanel.getByRole('button', { name: 'Reemplazar todos' }).click();
+    await expect(replacePanel.getByRole('status')).toHaveText('Listo: 2 reemplazos en 2 celdas.');
+    await expect(cell(page, 'A1')).toHaveText('Pinza');
+    await expect(cell(page, 'A2')).toHaveText('Pinza rojo');
+    await expect(cell(page, 'B4')).toHaveText('Pinza');
+    await page.keyboard.press('Escape');
+    await expect(replacePanel).toHaveCount(0);
+    await expect(page.getByRole('grid')).toBeFocused();
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'A1')).toHaveText('Martillo');
+    await expect(cell(page, 'B4')).toHaveText('Martillo');
+    // Al volver a abrirlo recuerda lo último que se buscó.
+    await page.keyboard.press('Control+f');
+    await expect(page.getByRole('dialog', { name: 'Buscar' }).getByRole('textbox', { name: 'Buscar' })).toHaveValue('martillo');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

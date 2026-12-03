@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import page, values
+from app.sheets import page, search, values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
@@ -275,6 +275,29 @@ class NamesRestore(BaseModel):
     names: list[NameDef] = Field(max_length=MAX_NAMES)
 
 
+class CellAt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    r: int = Field(ge=0, lt=MAX_ROWS)
+    c: int = Field(ge=0, lt=MAX_COLS)
+
+
+class ReplaceText(BaseModel):
+    """Reemplazar (Inicio → Buscar y seleccionar). Como en Excel, cambia solo lo escrito en las celdas (textos y
+    fórmulas), con los comodines `?`, `*` y `~` (ver search.py). Sin `cells`, cambia todas las coincidencias de la
+    hoja (o de la selección `range`), o de todas las hojas visibles si no se indica `sheet` («Reemplazar todos»);
+    con `cells`, solo esas celdas («Reemplazar» la coincidencia actual)."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["replace"]
+    query: str = Field(min_length=1, max_length=search.MAX_QUERY)
+    replacement: str = Field(default="", max_length=search.MAX_QUERY)
+    sheet: uuid.UUID | None = None
+    range: list[int] | None = None
+    cells: list[CellAt] | None = Field(default=None, min_length=1, max_length=1000)
+    match_case: bool = False
+    whole_cell: bool = False
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -306,6 +329,7 @@ Op = Annotated[
     | NameDelete
     | NamesRestore
     | PageSetupOp
+    | ReplaceText
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -425,6 +449,15 @@ def qualify(formula: str, decimal: str, home: str) -> str:
     return out
 
 
+def _readable(formula: str, decimal: str) -> bool:
+    """Si la fórmula se puede leer (si no, la celda muestra #ERROR!)."""
+    try:
+        parse_formula_strict(formula, decimal)
+    except ParseError:
+        return False
+    return True
+
+
 def _name_key(item: dict[str, Any]) -> tuple[str | None, str]:
     return (item.get("scope"), str(item.get("name", "")).upper())
 
@@ -451,6 +484,7 @@ class Applier:
         self.grown: set[uuid.UUID] = set()
         self.touched = 0
         self.new_sheet: uuid.UUID | None = None
+        self.info: dict[str, Any] = {}  # datos extra para la respuesta (p. ej. cuántos textos se reemplazaron)
         self.recalc = Recalc(self)
 
     # ---- acceso
@@ -605,19 +639,70 @@ class Applier:
             raw = before.input if before else None
             style = before.style if before else None
             if "input" in p.model_fields_set:
-                raw = p.input or None
-                if raw is not None and fx.is_formula(raw):
-                    decimal = self.settings.get("decimal", ".")
-                    raw = fx.normalize(raw, decimal)  # como Excel: =suma(a1) → =SUMA(A1)
-                    fmt = auto_format(raw, decimal)
-                    if fmt and not (style and "nf" in style):
-                        style = {**(style or {}), "nf": fmt}
+                raw, style = self._typed(p.input or None, style)
             if "style" in p.model_fields_set:
                 style = merge_style(style, p.style) if p.style is not None else None
             states.append(self._state(r, c, raw, style))
             prev.append(self._prev(r, c, before))
         self._write(sheet, states)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _typed(self, raw: str | None, style: dict[str, Any] | None) -> tuple[str | None, dict[str, Any] | None]:
+        """Lo que se escribe en una celda: las fórmulas se normalizan y algunas dan formato (=HOY() → fecha)."""
+        if raw is not None and fx.is_formula(raw):
+            decimal = self.settings.get("decimal", ".")
+            raw = fx.normalize(raw, decimal)  # como Excel: =suma(a1) → =SUMA(A1)
+            fmt = auto_format(raw, decimal)
+            if fmt and not (style and "nf" in style):
+                style = {**(style or {}), "nf": fmt}
+        return raw, style
+
+    def _op_replace(self, op: ReplaceText) -> list[dict[str, Any]]:
+        if op.sheet is None and (op.range or op.cells):
+            raise _limit("sheet.invalid_range", "Para reemplazar en una selección indica la hoja.")
+        pattern = search.WildcardPattern(op.query, match_case=op.match_case, whole_cell=op.whole_cell)
+        targets = [self.sheet(op.sheet)] if op.sheet else [s for s in self.live() if not s.hidden]
+        decimal = self.settings.get("decimal", ".")
+        inverse: list[dict[str, Any]] = []
+        for sheet in targets:
+            if op.cells:
+                found = self._cells_at(sheet, [(x.r, x.c) for x in op.cells]).values()
+                rows = [x for x in found if x.input is not None]
+            else:
+                rect = self._rect(sheet, op.range) if op.range else Rect(0, 0, sheet.row_count - 1, sheet.col_count - 1)
+                rows = list(
+                    self.db.execute(
+                        text(
+                            "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+                            "AND input IS NOT NULL AND row BETWEEN :r0 AND :r1 AND col BETWEEN :c0 AND :c1 "
+                            "ORDER BY row, col"
+                        ),
+                        {"s": sheet.id, "r0": rect.r0, "r1": rect.r1, "c0": rect.c0, "c1": rect.c1},
+                    ).all()
+                )
+            states, prev = [], []
+            for x in rows:
+                prefix, typed = search.searchable_input(x.input)
+                new, count = pattern.replace(typed, op.replacement)
+                new = prefix + new
+                if not count or new == x.input:
+                    continue
+                if len(new) > values.MAX_INPUT or (
+                    # Como Excel, no deja una fórmula que se podía leer convertida en una que ya no se puede.
+                    fx.is_formula(x.input) and _readable(x.input, decimal) and not _readable(new, decimal)
+                ):
+                    self.info["skipped"] = self.info.get("skipped", 0) + 1
+                    continue
+                raw, style = self._typed(new or None, x.style)
+                states.append(self._state(x.row, x.col, raw, style))
+                prev.append(self._prev(x.row, x.col, x))
+                self.info["replaced"] = self.info.get("replaced", 0) + count
+                self.info["cells"] = self.info.get("cells", 0) + 1
+            if states:
+                self._budget(len(states))
+                self._write(sheet, states)
+                inverse.append({"type": "restore_cells", "sheet": str(sheet.id), "cells": prev})
+        return inverse
 
     def _op_restore_cells(self, op: RestoreCells) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)

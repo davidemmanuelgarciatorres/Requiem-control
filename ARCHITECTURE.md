@@ -255,8 +255,9 @@ parser → evaluador con 190 funciones); el grafo de dependencias vive en `sheet
 solo lo afectado, dentro de la misma transacción. Los nombres definidos se guardan con el libro (`workbooks.names`)
 y cada fórmula registra los que usa (`sheet_formulas.names`, índice GIN) para recalcular solo lo necesario cuando
 cambia uno. Importar y exportar (`app/sheets/files/`) pasa por un modelo intermedio (`BookData`) común a todos los
-formatos. Detalle, los 14 motores y el registro de funciones:
-[SPREADSHEET.md](SPREADSHEET.md).
+formatos. Buscar recorre las celdas en el servidor por lotes (`app/sheets/search.py`, comodines de Excel sin
+expresiones regulares que puedan volverse lentas) y reemplazar es una operación más, con su inversa. Detalle, los 14
+motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

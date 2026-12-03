@@ -1,10 +1,10 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-12-02 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1, 2 y 3 de 11 terminadas: núcleo, cálculo y compatibilidad); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-12-03 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1, 2 y 3 de 11 terminadas: núcleo, cálculo y compatibilidad; Fase 4, análisis, en curso); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
 
-### REQUIEM Spreadsheet — Fases 1 (núcleo), 2 (cálculo) y 3 (compatibilidad) (detalle y registro de funciones en SPREADSHEET.md)
+### REQUIEM Spreadsheet — Fases 1 (núcleo), 2 (cálculo), 3 (compatibilidad) y 4 (análisis, en curso) (detalle y registro de funciones en SPREADSHEET.md)
 | Funcionalidad | Cómo se verificó |
 |---|---|
 | Libros con papelera, hojas (agregar, renombrar, duplicar, mover, ocultar, color, eliminar), celdas dispersas en PostgreSQL con RLS; la hoja nunca se baja completa (bloques visibles) | pytest (incluye aislamiento entre organizaciones y Observador sin edición) + e2e escritorio y Pixel 7 |
@@ -17,7 +17,8 @@
 | Importar XLSX (y XLSM sin macros), XLS 97-2003 (valores y formato), ODS, XML de Excel 2003, páginas web con tablas, CSV y TSV a un libro nuevo o **al libro abierto** (como hojas nuevas o en la celda seleccionada, con deshacer; un «.xls» se lee según lo que realmente contiene) con informe de lo que no se conservó y comparación de cada fórmula con el resultado guardado; descargar el libro como XLSX, ODS o XML de Excel 2003 y una hoja como CSV/TSV/TXT (protegido contra inyección), JSON con tipos, HTML o SQL | pytest (incluye LibreOffice como verificador independiente y el SQL ejecutado en SQLite y PostgreSQL) + unitarias + e2e escritorio y Pixel 7 con descarga real y reimportación |
 | Nombres definidos del libro y de hoja: Administrador de nombres, «Definir nombre», cuadro de nombres (ir a un nombre o definirlo como en Excel), sugerencias al escribir; recálculo de quien los usa, ajuste al insertar/eliminar filas y columnas, renombrar o eliminar hojas y cortar/pegar; renombrar cambia el nombre en las fórmulas; deshacer exacto; viajan en XLSX y ODS | pytest (incluye LibreOffice) + unitarias + e2e escritorio y Pixel 7 con axe |
 | Configuración de página por hoja (orientación, papel, márgenes, escala o ajuste, área de impresión, títulos, encabezado y pie con códigos, saltos), vista previa con las páginas reales, imprimir y PDF desde el navegador, vista de saltos de página; viaja en XLSX | pytest (incluye LibreOffice) + unitarias (paginación) + e2e escritorio y Pixel 7 con el PDF real del navegador |
-| 15 menús (se agregó «IA», documento maestro 21.2) con 294 entradas: 143 disponibles (2 parciales), 61 de la Fase 4 y 90 de fases posteriores marcadas «Próximamente»; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
+| Buscar y reemplazar (Ctrl+F / Ctrl+H): en el servidor, en la hoja, la selección o todo el libro; comodines de Excel (`?`, `*`, `~`) sin patrones lentos; en fórmulas o en valores con su formato; mayúsculas, toda la celda, por filas o columnas; «Buscar todos»; reemplazar uno o todos con deshacer, recálculo y sin dejar fórmulas rotas | pytest (18, incluye aislamiento entre organizaciones y Observador que busca pero no reemplaza) + unitarias + e2e escritorio y Pixel 7 con axe |
+| 15 menús (se agregó «IA», documento maestro 21.2) con 294 entradas: 145 disponibles (2 parciales), 59 de la Fase 4 y 90 de fases posteriores marcadas «Próximamente»; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
 
 
 ### Business Reality Engine

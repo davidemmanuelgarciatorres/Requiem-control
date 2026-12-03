@@ -43,6 +43,8 @@ export type CommandContext = {
   refStyle: (kind: 'absolute' | 'relative' | 'mixed') => void;
   trace: () => void;
   errorCheck: () => void;
+  /** Inicio → Buscar y seleccionar: el panel «Buscar» o «Reemplazar». */
+  findReplace: (mode: 'find' | 'replace') => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
   t: { goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string };
 };
@@ -173,6 +175,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     clearFormats: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'formats' }),
     fillDown: () => ctx.fill('down'),
     fillRight: () => ctx.fill('right'),
+    find: () => ctx.findReplace('find'),
+    replace: () => ctx.findReplace('replace'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

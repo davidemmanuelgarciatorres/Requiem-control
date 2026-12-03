@@ -9,7 +9,7 @@ from html import escape
 from typing import Any
 
 from app.models import WorkbookSheet
-from app.sheets.files.delimited import display
+from app.sheets.display import display
 from app.sheets.files.table import SheetTable
 
 DEFAULT_COL_PX = 100  # frontend/src/features/spreadsheet/layout.ts

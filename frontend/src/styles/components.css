@@ -305,8 +305,9 @@
   font-size: var(--rc-fs-sm);
   font-weight: 500;
 }
-.rc-segmented button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.92); color: var(--rc-on-cta); font-weight: 600; }
-.rc-segmented button:hover:not([aria-pressed='true']) { color: var(--rc-text); }
+.rc-segmented button[aria-pressed='true'],
+.rc-segmented button[aria-selected='true'] { background: rgba(255, 255, 255, 0.92); color: var(--rc-on-cta); font-weight: 600; }
+.rc-segmented button:hover:not([aria-pressed='true']):not([aria-selected='true']) { color: var(--rc-text); }
 
 /* --- Imágenes flotantes ---------------------------------------------------- */
 .rc-floaters { position: fixed; inset: 0; width: 100vw; height: 100dvh; pointer-events: none; }

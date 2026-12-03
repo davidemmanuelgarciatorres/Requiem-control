@@ -287,8 +287,9 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
         applier.apply(op)
     applier.recalculate()
     applier.check_limits()
-    if all(op.type == "recalc" for op in body.ops) and not applier.changed:
-        # Recalcular sin que cambie ningún valor no es una edición: no sube la revisión ni queda en el historial.
+    if all(op.type in ("recalc", "replace") for op in body.ops) and not applier.changed:
+        # Recalcular sin que cambie ningún valor, o reemplazar sin coincidencias, no es una edición: no sube la
+        # revisión ni queda en el historial.
         db.flush()
         return {
             "revision": wb.revision,
@@ -300,6 +301,7 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
             "cells": [],
             "sheets": [sheet_out(s) for s in applier.live()],
             "names": list(wb.names or []),
+            "info": applier.info,
         }
     return commit(
         db,
@@ -353,6 +355,7 @@ def commit(
         ],
         "sheets": sheets,
         "names": list(wb.names or []),
+        "info": applier.info,
     }
 
 

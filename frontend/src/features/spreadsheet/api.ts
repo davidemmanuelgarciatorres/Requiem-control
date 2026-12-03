@@ -1,4 +1,5 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
+import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
 import type {
   Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
@@ -22,6 +23,8 @@ export const sheetsApi = {
   ops: (id: string, ops: Op[], baseRevision: number, kind: 'edit' | 'undo' | 'redo' = 'edit') =>
     api<OpsResult>(`${base}/${id}/ops`, { method: 'POST', body: { ops, base_revision: baseRevision, kind } }),
   history: (id: string) => api<HistoryEntry[]>(`${base}/${id}/history`),
+  /** Buscar (Inicio → Buscar y seleccionar). POST para que lo buscado no quede en la dirección. */
+  find: (id: string, body: FindRequest) => api<FindResult>(`${base}/${id}/find`, { method: 'POST', body }),
   functions: () => api<FunctionInfo[]>(`${base}/functions`),
   trace: (id: string, sheet: string, r: number, c: number) => api<TraceResult>(`${base}/${id}/sheets/${sheet}/trace?r=${r}&c=${c}`),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),

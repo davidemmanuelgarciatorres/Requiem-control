@@ -13,6 +13,7 @@ import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, 
 import { availableHandlers, type CommandContext } from './commands';
 import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
 import { ExportDialog, ImportDialog } from './FileDialogs';
+import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPanel';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { NameManagerDialog } from './NameDialogs';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
@@ -97,6 +98,9 @@ function WorkbookPage({ id }: { id: string }) {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // Buscar y reemplazar: panel abierto (y `key` cambia al volver a pedirlo) y lo último que se buscó.
+  const [find, setFind] = useState<{ mode: FindMode; key: number } | null>(null);
+  const [lastFind, setLastFind] = useState<FindMemory>(EMPTY_FIND);
   const appRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -505,6 +509,17 @@ function WorkbookPage({ id }: { id: string }) {
     }
   };
 
+  /** Buscar: lleva la selección a la celda encontrada sin cerrar el panel ni quitarle el foco. */
+  const revealCell = (sheetTo: string, r: number, c: number) => {
+    if (editing) commit('none');
+    const sel = single({ r, c });
+    if (sheetTo !== sheet?.id) {
+      if (sheet) setSaved((m) => ({ ...m, [sheet.id]: selection }));
+      setCur({ sheet: sheetTo, sel });
+    } else setSelection(sel);
+  };
+  const openFind = (mode: FindMode) => setFind((f) => ({ mode: readOnly ? 'find' : mode, key: (f?.key ?? 0) + 1 }));
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -539,6 +554,7 @@ function WorkbookPage({ id }: { id: string }) {
     refStyle,
     trace: () => setDialog({ kind: 'trace' }),
     errorCheck: () => setDialog({ kind: 'errors' }),
+    findReplace: openFind,
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -604,6 +620,10 @@ function WorkbookPage({ id }: { id: string }) {
     }
     if (e.altKey && e.key === '=') {
       handlers.autosum?.();
+      return true;
+    }
+    if (ctrl && !e.altKey && !e.shiftKey && (k === 'f' || k === 'h')) {
+      openFind(k === 'h' ? 'replace' : 'find');
       return true;
     }
     if (ctrl && (e.key === '`' || e.code === 'Backquote')) {
@@ -718,7 +738,13 @@ function WorkbookPage({ id }: { id: string }) {
   const blocked = readOnly || wbs.busy;
 
   return (
-    <div ref={appRef} className={`rc-sheet-app${painter ? ' is-painting' : ''}`}>
+    <div ref={appRef} className={`rc-sheet-app${painter ? ' is-painting' : ''}`} onKeyDown={(e) => {
+      // Ctrl+F / Ctrl+H también desde la barra de fórmulas o los menús (la cuadrícula ya los atiende).
+      const k = e.key.toLowerCase();
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (k !== 'f' && k !== 'h')) return;
+      e.preventDefault();
+      openFind(k === 'h' ? 'replace' : 'find');
+    }}>
       <header className="rc-sheet-head">
         <Link to="/sheets" className="rc-sheet-tool" aria-label={s.backToBooks} title={s.backToBooks}><FileSpreadsheet size={18} /></Link>
         <h1 className="rc-sheet-title">
@@ -785,6 +811,16 @@ function WorkbookPage({ id }: { id: string }) {
         <ContextMenu x={menu.x} y={menu.y} label={s.contextMenu} items={menuEntries(menu.target)} onPick={(x) => handlers[x]?.()}
           onClose={() => {
             setMenu(null);
+            focusGrid();
+          }} />
+      )}
+      {find && (
+        <FindPanel workbookId={id} sheets={sheets} sheetId={sheet.id} rect={rect} at={{ sheet: sheet.id, r: target.r, c: target.c }}
+          revision={wb.revision} mode={find.mode} focusKey={find.key} readOnly={readOnly} initial={lastFind}
+          onMode={(mode) => setFind((f) => (f ? { ...f, mode } : f))} onGo={revealCell} replace={(op) => wbs.sendChecked([op])} describeError={errorText}
+          onClose={(memory) => {
+            setLastFind(memory);
+            setFind(null);
             focusGrid();
           }} />
       )}
