@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { es, type Dictionary } from '../i18n/es';
 import { en } from '../i18n/en';
 import { readPreference, writePreference } from '../lib/storage';
+import { DEFAULT_PLANET, isPlanet, type Planet } from '../config/ambient';
 
 export type Language = 'es' | 'en';
 export type MotionPreference = 'system' | 'reduced';
@@ -11,6 +12,7 @@ export const LANGUAGES: readonly Language[] = ['es', 'en'];
 
 const LANG_KEY = 'rc.lang';
 const MOTION_KEY = 'rc.motion';
+const PLANET_KEY = 'rc.planet';
 
 type PreferencesValue = {
   lang: Language;
@@ -18,6 +20,9 @@ type PreferencesValue = {
   t: Dictionary;
   motion: MotionPreference;
   setMotion: (motion: MotionPreference) => void;
+  /** Planeta que gira en el fondo (se guarda en este navegador). */
+  planet: Planet;
+  setPlanet: (planet: Planet) => void;
 };
 
 const PreferencesContext = createContext<PreferencesValue | null>(null);
@@ -33,9 +38,15 @@ function initialMotion(): MotionPreference {
   return readPreference(MOTION_KEY) === 'reduced' ? 'reduced' : 'system';
 }
 
+function initialPlanet(): Planet {
+  const stored = readPreference(PLANET_KEY);
+  return isPlanet(stored) ? stored : DEFAULT_PLANET;
+}
+
 export function PreferencesProvider({ children, initialLang }: { children: ReactNode; initialLang?: Language }) {
   const [lang, setLangState] = useState<Language>(() => initialLang ?? initialLanguage());
   const [motion, setMotionState] = useState<MotionPreference>(initialMotion);
+  const [planet, setPlanetState] = useState<Planet>(initialPlanet);
 
   const setLang = useCallback((next: Language) => {
     setLangState(next);
@@ -45,6 +56,11 @@ export function PreferencesProvider({ children, initialLang }: { children: React
   const setMotion = useCallback((next: MotionPreference) => {
     setMotionState(next);
     writePreference(MOTION_KEY, next);
+  }, []);
+
+  const setPlanet = useCallback((next: Planet) => {
+    setPlanetState(next);
+    writePreference(PLANET_KEY, next);
   }, []);
 
   useEffect(() => {
@@ -57,7 +73,10 @@ export function PreferencesProvider({ children, initialLang }: { children: React
     else delete root.dataset.motion;
   }, [motion]);
 
-  const value = useMemo(() => ({ lang, setLang, t: DICTIONARIES[lang], motion, setMotion }), [lang, setLang, motion, setMotion]);
+  const value = useMemo(
+    () => ({ lang, setLang, t: DICTIONARIES[lang], motion, setMotion, planet, setPlanet }),
+    [lang, setLang, motion, setMotion, planet, setPlanet],
+  );
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
 }
 

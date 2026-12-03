@@ -93,23 +93,47 @@ Módulos previstos en `backend/app/` para fases siguientes (se crearán al imple
   `--strong`, `--subtle`) con respaldo opaco si no hay `backdrop-filter`.
 - **Responsivo**: móvil primero; puntos de corte 640 / 768 / 1024 / 1200 px.
 
-## 4. Fondo ambiental: la Tierra girando (120 s por vuelta)
+## 4. Fondo ambiental: un planeta girando (la Tierra, Saturno o Marte; 120 s por vuelta)
 
-`config/ambient.ts` (`AMBIENT_CYCLE_SECONDS = 120`, inclinación axial, dirección del sol, fps máximos) →
-`components/earth/EarthGlobe.tsx` (WebGL2) + `earthShader.ts` + `earthMath.ts`.
+`config/ambient.ts` (`AMBIENT_CYCLE_SECONDS = 120`, planetas, inclinaciones, anillos de Saturno, tamaño del planeta,
+dirección del sol, fps máximos) → `components/planets/PlanetGlobe.tsx` (WebGL2, un solo motor para los tres) +
+`specs.ts` (qué dibuja cada planeta) + `earthShader.ts` / `saturnShader.ts` / `marsShader.ts` + `glsl.ts` (piezas
+compartidas: triángulo, rotaciones, muestreo equirectangular, ruido) + `planetMath.ts` (fase de rotación y geometría
+de la vista, la misma que usan los shaders; la comprueban las pruebas).
 
+- **Elección**: Configuración → «Fondo» (Tierra / Saturno / Marte). Preferencia de interfaz en este navegador
+  (`rc.planet`, como el idioma y el movimiento); la Tierra es la predeterminada. `AmbientBackground` monta de nuevo
+  el planeta (`key`) al cambiarlo.
 - **Sin dependencias**: un único triángulo a pantalla completa; el fragment shader calcula por píxel la intersección
-  con la esfera, deshace la inclinación (23.44°) y la rotación diaria, muestrea texturas equirectangulares sin
-  costura (`textureGrad`), ilumina con un sol fijo (arriba a la derecha), y compone nubes, brillo especular del
-  océano, atmósfera (Fresnel + halo) y **luces de ciudad solo en el lado nocturno** (`nightFactor`, con crepúsculo
-  gradual). Evitamos three.js (~170 kB) porque no se necesita una escena 3D completa.
-- **Rotación**: fase = `(Date.now() mod 120 000) / 120 000`. Hacia el este (los continentes entran por la izquierda,
-  de noche, y amanecen al cruzar el terminador). Todas las longitudes pasan por el centro en cada ciclo.
-- **Rendimiento**: máximo 30 fps, `devicePixelRatio` limitado a 1.5, pausa con la pestaña oculta, texturas WebP
-  (~380 kB en total, en `public/earth/`, cargadas después del primer render).
-- **Movimiento reducido** (SO o Configuración): un único fotograma fijo, sin bucle.
-- **Respaldo**: sin WebGL2 o si fallan las texturas, un disco estático en CSS; la app sigue funcionando.
-- Capas CSS estáticas: estrellas, destello solar alineado con `SUN_DIRECTION`, viñeta para la legibilidad.
+  con el planeta y deshace la inclinación y la rotación diaria. Evitamos three.js (~170 kB) porque no se necesita una
+  escena 3D completa.
+- **La Tierra**: texturas equirectangulares de la NASA sin costura (`textureGrad`), sol fijo (arriba a la derecha),
+  nubes, brillo especular del océano, atmósfera (Fresnel + halo) y **luces de ciudad solo en el lado nocturno**
+  (`nightFactor`, con crepúsculo gradual). Sin luz adicional en pantalla.
+- **Saturno** (sin imágenes): al iniciar, un shader pinta una vez en la GPU el mapa de nubes (bandas con los colores
+  de las fotografías de Cassini, turbulencia estirada en el sentido de los vientos, tormentas que hacen visible el
+  giro y el vórtice del polo sur). Cada fotograma: elipsoide achatado (0.098), anillos con sus límites reales
+  (C, B, división de Cassini, A, división de Encke) y estructura fina sin moiré, sombra de los anillos sobre el
+  planeta y del planeta sobre los anillos, oclusión correcta (delante/detrás) y vista del lado iluminado (≈ 22° de
+  apertura). Se ve desde el sur con el eje inclinado hacia la izquierda: la parte más brillante de los anillos cruza
+  las esquinas superior derecha e inferior izquierda y deja los títulos de página (arriba a la izquierda) sobre cielo
+  oscuro. Lienzo apaisado 16:10 para que quepan los anillos.
+- **Marte** (sin imágenes): mapa generado una vez en la GPU con ocres y óxidos, regiones oscuras de albedo, cuencas
+  (Hellas, Argyre, Isidis), volcanes de Tharsis y monte Olimpo, Valles Marineris, cráteres y casquetes polares; la
+  altura (canal alfa) inclina la normal para que el relieve responda al sol. Bruma rojiza en el borde.
+- **Luz que emiten Saturno y Marte**: una capa CSS (`.rc-ambient__glow`) en toda la pantalla, púrpura o rojo óxido,
+  que nace en el borde del planeta (no lo tiñe), se suma en modo `screen` sobre el fondo (detrás del contenido) y
+  respira despacio (10 s). Tenue: en la esquina más lejana aclara el fondo menos de 30 niveles de 255 (lo mide una
+  prueba e2e).
+- **Rotación**: fase = `(Date.now() mod 120 000) / 120 000`, igual en los tres. Hacia el este.
+- **Rendimiento**: máximo 30 fps, `devicePixelRatio` limitado a 1.5, pausa con la pestaña oculta. Texturas WebP de la
+  Tierra (~380 kB, en `public/earth/`, cargadas después del primer render); Saturno y Marte no descargan nada (su
+  superficie se genera una vez: 1024×512 y 2048×1024 con mipmaps) y cada fotograma solo la muestrea.
+- **Movimiento reducido** (SO o Configuración): un único fotograma fijo, sin bucle, y la luz no respira.
+- **Respaldo**: sin WebGL2 o si fallan las texturas o los shaders, un disco estático en CSS con el color de cada
+  planeta; la app sigue funcionando.
+- Capas CSS estáticas: estrellas, destello solar alineado con `SUN_DIRECTION` (posición según el tamaño de cada
+  planeta), viñeta para la legibilidad.
 
 ## 5. Backend (Fase 2)
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { centerLongitude, nightFactor, rotationAt } from '../components/earth/earthMath';
-import { AMBIENT_CYCLE_MS, AMBIENT_CYCLE_SECONDS, SUN_DIRECTION } from './ambient';
+import { centerLongitude, nightFactor, planetFromView, ringExtent, ringOpening, rotationAt, viewFromPlanet } from '../components/planets/planetMath';
+import { PLANET_SPECS } from '../components/planets/specs';
+import {
+  AMBIENT_CYCLE_MS, AMBIENT_CYCLE_SECONDS, DEFAULT_PLANET, PLANETS, SATURN_FLATTENING, SATURN_RINGS, SUN_DIRECTION, isPlanet,
+} from './ambient';
 
 describe('Earth background — 120-second rotation', () => {
   it('one full rotation lasts exactly 120 s', () => {
@@ -36,14 +39,89 @@ describe('Earth background — 120-second rotation', () => {
   });
 });
 
-describe('EarthGlobe without WebGL', () => {
-  it('falls back to a static background instead of crashing', async () => {
+describe('Planet background without WebGL', () => {
+  it('falls back to a static background instead of crashing, for every planet', async () => {
     const { render } = await import('@testing-library/react');
+    const { PreferencesProvider } = await import('../app/preferences');
     const { AmbientBackground } = await import('../components/layout/AmbientBackground');
-    const { container } = render(<AmbientBackground />);
-    const earth = container.querySelector('.rc-earth')!;
-    await new Promise((r) => setTimeout(r, 0));
-    expect(earth.getAttribute('data-status')).toBe('fallback');
-    expect(container.querySelector('.rc-earth__fallback')).not.toBeNull();
+    for (const planet of PLANETS) {
+      window.localStorage.setItem('rc.planet', planet);
+      const { container, unmount } = render(<PreferencesProvider><AmbientBackground /></PreferencesProvider>);
+      const globe = container.querySelector('.rc-planet')!;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(globe.getAttribute('data-planet')).toBe(planet);
+      expect(globe.getAttribute('data-status')).toBe('fallback');
+      expect(container.querySelector('.rc-planet__fallback')).not.toBeNull();
+      expect(container.querySelector('[data-testid="ambient"]')!.getAttribute('data-planet')).toBe(planet);
+      unmount();
+    }
+  });
+});
+
+describe('Planet preference', () => {
+  it('is the Earth unless this browser chose another planet', async () => {
+    const { renderHook, act } = await import('@testing-library/react');
+    const { PreferencesProvider, usePreferences } = await import('../app/preferences');
+    const wrapper = ({ children }: { children: React.ReactNode }) => <PreferencesProvider>{children}</PreferencesProvider>;
+    expect(renderHook(() => usePreferences(), { wrapper }).result.current.planet).toBe(DEFAULT_PLANET);
+    window.localStorage.setItem('rc.planet', 'pluto'); // valor desconocido: se ignora
+    const { result } = renderHook(() => usePreferences(), { wrapper });
+    expect(result.current.planet).toBe('earth');
+    act(() => result.current.setPlanet('mars'));
+    expect(result.current.planet).toBe('mars');
+    expect(window.localStorage.getItem('rc.planet')).toBe('mars');
+    expect(renderHook(() => usePreferences(), { wrapper }).result.current.planet).toBe('mars'); // se recuerda
+    expect(isPlanet('saturn') && isPlanet('earth') && !isPlanet('pluto') && !isPlanet(null)).toBe(true);
+  });
+});
+
+describe('Saturn and Mars', () => {
+  const saturn = PLANET_SPECS.saturn;
+
+  it('every planet turns once every 120 s and has a shader', () => {
+    expect(PLANETS).toEqual(['earth', 'saturn', 'mars']);
+    for (const p of PLANETS) expect(PLANET_SPECS[p].fragment).toContain('uniform float uRotation;');
+    expect(PLANET_SPECS.earth.images.map((i) => i.sampler)).toEqual(['uDay', 'uNight', 'uMasks']);
+    // Saturno y Marte no descargan imágenes: su superficie se genera en la GPU al iniciar.
+    expect(saturn.images).toHaveLength(0);
+    expect(PLANET_SPECS.mars.images).toHaveLength(0);
+    expect(saturn.bake && PLANET_SPECS.mars.bake).toBeTruthy();
+  });
+
+  it('Saturn rings use the real boundaries (C, B, Cassini division, A and the Encke gap)', () => {
+    expect(SATURN_RINGS.cInner).toBeLessThan(SATURN_RINGS.bInner);
+    expect(SATURN_RINGS.bInner).toBeLessThan(SATURN_RINGS.cassiniInner);
+    expect(SATURN_RINGS.cassiniOuter - SATURN_RINGS.cassiniInner).toBeCloseTo(0.076, 3); // 4 600 km / 60 268 km
+    expect(SATURN_RINGS.encke).toBeGreaterThan(SATURN_RINGS.cassiniOuter);
+    expect(SATURN_RINGS.aOuter).toBeCloseTo(136_775 / 60_268, 3);
+    for (const v of Object.values(SATURN_RINGS)) expect(saturn.fragment).toContain(v.toFixed(4));
+    expect(saturn.fragment).toContain(`const float FLAT = ${SATURN_FLATTENING.toFixed(4)};`);
+  });
+
+  it('Saturn shows its rings open and lit, and they fit inside its canvas', () => {
+    const opening = (ringOpening(saturn.tilt, saturn.pitch) * 180) / Math.PI;
+    expect(opening).toBeGreaterThan(18);
+    expect(opening).toBeLessThan(26);
+    // El sol y la persona quedan del mismo lado del plano de los anillos: se ve su cara iluminada.
+    const viewer = planetFromView(saturn.tilt, saturn.pitch, [0, 0, 1]);
+    const sun = planetFromView(saturn.tilt, saturn.pitch, [...SUN_DIRECTION]);
+    expect(Math.sign(sun[1])).toBe(Math.sign(viewer[1]));
+    // Lienzo apaisado 16:10 (ambient.css) en escritorio y uno más estrecho: el anillo A completo cabe dentro.
+    for (const [w, h] of [[1350, 844], [1600, 1000], [1000, 625]] as const) {
+      const r = saturn.radius(w, h);
+      const ext = ringExtent(saturn.tilt, saturn.pitch, SATURN_RINGS.aOuter);
+      expect(ext.x * r).toBeLessThan(w / 2);
+      expect(ext.y * r).toBeLessThan(h / 2);
+    }
+    // planeta → vista → planeta es la identidad.
+    const v = viewFromPlanet(saturn.tilt, saturn.pitch, planetFromView(saturn.tilt, saturn.pitch, [0.2, -0.5, 0.8]));
+    expect(v[0]).toBeCloseTo(0.2, 10);
+    expect(v[1]).toBeCloseTo(-0.5, 10);
+    expect(v[2]).toBeCloseTo(0.8, 10);
+  });
+
+  it('Earth and Mars keep the square canvas size', () => {
+    expect(PLANET_SPECS.earth.radius(800, 800)).toBeCloseTo(352, 6); // 0.44 del lado, como antes
+    expect(PLANET_SPECS.mars.radius(800, 820)).toBeCloseTo(352, 6);
   });
 });

@@ -1,7 +1,8 @@
 /* ==========================================================================
-   Fondo ambiental — espacio profundo con la Tierra girando al centro.
-   La rotación (120 s por vuelta) la dibuja EarthGlobe (WebGL2); aquí solo hay
-   capas estáticas: estrellas, destello solar, respaldo y viñeta.
+   Fondo ambiental — espacio profundo con un planeta girando al centro (la Tierra,
+   Saturno o Marte). La rotación (120 s por vuelta) la dibuja PlanetGlobe (WebGL2);
+   aquí solo hay capas estáticas: estrellas, destello solar, respaldo, viñeta y la
+   luz tenue que emiten Saturno y Marte.
    ========================================================================== */
 
 .rc-ambient {
@@ -33,22 +34,43 @@
 }
 .rc-ambient__stars--far { opacity: 0.3; background-size: 190px 190px; background-position: 70px 40px; }
 
-/* Globo: centrado, cuadrado, el lienzo incluye margen para el halo atmosférico. */
-.rc-earth {
+/* Planeta: centrado; el lienzo incluye margen para el halo. El ancho del lienzo y la fracción que ocupa el radio
+   (`--rc-planet-w`, `--rc-planet-k`, como PLANET_RADIUS_FRACTION) también ubican la luz que emite el planeta. */
+.rc-ambient {
+  --rc-planet-w: min(96vmin, 1040px);
+  --rc-planet-k: 0.44;
+  --rc-planet-y: 50%;
+}
+.rc-ambient[data-planet='saturn'] {
+  --rc-planet-w: min(150vmin, 96vw, 1500px);
+  --rc-planet-k: 0.19;
+}
+@media (max-width: 767.98px) {
+  .rc-ambient { --rc-planet-w: min(122vw, 100vh); --rc-planet-y: 44%; }
+  .rc-ambient[data-planet='saturn'] { --rc-planet-w: 150vw; }
+}
+.rc-planet {
+  --rc-sun-x: 90%;
+  --rc-sun-y: 34%;
+  --rc-sun-size: 24%;
   position: absolute;
   left: 50%;
-  top: 50%;
-  width: min(96vmin, 1040px);
+  top: var(--rc-planet-y);
+  width: var(--rc-planet-w);
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
 }
-@media (max-width: 767.98px) {
-  .rc-earth { width: min(122vw, 100vh); top: 44%; }
+/* Saturno: lienzo apaisado (16:10) para que quepan sus anillos (ver PLANET_RADIUS_FRACTION). */
+.rc-planet[data-planet='saturn'] {
+  --rc-sun-x: 67.8%;
+  --rc-sun-y: 39.3%;
+  --rc-sun-size: 11%;
+  aspect-ratio: 16 / 10;
 }
-.rc-earth__canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.rc-planet__canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
-/* Respaldo estático (sin WebGL2 o mientras cargan las texturas). */
-.rc-earth__fallback {
+/* Respaldo estático (sin WebGL2 o mientras se prepara la superficie). */
+.rc-planet__fallback {
   position: absolute;
   inset: 6%;
   border-radius: 50%;
@@ -57,15 +79,27 @@
   box-shadow: 0 0 60px rgba(90, 150, 255, 0.35), inset -40px -20px 120px rgba(0, 0, 0, 0.85);
   opacity: 0.8;
 }
-.rc-earth[data-status='loading'] .rc-earth__fallback { opacity: 0.35; }
+.rc-planet[data-planet='mars'] .rc-planet__fallback {
+  background:
+    radial-gradient(circle at 70% 35%, rgba(232, 142, 88, 0.6), rgba(150, 66, 32, 0.5) 35%, rgba(26, 9, 4, 0.95) 70%);
+  box-shadow: 0 0 60px rgba(214, 96, 48, 0.35), inset -40px -20px 120px rgba(0, 0, 0, 0.85);
+}
+.rc-planet[data-planet='saturn'] .rc-planet__fallback {
+  /* El disco ocupa 2 × 0.19 del ancho; centrado en un lienzo 16:10. */
+  inset: 19.6% 31%;
+  background:
+    radial-gradient(circle at 70% 35%, rgba(240, 220, 170, 0.6), rgba(170, 140, 90, 0.5) 40%, rgba(24, 18, 10, 0.95) 75%);
+  box-shadow: 0 0 60px rgba(168, 102, 255, 0.35), inset -30px -15px 80px rgba(0, 0, 0, 0.8);
+}
+.rc-planet[data-status='loading'] .rc-planet__fallback { opacity: 0.35; }
 
 /* Destello del sol sobre el limbo iluminado (dirección fija: arriba a la derecha). */
-.rc-earth__sun {
+.rc-planet__sun {
   position: absolute;
-  /* Punto del limbo en dirección al sol (ver SUN_DIRECTION y RADIUS_FRACTION = 0.44). */
-  left: 90%;
-  top: 34%;
-  width: 24%;
+  /* Punto del limbo en dirección al sol (ver SUN_DIRECTION y PLANET_RADIUS_FRACTION). */
+  left: var(--rc-sun-x);
+  top: var(--rc-sun-y);
+  width: var(--rc-sun-size);
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   background:
@@ -81,3 +115,41 @@
     linear-gradient(90deg, rgba(2, 3, 6, 0.55) 0%, rgba(2, 3, 6, 0.15) 45%, rgba(2, 3, 6, 0.1) 60%, rgba(2, 3, 6, 0.35) 100%),
     linear-gradient(180deg, rgba(2, 3, 6, 0) 55%, rgba(2, 3, 6, 0.6) 100%);
 }
+
+/* Luz que emite el planeta: Saturno, púrpura; Marte, rojo óxido; la Tierra, ninguna. Nace en el borde del planeta
+   (no lo tiñe), cubre toda la pantalla y se suma en modo «screen» sobre el fondo; el contenido va encima, con su
+   contraste. Respira despacio salvo con el movimiento reducido. */
+.rc-ambient[data-planet='saturn'] { --rc-glow: 167 105 255; }
+.rc-ambient[data-planet='mars'] { --rc-glow: 214 96 48; }
+.rc-ambient__glow {
+  --rc-planet-r: calc(var(--rc-planet-w) * var(--rc-planet-k));
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  mix-blend-mode: screen;
+  transition: opacity 1.2s ease;
+}
+.rc-ambient__glow::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle farthest-corner at 50% var(--rc-planet-y),
+    rgb(var(--rc-glow, 0 0 0) / 0) calc(var(--rc-planet-r) * 0.7),
+    rgb(var(--rc-glow, 0 0 0) / 0.15) calc(var(--rc-planet-r) * 1.1),
+    rgb(var(--rc-glow, 0 0 0) / 0.085) calc(var(--rc-planet-r) * 2),
+    rgb(var(--rc-glow, 0 0 0) / 0.06) calc(var(--rc-planet-r) * 3.2),
+    rgb(var(--rc-glow, 0 0 0) / 0.045) 100%
+  );
+  animation: rc-glow-breathe 10s ease-in-out infinite;
+}
+.rc-ambient[data-planet='saturn'] .rc-ambient__glow,
+.rc-ambient[data-planet='mars'] .rc-ambient__glow { opacity: 1; }
+@keyframes rc-glow-breathe {
+  0%, 100% { opacity: 0.8; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-ambient__glow::before { animation: none; }
+}
+:root[data-motion='reduced'] .rc-ambient__glow::before { animation: none; }

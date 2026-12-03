@@ -27,8 +27,10 @@ Plataforma SaaS de inteligencia de negocio y automatización de operaciones con 
 
 ## Diseño
 
-Estilo espacial/editorial: la Tierra gira al centro del fondo (WebGL2, una vuelta cada 120 s) y muestra las luces
-de las ciudades solo en su lado nocturno. Respeta “reducir movimiento”. Texturas de la NASA: `frontend/public/earth/CREDITS.md`.
+Estilo espacial/editorial: un planeta gira al centro del fondo (WebGL2, una vuelta cada 120 s). Cada persona elige en
+Configuración → «Fondo»: la Tierra (con las luces de las ciudades solo en su lado nocturno), Saturno (con sus anillos;
+emite una luz púrpura tenue) o Marte (emite una luz rojo óxido tenue). Respeta “reducir movimiento”. Texturas de la
+Tierra de la NASA: `frontend/public/earth/CREDITS.md`; Saturno y Marte se generan en la GPU, sin imágenes externas.
 
 ## Stack
 

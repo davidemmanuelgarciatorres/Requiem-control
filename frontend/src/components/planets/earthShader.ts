@@ -1,15 +1,12 @@
 /**
- * Shaders WebGL2 del globo. Se dibuja un único triángulo que cubre el lienzo y el
+ * Shader WebGL2 de la Tierra. Se dibuja un único triángulo que cubre el lienzo y el
  * fragment shader hace, por píxel: intersección con la esfera, rotación terrestre,
  * mapeo equirectangular, iluminación solar, luces de ciudad en el lado nocturno,
  * nubes, brillo especular del océano y atmósfera.
  */
-export const VERTEX_SHADER = `#version 300 es
-in vec2 aPos;
-void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
-`;
+import { GLSL_COMMON } from './glsl';
 
-export const FRAGMENT_SHADER = `#version 300 es
+export const EARTH_FRAGMENT = `#version 300 es
 precision highp float;
 
 uniform sampler2D uDay;     // Blue Marble (día)
@@ -24,25 +21,7 @@ uniform vec3  uSun;         // dirección al sol (espacio de vista)
 
 out vec4 outColor;
 
-const float PI = 3.14159265359;
-
-mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
-mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
-mat3 rotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
-
-// Muestreo equirectangular sin costura en el antimeridiano (gradientes elegidos a mano).
-vec4 sampleEq(sampler2D tex, vec3 n) {
-  float u = atan(n.x, n.z) / (2.0 * PI) + 0.5;
-  float v = 0.5 - asin(clamp(n.y, -1.0, 1.0)) / PI;
-  float u2 = fract(u + 0.5) - 0.5;
-  vec2 dx = vec2(dFdx(u), dFdx(v));
-  vec2 dy = vec2(dFdy(u), dFdy(v));
-  vec2 dx2 = vec2(dFdx(u2), dx.y);
-  vec2 dy2 = vec2(dFdy(u2), dy.y);
-  if (dot(dx2, dx2) + dot(dy2, dy2) < dot(dx, dx) + dot(dy, dy)) { dx = dx2; dy = dy2; }
-  return textureGrad(tex, vec2(u, v), dx, dy);
-}
-
+${GLSL_COMMON}
 float nightFactor(float cosSun) { return smoothstep(0.08, -0.22, cosSun); }
 
 void main() {

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useApiResource } from '../../lib/useApi';
 import { DICTIONARIES, LANGUAGES, usePreferences, type MotionPreference } from '../../app/preferences';
+import { PLANETS, type Planet } from '../../config/ambient';
 import { Card } from '../../components/ui/Card';
 import { SecuritySection } from './SecuritySection';
 import { SystemStatus } from './SystemStatus';
@@ -21,7 +22,7 @@ function PlatformLink() {
 }
 
 export function SettingsPage() {
-  const { t, lang, setLang, motion, setMotion } = usePreferences();
+  const { t, lang, setLang, motion, setMotion, planet, setPlanet } = usePreferences();
   const { hash } = useLocation();
   useEffect(() => {
     if (!hash) return;
@@ -40,6 +41,7 @@ export function SettingsPage() {
     { id: 'system', label: t.settings.motionSystem },
     { id: 'reduced', label: t.settings.motionReduced },
   ];
+  const planetNames: Record<Planet, string> = { earth: t.settings.planetEarth, saturn: t.settings.planetSaturn, mars: t.settings.planetMars };
   return (
     <>
       <PageHeader eyebrow={t.nav.sectionPlatform} title={t.settings.title} lead={t.settings.description} />
@@ -63,6 +65,13 @@ export function SettingsPage() {
           <div className="rc-segmented" role="group" aria-label={t.settings.motion}>
             {motions.map((m) => (
               <button key={m.id} type="button" aria-pressed={motion === m.id} onClick={() => setMotion(m.id)}>{m.label}</button>
+            ))}
+          </div>
+        </Card>
+        <Card title={t.settings.planet} subtitle={t.settings.planetHint}>
+          <div className="rc-segmented" role="group" aria-label={t.settings.planet}>
+            {PLANETS.map((p) => (
+              <button key={p} type="button" aria-pressed={planet === p} onClick={() => setPlanet(p)}>{planetNames[p]}</button>
             ))}
           </div>
         </Card>
