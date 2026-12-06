@@ -33,6 +33,7 @@ from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import parse_ref
 from app.sheets.calc.parser import calls_in
+from app.sheets.files import autofilter
 from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -145,6 +146,8 @@ class _Reader:
         self.base_size = float(base.sz) if base is not None and base.sz else 11.0
         self.theme = _theme_colors(wb.loaded_theme)
         self.indexed = [c[-6:] for c in (internals._colors or COLOR_INDEX)]
+        dxfs = getattr(internals, "_differential_styles", None)  # formatos diferenciales (colores del filtro)
+        self.dxfs: list[Any] = list(getattr(dxfs, "styles", None) or [])
         self.styles: dict[tuple[int, ...], dict[str, Any] | None] = {}
         self.sheet_name = ""
         # Celdas de tablas de datos (análisis Y si…): se importan con el valor que guardó Excel.
@@ -188,6 +191,7 @@ class _Reader:
         max_r = self.rows(ws, out, max_r)
         self.panes(ws, out)
         out.page_setup = self.page_setup(ws)
+        autofilter.read_xlsx(ws, out, self.dxfs, self.color, self.report)
         out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
         out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))
         self.sheet_warnings(ws, comments, links)
@@ -309,7 +313,6 @@ class _Reader:
         warn("comments", name, comments)
         warn("hyperlinks", name, links)
         warn("protection", name, int(bool(ws.protection and ws.protection.sheet)))
-        warn("filters", name, int(bool(ws.auto_filter and ws.auto_filter.ref)))
         grouped = any(d.outline_level for d in ws.row_dimensions.values()) or any(
             d.outline_level for d in ws.column_dimensions.values()
         )

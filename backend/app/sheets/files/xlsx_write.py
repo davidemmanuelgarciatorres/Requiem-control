@@ -23,8 +23,9 @@ from openpyxl.worksheet.pagebreak import Break
 from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.xml.functions import Element, SubElement
 
-from app.sheets import page
+from app.sheets import filtering, page
 from app.sheets.calc.lexer import is_formula
+from app.sheets.files import autofilter
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 
 DEFAULT_COL_PX = 100
@@ -144,7 +145,7 @@ def build_xlsx(
         for a, b in s.hidden_cols or []:
             for c in range(a, b + 1):
                 ws.column_dimensions[get_column_letter(c + 1)].hidden = True
-        for a, b in s.hidden_rows or []:
+        for a, b in autofilter.merged_hidden(s):  # las ocultas a mano y las que oculta el filtro
             for r in range(a, b + 1):
                 ws.row_dimensions[r + 1].hidden = True
         for r0, c0, r1, c1 in s.merges or []:  # después de las celdas: Excel solo conserva la de arriba a la izquierda
@@ -153,6 +154,8 @@ def build_xlsx(
             ws.freeze_panes = ws.cell(row=s.frozen_rows + 1, column=s.frozen_cols + 1)
         if s.page_setup:
             _page_setup(ws, page.load(s.page_setup))
+        if (state := filtering.load(s.auto_filter)) is not None:
+            autofilter.write_xlsx(ws, book, state, settings)
     _defined_names(book, sheets, names, decimal, defined or [])
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")

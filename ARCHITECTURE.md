@@ -260,7 +260,8 @@ expresiones regulares que puedan volverse lentas) y reemplazar es una operación
 (`app/sheets/sorting.py`) compara con el orden de Excel en el servidor y mueve filas o columnas completas con una
 sola operación `sort`, cuya inversa es una `permute` compacta. Filtrar (`app/sheets/filtering.py`) guarda un filtro
 por hoja en `workbook_sheets.auto_filter` (rango, criterio por columna y filas que oculta, aparte de las ocultas a mano);
-el servidor decide qué filas pasan y la cuadrícula solo salta las que vienen ocultas. Detalle, los 14
+el servidor decide qué filas pasan y la cuadrícula solo salta las que vienen ocultas; en XLSX el filtro se lee y se
+escribe como lo guarda Excel (`app/sheets/files/autofilter.py`), ya con las celdas calculadas. Detalle, los 14
 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API

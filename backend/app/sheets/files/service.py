@@ -23,6 +23,7 @@ from app.sheets.calc.lexer import Ref, is_formula
 from app.sheets.calc.parser import calls_in
 from app.sheets.display import display
 from app.sheets.files import (
+    autofilter,
     data_write,
     delimited,
     html_read,
@@ -231,6 +232,8 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             applier.write_cells(row, states)
     applier.recalc.everything = True
     applier.recalculate()
+    for row, s in zip(rows, book.sheets, strict=True):  # con las celdas ya calculadas
+        autofilter.place(db, row, s, wb.settings, book.report)
     applier.check_limits()
     wb.calc_version = CALC_VERSION
     check = _compare(db, rows, book.sheets)
@@ -289,6 +292,7 @@ def import_into(
     applier = Applier(db, wb)
     live = applier.live()
     new_ids: list[uuid.UUID] = []
+    placed: list[tuple[WorkbookSheet, SheetData]] = []
     check: dict[str, Any] = {"checked": 0, "unverified": 0, "mismatch_count": 0, "mismatches": []}
     if mode == "sheets":
         renamed: dict[str, str] = {}
@@ -307,6 +311,7 @@ def import_into(
         anchor = next((i for i, s in enumerate(live) if s.id == sheet_id), len(live) - 1)
         rows = [applier.import_sheet(s, anchor + 1 + k) for k, s in enumerate(book.sheets)]
         new_ids = [r.id for r in rows]
+        placed = list(zip(rows, book.sheets, strict=True))
         for name in applier.add_names(_import_names(book, rows, str(settings["decimal"]))):
             book.report.warn("defined_names", item=name[:40])
     else:
@@ -317,6 +322,8 @@ def import_into(
         book.report.warn("other_sheets", n=len(book.sheets) - 1)
         if source.merges:
             book.report.warn("merges_here", n=len(source.merges))
+        if source.auto_filter:
+            book.report.warn("filters_here")  # en una celda no se trae el filtro (como al pegar)
         decimal = str(settings["decimal"])
         states: list[CellState] = []
         for (r, c), (raw, _value, style) in sorted(source.cells.items()):
@@ -334,6 +341,8 @@ def import_into(
         applier.apply(RestoreCells(type="restore_cells", sheet=target.id, cells=states))
         check["unverified"] = sum(len(s.cached) for s in book.sheets[:1])
     applier.recalculate()
+    for sheet_row, data in placed:  # con las celdas ya calculadas
+        autofilter.place(db, sheet_row, data, settings, book.report)
     applier.check_limits()
     if mode == "sheets":
         check = _compare(db, [applier.sheets[i] for i in new_ids], book.sheets)

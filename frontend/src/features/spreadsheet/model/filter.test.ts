@@ -143,6 +143,9 @@ describe('filtro: «Por condición»', () => {
     expect(toDateInput('5/3/2026', true)).toBe('2026-03-05');
     expect(toDateInput('5/3/2026', false)).toBe('2026-05-03');
     expect(toDateInput('ayer', true)).toBe('');
+    // Las fechas de un filtro importado de Excel llegan en ISO y valen con cualquier orden de día y mes.
+    expect(toDateInput('2026-01-15', true)).toBe('2026-01-15');
+    expect(toDateInput('2026-1-5', false)).toBe('2026-01-05');
     expect(fromDateInput('2026-03-05', true)).toBe('05/03/2026');
     expect(fromDateInput('2026-03-05', false)).toBe('03/05/2026');
     expect(fromDateInput('', true)).toBe('');

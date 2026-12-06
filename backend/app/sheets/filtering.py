@@ -428,6 +428,36 @@ def hidden_rows(db: Session, sheet: WorkbookSheet, state: FilterState, settings:
     return _spans(r for r in rows if r not in visible)
 
 
+def date_texts(
+    db: Session,
+    sheet: WorkbookSheet,
+    state: FilterState,
+    col: int,
+    groups: Iterable[tuple[int, int | None, int | None]],
+    settings: dict[str, Any],
+) -> list[str]:
+    """Los textos (como se ven) de las fechas de la columna que caen en algún grupo de Excel: un año, un mes de un año o
+    un día (`dateGroupItem`, así guarda Excel las fechas marcadas en «Filtrar por valores»)."""
+    wanted = list(groups)
+    r0, _, r1, _ = state.range
+    out: list[str] = []
+    seen: set[str] = set()
+    for cell in _load(db, sheet, r0 + 1, r1, [col], settings)[col].values():
+        n = cell.number
+        if n is None or numfmt.date_kind((cell.style or {}).get("nf")) is None:
+            continue
+        d = _date_of(n)
+        if d is None or not any(
+            d.year == y and (m is None or d.month == m) and (day is None or d.day == day) for y, m, day in wanted
+        ):
+            continue
+        shown = cell.text[:MAX_ITEM_CHARS]
+        if shown.casefold() not in seen and len(out) < MAX_ITEMS:
+            seen.add(shown.casefold())
+            out.append(shown)
+    return out
+
+
 def column_values(
     db: Session, sheet: WorkbookSheet, state: FilterState, col: int, settings: dict[str, Any]
 ) -> dict[str, Any]:

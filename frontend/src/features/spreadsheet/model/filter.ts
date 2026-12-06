@@ -203,6 +203,8 @@ export function conditionChoices(kind: ValueKind): ConditionChoice[] {
 
 /** Fecha del libro (dd/mm/aaaa o mm/dd/aaaa) ↔ valor de un campo de fecha (aaaa-mm-dd). */
 export function toDateInput(text: string, dmy: boolean): string {
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text.trim()); // así llegan las fechas de un filtro importado
+  if (iso) return `${iso[1]}-${iso[2]!.padStart(2, '0')}-${iso[3]!.padStart(2, '0')}`;
   const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text.trim());
   if (!m) return '';
   const [d, mo] = dmy ? [m[1]!, m[2]!] : [m[2]!, m[1]!];
