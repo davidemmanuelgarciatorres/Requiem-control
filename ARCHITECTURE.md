@@ -258,7 +258,9 @@ cambia uno. Importar y exportar (`app/sheets/files/`) pasa por un modelo interme
 formatos. Buscar recorre las celdas en el servidor por lotes (`app/sheets/search.py`, comodines de Excel sin
 expresiones regulares que puedan volverse lentas) y reemplazar es una operación más, con su inversa. Ordenar
 (`app/sheets/sorting.py`) compara con el orden de Excel en el servidor y mueve filas o columnas completas con una
-sola operación `sort`, cuya inversa es una `permute` compacta. Detalle, los 14
+sola operación `sort`, cuya inversa es una `permute` compacta. Filtrar (`app/sheets/filtering.py`) guarda un filtro
+por hoja en `workbook_sheets.auto_filter` (rango, criterio por columna y filas que oculta, aparte de las ocultas a mano);
+el servidor decide qué filas pasan y la cuadrícula solo salta las que vienen ocultas. Detalle, los 14
 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
