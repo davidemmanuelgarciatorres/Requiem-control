@@ -465,7 +465,7 @@ export function StatusBar({ stats, save, zoom, mode }: { stats: Stats | null; sa
   );
 }
 
-export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const { t } = usePreferences();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -496,7 +496,7 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   };
   return (
     <div className="rc-sheet-modal" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className="rc-sheet-modal__box rc-glass rc-glass--strong" role="dialog" aria-modal="true" aria-label={title} onKeyDown={trap}>
+      <div ref={ref} className={`rc-sheet-modal__box rc-glass rc-glass--strong${wide ? ' rc-sheet-modal__box--wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onKeyDown={trap}>
         <div className="rc-sheet-modal__head">
           <h2 className="rc-card__title">{title}</h2>
           <button type="button" className="rc-sheet-tool" aria-label={t.sheets.close} onClick={onClose}><X size={16} /></button>

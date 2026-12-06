@@ -15,7 +15,7 @@ from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError
-from app.sheets import search, service
+from app.sheets import search, service, sorting
 from app.sheets.calc.functions.catalog import catalog
 from app.sheets.files import service as files
 from app.sheets.ops import OpsIn
@@ -259,6 +259,32 @@ def trace(
 ) -> dict[str, Any]:
     """Precedentes (lo que lee la fórmula de la celda) y dependientes (las fórmulas que leen la celda)."""
     return service.trace(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/region")
+def region(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r0: int = Query(ge=0),
+    c0: int = Query(ge=0),
+    r1: int = Query(ge=0),
+    c1: int = Query(ge=0),
+    expand: bool = Query(default=True),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """El rango que se ordenaría (con `expand`, el bloque de datos alrededor de la selección, como Excel), si
+    parece tener encabezados y el título, el tipo de dato y los colores de cada columna (diálogo «Ordenar»)."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    sheet = next((s for s in service.live_sheets(db, wb.id) if s.id == sheet_id), None)
+    if sheet is None:
+        raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+    try:
+        rect = Rect.of(r0, c0, r1, c1)
+    except ValueError as e:
+        raise ApiError(422, "sheet.invalid_range", str(e)) from e
+    settings = {**service.DEFAULT_SETTINGS, **(wb.settings or {})}
+    return {"revision": wb.revision, **sorting.describe(db, sheet, rect, settings, expand=expand)}
 
 
 @router.get("/{workbook_id}/sheets/{sheet_id}/errors")

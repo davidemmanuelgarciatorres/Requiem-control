@@ -1,6 +1,7 @@
 """Libros de REQUIEM Spreadsheet: ciclo de vida, aplicación de operaciones por revisión e historial."""
 
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,6 +19,7 @@ from app.sheets.refs import Rect
 
 MAX_WORKBOOKS = 500  # por organización (incluye la papelera)
 MAX_READ_CELLS = 50_000  # celdas por lectura de ventana
+INLINE_CELLS = 10_000  # celdas cambiadas de una hoja que viajan en la respuesta (si son más, se vuelven a leer)
 DEFAULT_SETTINGS = {"locale": "es-MX", "decimal": ".", "dmy": True, "timezone": "America/Mexico_City", "calc": "auto"}
 
 
@@ -287,9 +289,9 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
         applier.apply(op)
     applier.recalculate()
     applier.check_limits()
-    if all(op.type in ("recalc", "replace") for op in body.ops) and not applier.changed:
-        # Recalcular sin que cambie ningún valor, o reemplazar sin coincidencias, no es una edición: no sube la
-        # revisión ni queda en el historial.
+    if all(op.type in ("recalc", "replace", "sort", "permute") for op in body.ops) and not applier.changed:
+        # Recalcular sin que cambie ningún valor, reemplazar sin coincidencias u ordenar lo que ya estaba en orden
+        # no es una edición: no sube la revisión ni queda en el historial.
         db.flush()
         return {
             "revision": wb.revision,
@@ -327,6 +329,12 @@ def commit(
 ) -> dict[str, Any]:
     """Sube la revisión, guarda el lote en el historial (con su inversa) y arma la respuesta. `skip_cells`: hojas que
     el navegador vuelve a leer completas (p. ej. hojas importadas), sin mandar sus celdas en la respuesta."""
+    # Una hoja con muchísimas celdas cambiadas (p. ej. ordenar miles de filas) no viaja en la respuesta: el
+    # navegador vuelve a leer lo que tiene a la vista.
+    per_sheet = Counter(sheet_id for sheet_id, _, _ in applier.changed)
+    bulky = {sheet_id for sheet_id, n in per_sheet.items() if n > INLINE_CELLS}
+    skip_cells = skip_cells | bulky
+    applier.refetch |= bulky
     wb.revision += 1
     wb.updated_at, wb.updated_by = _now(), user_id
     record = WorkbookOp(

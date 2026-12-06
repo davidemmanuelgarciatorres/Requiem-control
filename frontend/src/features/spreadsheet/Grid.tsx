@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
+import { autoTextColor } from './model/color';
 import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
@@ -65,6 +66,7 @@ function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean): CSS
   if (deco) css.textDecoration = deco;
   if (s.u === 'double') css.textDecorationStyle = 'double';
   if (s.fc) css.color = s.fc;
+  else if (s.bg) css.color = autoTextColor(s.bg);
   if (s.bg) css.background = s.bg;
   if (s.ff) css.fontFamily = `'${s.ff}', sans-serif`;
   if (s.fs) css.fontSize = `calc(${s.fs}px * 1.333 * var(--rc-zoom))`;
@@ -460,14 +462,35 @@ export function Grid(p: Props) {
 
   const isEditing = !!p.editing;
   const fromBar = p.editing?.source === 'bar';
+  const wasEditing = useRef(false);
   useEffect(() => {
     if (isEditing && !fromBar && editorRef.current && document.activeElement !== editorRef.current) {
       const el = editorRef.current;
       el.focus({ preventScroll: true });
       el.setSelectionRange(el.value.length, el.value.length);
     }
-    if (!isEditing && wrapRef.current?.contains(document.activeElement)) bodyRef.current?.focus({ preventScroll: true });
+    // Al terminar de escribir en la celda (Enter, Tab…) el cuadro de edición desaparece y el foco quedaría en la página:
+    // vuelve a la cuadrícula para seguir escribiendo en la celda siguiente. Si el foco ya está en otro control, se respeta.
+    const lost = document.activeElement === document.body || document.activeElement === null;
+    if (!isEditing && (wrapRef.current?.contains(document.activeElement) || (wasEditing.current && lost))) bodyRef.current?.focus({ preventScroll: true });
+    wasEditing.current = isEditing;
   }, [isEditing, fromBar]);
+
+  // Texto que llega sin tecla (dictado por voz, teclados en pantalla, métodos de entrada): empieza a editar la celda con
+  // ese texto, como al teclear. Sin esto el navegador lo mandaría al último cuadro de texto enfocado (el cuadro de nombre),
+  // también con la hoja en solo lectura.
+  const { editing: editingNow, readOnly: readOnlyNow, onEdit } = p;
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || editingNow) return;
+    const onBeforeInput = (e: InputEvent) => {
+      if (e.target !== el || !e.data || e.isComposing) return;
+      e.preventDefault();
+      if (!readOnlyNow) onEdit({ value: e.data, mode: 'enter' });
+    };
+    el.addEventListener('beforeinput', onBeforeInput);
+    return () => el.removeEventListener('beforeinput', onBeforeInput);
+  }, [editingNow, readOnlyNow, onEdit]);
 
   const assist = useFormulaAssist({
     value: p.editing?.value ?? '',

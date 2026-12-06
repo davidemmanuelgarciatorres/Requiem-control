@@ -667,6 +667,92 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('sort: A to Z from one cell, the dialog with two levels, the warning beside the selection, undo and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const columns = [
+      ['Producto', 'Pinza', 'Clavos', 'Martillo', 'Ñandú'],
+      ['Categoría', 'Herramienta', 'Ferretería', 'Herramienta', 'Juguete'],
+      ['Precio', '12', '3', '25', '7'],
+    ];
+    for (const [j, values] of columns.entries()) {
+      await goTo(page, `${'ABC'[j]}1`);
+      for (const v of values) {
+        // Enter baja a la celda siguiente y la hoja sigue lista para escribir (también si empieza con Ñ).
+        await page.keyboard.type(v);
+        await page.keyboard.press('Enter');
+      }
+      await expect(page.getByRole('grid')).toBeFocused();
+    }
+    await typeIn(page, 'D1', 'Doble');
+    await typeIn(page, 'D2', '=C2*2');
+    await expect(cell(page, 'D2')).toHaveText('24');
+    await expect(cell(page, 'A5')).toHaveText('Ñandú');
+    await expect(cell(page, 'C5')).toHaveText('7');
+    const column = async (col: string) => Promise.all([2, 3, 4, 5].map((r) => cell(page, `${col}${r}`).innerText()));
+    const sortMenu = async (item: string) => {
+      await menu(page, 'Datos').click();
+      await page.getByRole('menuitem', { name: item, exact: true }).click();
+    };
+
+    // Ordenar de A a Z con una sola celda: todo el bloque, sin el encabezado; la fórmula viaja con su fila.
+    await goTo(page, 'A3');
+    await sortMenu('Ordenar de A a Z');
+    await expect(page.getByRole('status').filter({ hasText: 'Listo: se ordenó A2:D5.' })).toBeVisible();
+    await expect(cell(page, 'A2')).toHaveText('Clavos');
+    expect(await column('A')).toEqual(['Clavos', 'Martillo', 'Ñandú', 'Pinza']);
+    expect(await column('C')).toEqual(['3', '25', '7', '12']);
+    await expect(cell(page, 'D5')).toHaveText('24');
+    await expect(cell(page, 'A1')).toHaveText('Producto');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A2')).toHaveText('Pinza');
+    await expect(cell(page, 'D2')).toHaveText('24');
+
+    // Diálogo «Ordenar»: por categoría y, dentro de cada una, por precio de mayor a menor.
+    await goTo(page, 'B2');
+    await sortMenu('Ordenar');
+    const dialog = page.getByRole('dialog', { name: 'Ordenar' });
+    await expect(dialog.getByLabel('Columna')).toHaveValue('1');
+    await expect(nameBox(page)).toHaveValue('A1:D5');
+    await expect(dialog.getByRole('checkbox', { name: 'Mis datos tienen encabezados' })).toBeChecked();
+    await dialog.getByRole('button', { name: 'Agregar nivel' }).click();
+    const second = dialog.getByRole('listitem').nth(1);
+    await expect(second.getByLabel('Columna')).toBeFocused();
+    await second.getByLabel('Columna').selectOption({ label: 'Precio' });
+    await second.getByLabel('Criterio de ordenación').selectOption({ label: 'De mayor a menor' });
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(cell(page, 'A2')).toHaveText('Clavos');
+    expect(await column('A')).toEqual(['Clavos', 'Martillo', 'Pinza', 'Ñandú']);
+
+    // Solo la columna de precios, con datos al lado: la advertencia propone ampliar la selección.
+    await goTo(page, 'C2:C5');
+    await sortMenu('Ordenar de A a Z');
+    const warn = page.getByRole('dialog', { name: 'Advertencia antes de ordenar' });
+    await expect(warn.getByRole('radio', { name: 'Ampliar la selección' })).toBeChecked();
+    await warn.getByRole('button', { name: 'Ordenar' }).click();
+    await expect(warn).toHaveCount(0);
+    await expect(nameBox(page)).toHaveValue('A1:D5');
+    await expect(cell(page, 'A2')).toHaveText('Clavos');
+    await expect(cell(page, 'A3')).toHaveText('Ñandú');
+    expect(await column('C')).toEqual(['3', '7', '12', '25']);
+    expect(await column('A')).toEqual(['Clavos', 'Ñandú', 'Pinza', 'Martillo']);
+    await expect(cell(page, 'D4')).toHaveText('24');
+
+    // Todo queda guardado en el servidor.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A5')).toHaveText('Martillo');
+    await expect(cell(page, 'D4')).toHaveText('24');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

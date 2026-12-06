@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { json, mockSignedIn, OWNER_PERMS, session } from '../../test/mockApi';
@@ -43,8 +43,12 @@ describe('workbook page', () => {
     expect(bodies[0]).toEqual({ base_revision: 0, kind: 'edit', ops: [{ type: 'set_cells', sheet: 's-1', cells: [{ r: 0, c: 0, input: '$1,200.50' }] }] });
     expect(await screen.findByText('$1,200.50')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Deshacer' })).toBeEnabled();
-    // Enter bajó a la siguiente fila: el cuadro de nombre lo muestra.
+    // Enter bajó a la siguiente fila: el cuadro de nombre lo muestra y la hoja sigue lista para escribir.
     expect(screen.getByRole('textbox', { name: 'Celda o rango' })).toHaveValue('A2');
+    await waitFor(() => expect(grid).toHaveFocus());
+    // Texto que llega sin tecla (dictado, teclado en pantalla): empieza a editar la celda, no va a otro cuadro.
+    fireEvent(grid, new InputEvent('beforeinput', { data: 'Ñ', inputType: 'insertText', bubbles: true, cancelable: true }));
+    expect(await screen.findByRole('textbox', { name: 'A2' })).toHaveValue('Ñ');
   });
 
   it('AutoSum with numbers selected writes one SUM per column in the first empty row, never over data', async () => {
@@ -289,6 +293,91 @@ describe('workbook page', () => {
     await waitFor(() => expect(screen.getByRole('grid', { name: 'Cuadrícula de la hoja' })).toHaveFocus());
   });
 
+  it('Ordenar: de A a Z con una celda, el diálogo con dos niveles y la advertencia con datos junto a la selección', async () => {
+    const ops: { ops: unknown[] }[] = [];
+    const regions: string[] = [];
+    const text = (r: number, c: number, v: string) => ({ r, c, i: v, v: { t: 's' as const, v }, s: null });
+    const num = (r: number, c: number, v: number) => ({ r, c, i: String(v), v: { t: 'n' as const, v }, s: null });
+    const region = (range: number[]) => ({ revision: 0, range, empty: false, header: true, labels: ['Producto', 'Precio'], kinds: ['text', 'number'], colors: {} });
+    const regionRoute = (q: string, range: number[]) => ({
+      [`GET /api/workbooks/wb-1/sheets/s-1/region?${q}`]: () => {
+        regions.push(q);
+        return { status: 200, body: region(range) };
+      },
+    });
+    const moved = [3, 0, 2];
+    const after = [text(1, 0, 'Clavos'), text(2, 0, 'Martillo'), text(3, 0, 'Pinza'), num(1, 1, 3), num(2, 1, 25), num(3, 1, 12)];
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, {
+        revision: 0, used: [3, 1], truncated: false,
+        cells: [text(0, 0, 'Producto'), text(0, 1, 'Precio'), text(1, 0, 'Pinza'), num(1, 1, 12), text(2, 0, 'Clavos'), num(2, 1, 3), text(3, 0, 'Martillo'), num(3, 1, 25)],
+      }),
+      ...regionRoute('r0=0&c0=0&r1=0&c1=0&expand=true', [0, 0, 3, 1]),
+      ...regionRoute('r0=0&c0=0&r1=3&c1=0&expand=true', [0, 0, 3, 1]),
+      ...regionRoute('r0=0&c0=0&r1=3&c1=0&expand=false', [0, 0, 3, 0]),
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        ops.push(body as { ops: unknown[] });
+        const n = ops.length;
+        const res: OpsResult = {
+          revision: n, op_id: n, stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [], info: { moved: moved[n - 1] },
+          inverse: [{ type: 'permute', sheet: 's-1', range: [1, 0, 3, 1], orientation: 'rows', src: [1, 2, 3], dst: [3, 1, 2], exact: [] }],
+          cells: n === 1 ? after.map((c) => ({ ...c, sheet: 's-1' })) : [],
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    expect(await screen.findByText('Pinza')).toBeInTheDocument();
+    const box = screen.getByRole('textbox', { name: 'Celda o rango' });
+    const openData = async (item: string) => {
+      await user.click(screen.getByRole('button', { name: 'Datos' }));
+      await user.click(within(screen.getByRole('menu', { name: 'Datos' })).getByRole('menuitem', { name: item }));
+    };
+    const sortOf = (range: number[], keys: unknown[]) => ({ type: 'sort', sheet: 's-1', range, header: true, orientation: 'rows', case_sensitive: false, keys });
+
+    // 1) Con una sola celda (A1) se ordena todo el bloque de datos, sin el encabezado, por la columna de A1.
+    await openData('Ordenar de A a Z');
+    expect(await screen.findByText('Listo: se ordenó A2:B4.')).toBeInTheDocument();
+    expect(regions).toEqual(['r0=0&c0=0&r1=0&c1=0&expand=true']);
+    expect(ops[0]!.ops).toEqual([sortOf([0, 0, 3, 1], [{ index: 0, by: 'values', descending: false }])]);
+    const cellAt = (r: number, c: number) =>
+      screen.getAllByRole('gridcell').find((x) => x.getAttribute('aria-rowindex') === String(r + 1) && x.getAttribute('aria-colindex') === String(c + 1));
+    expect(cellAt(1, 0)).toHaveTextContent('Clavos');
+    expect(cellAt(3, 1)).toHaveTextContent('12');
+    expect(box).toHaveValue('A1'); // la selección no cambia
+    expect(screen.getByRole('button', { name: 'Deshacer' })).toBeEnabled();
+
+    // 2) El diálogo marca el rango y agrega un segundo nivel (Precio, de mayor a menor).
+    await openData('Ordenar');
+    const dialog = await screen.findByRole('dialog', { name: 'Ordenar' });
+    expect(box).toHaveValue('A1:B4');
+    expect(within(dialog).getByRole('checkbox', { name: 'Mis datos tienen encabezados' })).toBeChecked();
+    expect(within(dialog).getByText('Se ordenará A2:B4.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Agregar nivel' }));
+    const columns = within(dialog).getAllByRole('combobox', { name: 'Columna' });
+    expect(columns.map((s) => (s as HTMLSelectElement).selectedOptions[0]!.textContent)).toEqual(['Producto', 'Precio']);
+    await waitFor(() => expect(columns[1]).toHaveFocus()); // el foco va al nivel nuevo
+    await user.selectOptions(within(dialog).getAllByRole('combobox', { name: 'Criterio de ordenación' })[1]!, 'De mayor a menor');
+    await user.click(within(dialog).getByRole('button', { name: 'Aceptar' }));
+    expect(await screen.findByText('Ya estaba en orden.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Ordenar' })).not.toBeInTheDocument();
+    expect(ops[1]!.ops).toEqual([sortOf([0, 0, 3, 1], [{ index: 0, by: 'values', descending: false }, { index: 1, by: 'values', descending: true }])]);
+
+    // 3) Solo A1:A4 con datos al lado: Excel pregunta antes de separar las columnas.
+    await user.clear(box);
+    await user.type(box, 'A1:A4{Enter}');
+    await openData('Ordenar de Z a A');
+    const warn = await screen.findByRole('dialog', { name: 'Advertencia antes de ordenar' });
+    expect(within(warn).getByRole('radio', { name: 'Ampliar la selección' })).toBeChecked();
+    await user.click(within(warn).getByRole('radio', { name: 'Continuar con la selección actual' }));
+    await user.click(within(warn).getByRole('button', { name: 'Ordenar' }));
+    expect(await screen.findByText('Listo: se ordenó A2:A4.')).toBeInTheDocument();
+    expect(regions.slice(-2)).toEqual(['r0=0&c0=0&r1=3&c1=0&expand=true', 'r0=0&c0=0&r1=3&c1=0&expand=false']);
+    expect(ops[2]!.ops).toEqual([sortOf([0, 0, 3, 0], [{ index: 0, by: 'values', descending: true }])]);
+  });
+
   it('viewers can read but not edit', async () => {
     mockSignedIn(
       { 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) },
@@ -299,6 +388,11 @@ describe('workbook page', () => {
     expect(screen.getByRole('button', { name: 'Negrita' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Agregar hoja' })).not.toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-readonly', 'true');
+    // Texto que llega sin tecla: no edita la celda ni cae en el cuadro de nombre.
+    const typed = new InputEvent('beforeinput', { data: 'x', inputType: 'insertText', bubbles: true, cancelable: true });
+    fireEvent(screen.getByRole('grid'), typed);
+    expect(typed.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'A1' })).not.toBeInTheDocument();
   });
 
   it('imports a file from the list, explains what was kept and opens the new workbook', async () => {

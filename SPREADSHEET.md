@@ -1,6 +1,6 @@
 # REQUIEM Spreadsheet — documentación técnica
 
-Última actualización: 2026-12-01 · Estado: **Fases 1 (Núcleo) y 2 (Cálculo) terminadas y probadas · Fase 3 (Compatibilidad) en desarrollo: importar y exportar XLSX, ODS, CSV y TSV listo**
+Última actualización: 2026-12-06 · Estado: **Fases 1 (Núcleo), 2 (Cálculo) y 3 (Compatibilidad) terminadas y probadas · Fase 4 (Análisis) en desarrollo: buscar y reemplazar y ordenar listos**
 
 Especificación principal: «Documento maestro — REQUIEM Spreadsheet, Data Intelligence & Business Automation».
 El documento llegó en dos partes; con las secciones 14 a 28 (recibidas el 2026-12-01) está **completo**. La
@@ -81,7 +81,8 @@ y devuelve su **inversa**. Deshacer = aplicar la inversa; rehacer = aplicar la i
 `merge` / `unmerge` · `freeze` · `grid_size` · `sheet_add` / `sheet_delete` / `sheet_restore` / `sheet_rename` /
 `sheet_update` (color, ocultar) / `sheet_move` / `sheet_duplicate` · **`copy`** (pegar, pegado especial —valores,
 formato, transpuesto—, mover con cortar, pincel de formato y rellenar; repite el patrón en múltiplos exactos como
-Excel y lleva las celdas combinadas) · **`replace`** (Buscar y reemplazar, Fase 4; ver 2.9).
+Excel y lleva las celdas combinadas) · **`replace`** (Buscar y reemplazar, Fase 4; ver 2.9) · **`sort`** (Ordenar,
+Fase 4; ver 2.10) y su inversa **`permute`** (devuelve cada fila o columna a su lugar).
 
 Al escribir, el servidor interpreta el texto como Excel: números con separadores, moneda (`$1,200.50`), porcentajes,
 negativos entre paréntesis, notación científica, fechas día/mes o ISO (número de serie de Excel), horas, VERDADERO/FALSO
@@ -101,7 +102,7 @@ vieja se rechazan (`409 workbook.conflict`) y la interfaz recarga y avisa.
 **Límites (servidor):** 50,000 celdas por lote · 50,000 celdas por cambio de formato · 100,000 celdas con contenido
 por borrado (para poder deshacer) · 200,000 celdas con contenido por hoja (más grande: módulo de Datos) · 200 hojas
 por libro · 200 operaciones por lote · 500 libros por organización · 32,767 caracteres por celda · cuadrícula máxima
-de Excel (1,048,576 × 16,384).
+de Excel (1,048,576 × 16,384) · ordenar: hasta 200,000 celdas con contenido, 64 niveles y listas de 1,000 elementos.
 
 ### 2.3 API
 
@@ -113,6 +114,7 @@ de Excel (1,048,576 × 16,384).
 | `POST /api/workbooks/{id}/ops` | `data.write` |
 | `GET /api/workbooks/functions` (catálogo bilingüe: nombre, categoría, sintaxis, descripción) | `data.read` |
 | `GET /api/workbooks/{id}/sheets/{sid}/trace?r&c` (precedentes y dependientes de una celda) · `GET …/sheets/{sid}/errors` (celdas con error, máximo 500) | `data.read` |
+| `GET /api/workbooks/{id}/sheets/{sid}/region?r0&c0&r1&c1&expand=true\|false` (Ordenar: el bloque de datos de la celda o la selección —o solo la selección—, si tiene encabezados, sus títulos, el tipo de cada columna y sus colores) | `data.read` |
 | `POST /api/workbooks/{id}/find` (Buscar: texto, hoja activa, hoja / selección / libro, fórmulas o valores, mayúsculas, toda la celda, por filas o columnas). Es una lectura; va por POST para que lo buscado no quede en la dirección ni en los registros | `data.read` |
 | `POST /api/workbooks/import` (multipart, campo `file`): crea un libro con un XLSX/XLSM/ODS/CSV/TSV y devuelve `{workbook, report}`. Cuenta como importación del plan | `data.write` + límite mensual `imports` |
 | `GET /api/workbooks/{id}/export?format=xlsx\|ods\|csv\|tsv[&sheet={sid}]`: descarga con `Content-Disposition` (nombre con acentos en `filename*`) | `data.read` |
@@ -124,7 +126,7 @@ de Excel (1,048,576 × 16,384).
 | `WorkbooksPage.tsx` | Lista de libros, papelera, crear, renombrar, duplicar, restaurar, borrar para siempre |
 | `WorkbookPage.tsx` | Une estado, cuadrícula, barras, comandos, diálogos y portapapeles |
 | `useWorkbook.ts` | Caché de celdas por bloques de 100×26 (nunca baja la hoja completa), cola de cambios con revisión, deshacer/rehacer, reintento sin conexión, recarga ante conflicto, pausa de la edición mientras viaja una inserción/eliminación |
-| `Grid.tsx` + `layout.ts` | Cuadrícula virtualizada (solo lo visible), combinadas, desbordamiento de texto, inmovilizar con `sticky`, redimensionar y autoajustar, teclado como Excel, toque y doble toque, ARIA `grid/row/gridcell` |
+| `Grid.tsx` + `layout.ts` | Cuadrícula virtualizada (solo lo visible), combinadas, desbordamiento de texto, inmovilizar con `sticky`, redimensionar y autoajustar, teclado como Excel (Enter deja la hoja lista para la celda siguiente; el texto que llega sin tecla —dictado, teclado en pantalla— empieza a editar la celda), toque y doble toque, ARIA `grid/row/gridcell`; texto con color automático legible sobre rellenos (`model/color.ts`) |
 | `Chrome.tsx` | Menús (14), barra de herramientas, barra de fórmulas y cuadro de nombre, pestañas, barra de estado |
 | `Dialogs.tsx` | Información, historial, configuración, atajos, formato de número, confirmación, menú contextual |
 | `commands.ts` + `menus.ts` | Inventario de menús con la fase de cada opción y el comando de cada opción disponible |
@@ -134,6 +136,7 @@ de Excel (1,048,576 × 16,384).
 | `FileDialogs.tsx` | «Importar archivo» (con el informe de lo conservado y la comparación de fórmulas) y «Descargar» (XLSX, ODS, CSV, TSV); antes de descargar espera a que se guarden los cambios pendientes |
 | `FormulaDialogs.tsx` + `useFunctions.ts` | «Insertar función» (búsqueda por nombre o descripción, categorías, recientes), «Comprobar errores» y «Precedentes y dependientes»; catálogo de funciones en memoria |
 | `FindPanel.tsx` + `model/find.ts` | Buscar y reemplazar (Ctrl+F / Ctrl+H): panel que no bloquea la hoja, con pestañas, opciones, «Buscar todos» y el orden de «siguiente» / «anterior» |
+| `SortDialog.tsx` + `model/sort.ts` | Ordenar: el diálogo «Ordenar» (niveles, por valores, color de celda o de fuente, listas personalizadas, opciones), la «Advertencia antes de ordenar» y la operación que se envía |
 
 Lo que no está disponible aparece desactivado con la etiqueta «Próximamente» (la interfaz nunca muestra
 números de fase; la regla la vigila una prueba).
@@ -296,6 +299,38 @@ recuerda lo último que se buscó.
   «Reemplazar todos», todas las de la hoja, la selección o el libro (sin hojas ocultas). Sin coincidencias no hay
   cambio: la revisión no sube y no queda nada en el historial. El Observador puede buscar pero no reemplazar.
 
+### 2.10 Ordenar (Fase 4)
+
+Datos → «Ordenar de A a Z», «Ordenar de Z a A» y «Ordenar» (también en Inicio y en el menú contextual de la celda),
+como en Excel. Lo calcula el servidor (`app/sheets/sorting.py` y la operación `sort`); la interfaz solo arma el pedido.
+
+- **Qué se ordena.** Con una sola celda elegida se ordena el **bloque de datos que la rodea** (la «región actual» de
+  Excel: crece mientras haya celdas con contenido al lado, también en diagonal) por la columna de esa celda, y la
+  selección no cambia. Con un rango elegido se ordena ese rango; si hay datos a sus lados aparece la **«Advertencia
+  antes de ordenar»**: ampliar la selección o seguir solo con ella. `GET …/region` devuelve el rango, si tiene
+  encabezados, sus títulos, el tipo de cada columna (texto, número o fecha) y los colores que hay en cada una.
+  Las columnas o filas completas se recortan a lo que tiene datos.
+- **Encabezados.** Se adivinan como Excel: la primera fila es texto y debajo hay otro tipo de dato, o tiene un formato
+  propio (negrita, cursiva, color, relleno, tamaño, fuente o borde inferior) que casi no aparece abajo. En el diálogo se
+  puede cambiar («Mis datos tienen encabezados») y las columnas se nombran por su título.
+- **Orden de Excel.** De A a Z: números < texto < lógicos (FALSO < VERDADERO) < errores, y las **vacías siempre al final**
+  (también de Z a A). El texto se compara carácter por carácter («A100» antes que «A11»); los acentos y las mayúsculas
+  solo desempatan (las mayúsculas, solo con «Distinguir mayúsculas y minúsculas», y entonces van después de las
+  minúsculas); el apóstrofo y el guion casi no cuentan; en libros en español la **ñ** va entre la n y la o. El orden es
+  estable: lo que empata conserva su orden.
+- **Niveles.** Hasta 64 («Ordenar por», «Luego por»…), cada uno por valores, color de celda o color de fuente (ese color
+  arriba o abajo) o con una **lista personalizada** (días y meses en español o en inglés, o una escrita a mano; lo que no
+  está en la lista va después, en orden normal). También de izquierda a derecha (ordena columnas, sin fila de
+  encabezados). Un nivel repetido se avisa en el diálogo antes de enviar.
+- **Lo que viaja con cada fila.** Valores, formato y fórmulas. Una fórmula se mueve como al copiar (sus referencias
+  relativas se desplazan, como en Excel) y las fórmulas de fuera que leían el rango se recalculan. Las filas o columnas
+  ocultas se quedan en su lugar. Un rango con celdas combinadas no se ordena (se explica por qué).
+- **Deshacer exacto.** La inversa es una operación `permute` compacta (de dónde a dónde vuelve cada fila) más las
+  fórmulas que no se pueden reconstruir moviéndolas de regreso (por ejemplo, una que quedó en `#REF!`). Si ya estaba en
+  orden no hay cambio: la revisión no sube y no queda en el historial (el aviso dice «Ya estaba en orden»).
+- **Tamaño.** Hasta 200,000 celdas con contenido por ordenamiento. Si un cambio toca más de 10,000 celdas de una hoja,
+  la respuesta no las manda una por una: el navegador vuelve a leer lo que se ve.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -317,6 +352,7 @@ recuerda lo último que se buscó.
 | Historial | ✅ lista de cambios por revisión (versiones restaurables: Fase 11) |
 | Hojas grandes sin bloquear la interfaz | ✅ virtualización + lectura por bloques visibles |
 | Buscar y reemplazar | ✅ en el servidor (hoja, selección o libro), comodines de Excel, fórmulas o valores, con deshacer |
+| Ordenar | ✅ en el servidor, con el orden de Excel: de A a Z / de Z a A, varios niveles, por valores, color de celda o de fuente y listas personalizadas, con encabezados y deshacer exacto (filtros: ⏳ Fase 4) |
 
 ## 4. Registro de funciones (menús)
 
@@ -325,7 +361,7 @@ parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del pl
 externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 143 · 🟡 2 · 🔧 59 · ⏳ 90
+Opciones en menús: 298 (contando repetidas en varios menús) · ✅ 149 · 🟡 2 · 🔧 57 · ⏳ 90
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
@@ -403,7 +439,9 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 143 · 🟡
 | Inicio | Relleno rápido | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Inicio | Buscar | ✅ Implementada | pytest (comodines ? * ~ como Excel, mayúsculas, toda la celda, en fórmulas o en valores con su formato, hoja / selección / libro sin hojas ocultas, por filas o por columnas, permisos y aislamiento; patrones que no se vuelven lentos) + unitaria (orden, vuelta al final, panel con Ctrl+F) + e2e (escritorio y teléfono) (siguiente y anterior, buscar todos en el libro, ir a otra hoja, axe) |
 | Inicio | Reemplazar | ✅ Implementada | pytest (reemplazar todos con deshacer y rehacer, solo la celda actual, toda la celda, todo el libro sin hojas ocultas, se vuelve a interpretar y recalcular, conserva el apóstrofo, no rompe fórmulas, sin coincidencias no cambia nada, el Observador no puede) + unitaria + e2e (escritorio y teléfono) (Ctrl+H, reemplazar uno y todos, deshacer) |
-| Inicio | Ordenar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Inicio | Ordenar de A a Z | ✅ Implementada | pytest (orden de Excel: números, texto, lógicos, errores y vacías al final; texto carácter por carácter, acentos y mayúsculas como desempate, ñ en español; estable; fórmulas que viajan con su fila; filas ocultas en su lugar; deshacer y rehacer exactos) + unitaria + e2e (escritorio y teléfono) (una celda ordena su bloque de datos sin el encabezado, deshacer, persistencia) |
+| Inicio | Ordenar de Z a A | ✅ Implementada | pytest (de Z a A con las vacías al final, como Excel) + unitaria + e2e (escritorio y teléfono) (advertencia con datos junto a la selección: ampliar o seguir solo con ella) |
+| Inicio | Ordenar | ✅ Implementada | pytest (varios niveles, por color de celda o de fuente, listas personalizadas, mayúsculas, de izquierda a derecha, combinadas rechazadas, límites, Observador y otra organización) + unitaria (diálogo, niveles repetidos, listas) + e2e (escritorio y teléfono) (dos niveles, axe) |
 | Inicio | Filtrar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Inicio | Rellenar hacia abajo | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
 | Inicio | Rellenar hacia la derecha | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
@@ -492,7 +530,9 @@ Opciones en menús: 294 (contando repetidas en varios menús) · ✅ 143 · 🟡
 | Datos | Importar datos | ✅ Implementada | pytest (como hojas nuevas con nombres y fórmulas que siguen a sus hojas, o en la celda seleccionada como pegar; deshacer y rehacer; coma decimal; permisos y plan) + unitaria + e2e (escritorio y teléfono) (con deshacer y axe) |
 | Datos | Transformar datos | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Actualizar conexiones | ⏳ Pendiente · Fase 5 (Datos) | — |
-| Datos | Ordenar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Ordenar de A a Z | ✅ Implementada | pytest (orden de Excel: números, texto, lógicos, errores y vacías al final; texto carácter por carácter, acentos y mayúsculas como desempate, ñ en español; estable; fórmulas que viajan con su fila; filas ocultas en su lugar; deshacer y rehacer exactos) + unitaria + e2e (escritorio y teléfono) (una celda ordena su bloque de datos sin el encabezado, deshacer, persistencia) |
+| Datos | Ordenar de Z a A | ✅ Implementada | pytest (de Z a A con las vacías al final, como Excel) + unitaria + e2e (escritorio y teléfono) (advertencia con datos junto a la selección: ampliar o seguir solo con ella) |
+| Datos | Ordenar | ✅ Implementada | pytest (varios niveles, por color de celda o de fuente, listas personalizadas, mayúsculas, de izquierda a derecha, combinadas rechazadas, límites, Observador y otra organización) + unitaria (diálogo, niveles repetidos, listas) + e2e (escritorio y teléfono) (dos niveles, axe) |
 | Datos | Filtrar | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Datos | Filtro avanzado | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Datos | Vistas de filtro | 🔧 En desarrollo · Fase 4 (Análisis) | — |
@@ -670,12 +710,21 @@ Parciales:
 | pytest | `backend/tests/test_spreadsheet_formats.py` (25) | **Importar datos al libro abierto:** como hojas nuevas (después de la actual, nombres únicos que las fórmulas siguen, nombres definidos que chocan se avisan, deshacer y rehacer completos, historial, plan) y en la celda seleccionada (como pegar, con lo que ya leía esas celdas recalculado y deshacer exacto); libro con coma decimal; permisos, hoja inexistente, fuera de la hoja, modo inválido, edición en paralelo (se vuelve a leer todo) y límite del plan. **Formatos:** | Notación F1C1 en ambos sentidos (10 casos y referencias fuera de la hoja); JSON con tipos y TXT; **SQL ejecutado en SQLite y en PostgreSQL** (tipos por columna, comillas y punto y coma en el texto, errores como NULL); HTML escapado (un `<script>` escrito en una celda queda como texto) con formato, combinadas y tamaños; XML de Excel 2003 exportado y reimportado igual, con nombres, y **LibreOffice lo abre y calcula igual**; XML 2003 de otro sistema (estilos con herencia, formatos con nombre, fechas, lógicos, errores, combinadas, columnas repetidas, hoja oculta, inmovilizado, nombres) también como `.xls`; página web con tablas (colspan/rowspan, `<th>`, estilos en línea, script ignorado, tabla anidada, una fórmula que llega como texto) también como `.xls`; texto separado por tabuladores como `.xls`; `.xls` dañado; **`.xls` de Excel 97-2003 escrito por LibreOffice** (valores, fechas, formatos, bordes, combinadas, ocultas, nombres); permisos y límites |
 | pytest | `backend/tests/test_spreadsheet_page.py` (4) | Configuración de página como operación con deshacer e historial; errores (área fuera de la hoja, márgenes sin espacio, valores inválidos, Observador); insertar/eliminar filas y columnas mueve área, títulos y saltos con deshacer exacto; duplicar copia la configuración; ida y vuelta por XLSX y **LibreOffice la conserva** |
 | pytest | `backend/tests/test_spreadsheet_find.py` (18) | Comodines como Excel (11 casos), mayúsculas, toda la celda, reemplazos con `*` que toma todo lo posible, patrones que no se vuelven lentos con 32,767 caracteres; buscar en fórmulas y en valores con su formato, por filas y por columnas, en la selección, el apóstrofo que no cuenta, errores, aislamiento entre organizaciones y Observador (busca, no reemplaza); en el libro sin hojas ocultas; reemplazar todos con deshacer y rehacer exactos, fórmula que se recalcula, número que se vuelve a interpretar, apóstrofo conservado, fórmula que no se rompe (se salta y se avisa), toda la celda, solo una celda, en todo el libro, sin coincidencias sin cambio de revisión ni historial |
+| pytest | `backend/tests/test_spreadsheet_sort.py` (19) | Orden de texto como Excel (acentos y mayúsculas como desempate, apóstrofo y guion, ñ en español), valores de A a Z y de Z a A con las vacías al final, listas personalizadas; ordenar con encabezado y deshacer/rehacer exactos e historial; varios niveles con fechas; ya ordenado no cambia nada; por color de celda y de fuente; distinguir mayúsculas; de izquierda a derecha; una fórmula en `#REF!` que vuelve exacta al deshacer; filas ocultas en su lugar y columnas completas recortadas; 12,000 filas (la respuesta pide volver a leer); errores (nivel fuera del rango o repetido, encabezado de izquierda a derecha, combinadas, permutación inválida); Observador y otra organización; región actual (diagonales, sin ampliar, vacía), títulos, tipos y colores; reglas de encabezado |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
-| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `model/print.test.ts`, `model/find.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Buscar: orden por filas o columnas, siguiente / anterior con vuelta al final; Ctrl+F busca en el servidor, va a la coincidencia sin quitarle el foco al panel, no repite la búsqueda si el libro no cambió, «Reemplazar todos» envía la operación exacta y queda para deshacer, Escape devuelve el foco a la hoja; Paginación como Excel (papel y orientación, columnas ocultas, ajustar a 1 página de ancho o a una sola página, nunca agrandar, saltos manuales, títulos repetidos), códigos de encabezado y pie, títulos escritos a mano; importar datos en la celda seleccionada (lo que se envía y «Deshacer» activo); reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Buscar y reemplazar:** Inicio → Buscar, siguiente y anterior (Shift+Enter) con vuelta al final, «Buscar todos» en los valores del libro (incluye el resultado de una fórmula y otra hoja) e ir a otra hoja desde la lista, axe; Ctrl+H, reemplazar solo la coincidencia actual, «Reemplazar todos» con recálculo de la fórmula que leía la celda, Escape y deshacer con Ctrl+Z; recuerda lo buscado. **Impresión:** orientación y pie «Página X de Y» con los botones de códigos, área de impresión con la selección, vista previa (2 páginas con su pie, axe), imprimir con **el PDF real que genera el navegador** (2 páginas), salto manual y vista de saltos de página. **Importar datos:** un CSV como hoja nueva y en la celda seleccionada, con deshacer y axe. **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `model/print.test.ts`, `model/find.test.ts`, `model/sort.test.ts`, `model/color.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Buscar: orden por filas o columnas, siguiente / anterior con vuelta al final; Ctrl+F busca en el servidor, va a la coincidencia sin quitarle el foco al panel, no repite la búsqueda si el libro no cambió, «Reemplazar todos» envía la operación exacta y queda para deshacer, Escape devuelve el foco a la hoja; Paginación como Excel (papel y orientación, columnas ocultas, ajustar a 1 página de ancho o a una sola página, nunca agrandar, saltos manuales, títulos repetidos), códigos de encabezado y pie, títulos escritos a mano; importar datos en la celda seleccionada (lo que se envía y «Deshacer» activo); reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Ordenar:** escribir columnas seguidas con Enter (también empezando con Ñ), de A a Z con una celda (todo el bloque sin el encabezado; la fórmula viaja con su fila), deshacer, diálogo con dos niveles (axe), advertencia con datos al lado y ampliar la selección, y que todo siga al recargar. **Buscar y reemplazar:** Inicio → Buscar, siguiente y anterior (Shift+Enter) con vuelta al final, «Buscar todos» en los valores del libro (incluye el resultado de una fórmula y otra hoja) e ir a otra hoja desde la lista, axe; Ctrl+H, reemplazar solo la coincidencia actual, «Reemplazar todos» con recálculo de la fórmula que leía la celda, Escape y deshacer con Ctrl+Z; recuerda lo buscado. **Impresión:** orientación y pie «Página X de Y» con los botones de códigos, área de impresión con la selección, vista previa (2 páginas con su pie, axe), imprimir con **el PDF real que genera el navegador** (2 páginas), salto manual y vista de saltos de página. **Importar datos:** un CSV como hoja nueva y en la celda seleccionada, con deshacer y axe. **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
-## 6. Limitaciones conocidas (Fases 1 a 3)
+## 6. Limitaciones conocidas (Fases 1 a 4)
+
+Ordenar:
+
+- Un rango con celdas combinadas no se ordena (Excel lo permite si todas tienen el mismo tamaño).
+- Un número guardado como texto (con apóstrofo) se ordena como texto; Excel ofrece convertirlo antes de ordenar.
+- No hay orden por ícono de formato condicional (llega con el formato condicional).
+- El diálogo muestra hasta 500 columnas (o filas) y 32 colores por columna; las listas escritas a mano se usan en ese
+  ordenamiento y no se guardan (Excel las guarda en la computadora).
 
 Impresión:
 
@@ -703,7 +752,8 @@ Importar y exportar:
   los cuenta. Las fuentes que REQUIEM no tiene se cambian por la predeterminada; texto girado, «reducir hasta ajustar»
   y rellenos degradados no se aplican.
 - La hoja de REQUIEM es oscura: el texto negro automático de Excel se conserva solo sobre celdas con relleno; los
-  colores muy oscuros elegidos en Excel pueden leerse mal sobre el fondo oscuro.
+  colores muy oscuros elegidos en Excel pueden leerse mal sobre el fondo oscuro. Sobre un relleno sin color de fuente
+  propio, el texto toma un color automático que se lee (oscuro en rellenos claros, claro en rellenos oscuros).
 - Las filas sin alto propio toman el alto de REQUIEM (24 px), un poco más altas que en Excel (20 px).
 - Al exportar, los nombres de hoja de más de 31 caracteres se recortan (límite de Excel); las fórmulas que REQUIEM no
   puede leer se guardan como texto y las referencias a hojas que no existen como `#REF!`.
@@ -746,7 +796,7 @@ Núcleo:
 ## 7. Siguiente iteración: Fase 4 — Análisis
 
 La Fase 3 (Compatibilidad) está terminada. La Fase 4 avanza en este orden: ~~buscar y reemplazar~~ (✅, ver 2.9),
-ordenar y filtrar (con vistas de filtro), validación de datos y listas desplegables, formato condicional, tablas con formato, estilos de
+~~ordenar~~ (✅, ver 2.10), filtrar (con vistas de filtro), validación de datos y listas desplegables, formato condicional, tablas con formato, estilos de
 celda, insertar/eliminar celdas desplazando, hipervínculos, agrupar y subtotales, evaluar fórmula y ventana de
 inspección; después gráficos, tablas dinámicas e imágenes. Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).

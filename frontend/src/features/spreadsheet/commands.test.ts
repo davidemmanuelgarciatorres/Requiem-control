@@ -26,7 +26,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
-    trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'),
+    trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
     t: { goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint' },
   };
   return { ctx, calls };
@@ -53,6 +53,15 @@ describe('spreadsheet commands', () => {
     h.find!();
     h.replace!();
     expect((ctx.findReplace as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['find', 'replace']);
+  });
+
+  it('Ordenar de A a Z, de Z a A y el diálogo «Ordenar» usan el mismo flujo', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    h.sortAsc!();
+    h.sortDesc!();
+    h.sort!();
+    expect((ctx.sort as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['asc', 'desc', 'dialog']);
   });
 
   it('every menu option has a label in Spanish and English', () => {

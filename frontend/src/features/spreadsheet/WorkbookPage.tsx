@@ -17,6 +17,7 @@ import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPan
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { NameManagerDialog } from './NameDialogs';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
+import { SortDialog, SortWarningDialog } from './SortDialog';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { a1, area, contains, key, parseRange, rectLabel, toList } from './model/a1';
@@ -25,6 +26,7 @@ import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, selectionRef, visibleNames } from './model/names';
 import { fullSetup, paginate, printRange, sizesOf } from './model/print';
 import { MAX_COPY, optimisticStyle } from './model/paste';
+import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import type { Cell, CellStyle, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
@@ -37,7 +39,10 @@ type DialogState =
   | { kind: 'pageSetup'; section?: 'page' | 'margins' | 'headerFooter' | 'sheet' }
   | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
+  | { kind: 'sort'; sheet: string; region: SortRegion }
+  | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
   | null;
+type SortMode = 'asc' | 'desc' | 'dialog';
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
 
 const single = (p: Pos): Selection => ({ active: p, anchor: p, focus: p });
@@ -105,6 +110,7 @@ function WorkbookPage({ id }: { id: string }) {
   const boxRef = useRef<HTMLDivElement>(null);
 
   const notify = useCallback((m: string) => setToast(m), []);
+  const errorText = (e: unknown) => (e instanceof ApiError ? ((s.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e));
   // Libros de antes del motor de cálculo o con funciones volátiles (HOY, AHORA…): se recalculan al abrirlos.
   const recalcScope = !readOnly ? wb?.needs_recalc : null;
   const wbId = wb?.id;
@@ -407,7 +413,7 @@ function WorkbookPage({ id }: { id: string }) {
     else notify(s.fullscreenUnavailable);
   };
 
-  const fail = (e: unknown) => notify(e instanceof ApiError ? ((s.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e));
+  const fail = (e: unknown) => notify(errorText(e));
   const workbook = {
     create: () => void sheetsApi.create(s.untitled).then((w) => navigate(`/sheets/${w.id}`), fail),
     rename: () => wb && setDialog({ kind: 'prompt', label: s.renamePrompt, initial: wb.name, onOk: (v) => {
@@ -520,6 +526,55 @@ function WorkbookPage({ id }: { id: string }) {
   };
   const openFind = (mode: FindMode) => setFind((f) => ({ mode: readOnly ? 'find' : mode, key: (f?.key ?? 0) + 1 }));
 
+  // ---- ordenar (como Excel: con una celda se ordena el bloque de datos que la rodea; con un rango, ese rango)
+
+  const sortedText = (res: { info?: { moved?: number } }, spec: Pick<SortSpec, 'range' | 'header' | 'orientation'>) => {
+    if (!res.info?.moved) return s.sortDialog.already;
+    const r = spec.header && spec.orientation === 'rows' ? { ...spec.range, r0: spec.range.r0 + 1 } : spec.range;
+    return interpolate(s.sortDialog.sorted, { ref: rectLabel(r, rows, cols) });
+  };
+  /** Ordenar de A a Z / de Z a A por la columna de la celda activa, o abrir el diálogo con ese rango ya marcado. */
+  const runSort = (mode: SortMode, sheetTo: string, region: SortRegion, select: boolean) => {
+    if (region.empty) return notify(s.sortDialog.nothing);
+    const range = rectOf(region.range);
+    // La celda activa se queda donde estaba (dentro del rango que se ordena), como en Excel.
+    const at = contains(range, target.r, target.c) ? target : { r: range.r0, c: range.c0 };
+    if (select) setSelection({ active: at, anchor: { r: range.r0, c: range.c0 }, focus: { r: range.r1, c: range.c1 } });
+    if (mode === 'dialog') {
+      setDialog({ kind: 'sort', sheet: sheetTo, region });
+      return;
+    }
+    const spec: SortSpec = {
+      range, header: region.header, orientation: 'rows', caseSensitive: false,
+      levels: [{ index: at.c, by: 'values', descending: mode === 'desc', color: null, order: null }],
+    };
+    wbs.sendChecked([sortOp(sheetTo, spec)]).then((res) => notify(sortedText(res, spec)), fail);
+  };
+  const sort = async (mode: SortMode) => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    const sel = rect;
+    const one = area(sel) === 1 || (!!activeMerge && area(activeMerge) === area(sel) && activeMerge.r0 === sel.r0 && activeMerge.c0 === sel.c0);
+    try {
+      const wide = await sheetsApi.region(id, sh, one ? { r0: target.r, c0: target.c, r1: target.r, c1: target.c } : sel, true);
+      if (one) return runSort(mode, sh, wide, mode === 'dialog');
+      // Hay datos junto a la selección: se pregunta si ampliarla (si no, esas columnas quedarían desalineadas).
+      if (!wide.empty && dataBeside(sel, rectOf(wide.range))) return setDialog({ kind: 'sortWarning', sheet: sh, mode, sel, wide });
+      runSort(mode, sh, await sheetsApi.region(id, sh, sel, false), false);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const chooseSortRange = async (d: { sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }, expand: boolean) => {
+    setDialog(null);
+    focusGrid();
+    try {
+      runSort(d.mode, d.sheet, expand ? d.wide : await sheetsApi.region(id, d.sheet, d.sel, false), expand);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -555,6 +610,7 @@ function WorkbookPage({ id }: { id: string }) {
     trace: () => setDialog({ kind: 'trace' }),
     errorCheck: () => setDialog({ kind: 'errors' }),
     findReplace: openFind,
+    sort: (mode) => void sort(mode),
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -655,7 +711,7 @@ function WorkbookPage({ id }: { id: string }) {
     const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
     if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
     else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
-    else ids.push('insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight');
+    else ids.push('insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort');
     const labels = s.cmd as Record<string, string>;
     return ids.map((x) => (x === 'sep' ? 'sep' : { id: x, label: labels[x] ?? x, disabled: readOnly && !READ_ONLY_OK.has(x) }));
   };
@@ -730,7 +786,6 @@ function WorkbookPage({ id }: { id: string }) {
   const saveLabel = wbs.save === 'saving' ? s.saving : wbs.save === 'offline' ? s.offline : wbs.save === 'error' ? s.saveError : s.saved;
   const address = activeMerge && area(rect) === area(activeMerge) && rect.r0 === activeMerge.r0 && rect.c0 === activeMerge.c0
     ? a1(target.r, target.c) : rectLabel(rect, sheet.row_count, sheet.col_count);
-  const errorText = (e: unknown) => (e instanceof ApiError ? ((s.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e));
   const closeDialog = () => {
     setDialog(null);
     focusGrid();
@@ -863,6 +918,16 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'trace' && (
         <TraceDialog workbookId={id} sheetId={sheet.id} r={target.r} c={target.c} onGo={goToRange} onClose={closeDialog} />
+      )}
+      {dialog?.kind === 'sortWarning' && (
+        <SortWarningDialog onChoose={(expand) => void chooseSortRange(dialog, expand)} onClose={closeDialog} />
+      )}
+      {dialog?.kind === 'sort' && (
+        <SortDialog region={dialog.region} active={target} describeError={errorText} onClose={closeDialog}
+          sort={async (spec) => {
+            const res = await wbs.sendChecked([sortOp(dialog.sheet, spec)]);
+            notify(sortedText(res, spec));
+          }} />
       )}
       {dialog?.kind === 'numberFormat' && (
         <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />

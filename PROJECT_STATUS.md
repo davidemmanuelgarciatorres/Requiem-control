@@ -1,6 +1,6 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-12-03 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1, 2 y 3 de 11 terminadas: núcleo, cálculo y compatibilidad; Fase 4, análisis, en curso); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-12-06 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1, 2 y 3 de 11 terminadas: núcleo, cálculo y compatibilidad; Fase 4, análisis, en curso); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
 
 ## ✅ Implementado y probado
 
@@ -18,7 +18,8 @@
 | Nombres definidos del libro y de hoja: Administrador de nombres, «Definir nombre», cuadro de nombres (ir a un nombre o definirlo como en Excel), sugerencias al escribir; recálculo de quien los usa, ajuste al insertar/eliminar filas y columnas, renombrar o eliminar hojas y cortar/pegar; renombrar cambia el nombre en las fórmulas; deshacer exacto; viajan en XLSX y ODS | pytest (incluye LibreOffice) + unitarias + e2e escritorio y Pixel 7 con axe |
 | Configuración de página por hoja (orientación, papel, márgenes, escala o ajuste, área de impresión, títulos, encabezado y pie con códigos, saltos), vista previa con las páginas reales, imprimir y PDF desde el navegador, vista de saltos de página; viaja en XLSX | pytest (incluye LibreOffice) + unitarias (paginación) + e2e escritorio y Pixel 7 con el PDF real del navegador |
 | Buscar y reemplazar (Ctrl+F / Ctrl+H): en el servidor, en la hoja, la selección o todo el libro; comodines de Excel (`?`, `*`, `~`) sin patrones lentos; en fórmulas o en valores con su formato; mayúsculas, toda la celda, por filas o columnas; «Buscar todos»; reemplazar uno o todos con deshacer, recálculo y sin dejar fórmulas rotas | pytest (18, incluye aislamiento entre organizaciones y Observador que busca pero no reemplaza) + unitarias + e2e escritorio y Pixel 7 con axe |
-| 15 menús (se agregó «IA», documento maestro 21.2) con 294 entradas: 145 disponibles (2 parciales), 59 de la Fase 4 y 90 de fases posteriores marcadas «Próximamente»; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
+| Ordenar (Datos, Inicio y menú contextual): de A a Z / de Z a A con una celda (ordena el bloque de datos que la rodea y adivina los encabezados como Excel) o con un rango (avisa si hay datos al lado), y el diálogo «Ordenar» con hasta 64 niveles por valores, color de celda o de fuente y listas personalizadas (días, meses o propias), distinguir mayúsculas y de izquierda a derecha; orden de Excel (números, texto, lógicos, errores, vacías al final; ñ en español), estable, las fórmulas viajan con su fila, filas ocultas en su lugar, deshacer exacto | pytest (19) + unitarias + e2e escritorio y Pixel 7 con axe |
+| 15 menús (se agregó «IA», documento maestro 21.2) con 298 entradas: 149 disponibles (2 parciales), 57 de la Fase 4 y 90 de fases posteriores marcadas «Próximamente»; una prueba exige que cada opción disponible haga algo | unitarias + e2e con axe sin violaciones graves |
 
 
 ### Business Reality Engine

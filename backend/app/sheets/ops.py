@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import page, search, values
+from app.sheets import page, search, sorting, values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
@@ -53,6 +53,12 @@ STRUCTURAL = {
 }
 
 
+_PERMUTE_SQL = {
+    "row": "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+    "AND row = ANY(CAST(:lines AS int[])) AND col BETWEEN :lo AND :hi",
+    "col": "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+    "AND col = ANY(CAST(:lines AS int[])) AND row BETWEEN :lo AND :hi",
+}
 _PARK = 4_000_000  # desplazamiento temporal, mayor que cualquier índice válido (evita choques de clave primaria)
 _AXIS_SQL = {
     axis: {
@@ -298,6 +304,55 @@ class ReplaceText(BaseModel):
     whole_cell: bool = False
 
 
+class SortKeyIn(BaseModel):
+    """Un nivel de «Ordenar»: la columna (o fila, al ordenar de izquierda a derecha), qué se compara y en qué
+    sentido. Con `fill`/`color`, las celdas de ese color de relleno o de fuente (`color` None = sin color) van arriba
+    (o abajo, con `descending`); `order` es una lista personalizada (meses, días o una propia)."""
+
+    model_config = ConfigDict(extra="forbid")
+    index: int = Field(ge=0, lt=MAX_ROWS)
+    by: Literal["values", "fill", "color"] = "values"
+    descending: bool = False
+    color: str | None = Field(default=None, pattern=COLOR_PATTERN)
+    order: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(
+        default=None, min_length=1, max_length=sorting.MAX_LIST
+    )
+
+
+class SortRange(_SheetOp):
+    """Ordenar (Datos → Ordenar, Inicio → Ordenar y filtrar), como Excel: las filas del rango (o sus columnas, con
+    `orientation` "cols") cambian de lugar completas, con su formato; las fórmulas se ajustan como al copiar. Con
+    `header`, la primera fila no se mueve. Las filas (o columnas) ocultas se quedan en su lugar."""
+
+    type: Literal["sort"]
+    range: list[int]
+    keys: list[SortKeyIn] = Field(min_length=1, max_length=sorting.MAX_LEVELS)
+    header: bool = False
+    orientation: Literal["rows", "cols"] = "rows"
+    case_sensitive: bool = False
+
+
+class ExactInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    r: int = Field(ge=0, lt=MAX_ROWS)
+    c: int = Field(ge=0, lt=MAX_COLS)
+    input: str = Field(min_length=1, max_length=values.MAX_INPUT)
+
+
+class Permute(_SheetOp):
+    """Cambia de lugar filas (o columnas) completas dentro de `range`: la línea `src[i]` pasa a `dst[i]`, con sus
+    fórmulas ajustadas como al copiar. Es la inversa de «Ordenar» (y de sí misma): ocupa poco aunque se hayan
+    ordenado miles de filas. `exact`: fórmulas que vuelven tal como estaban (las que al moverse habían perdido una
+    referencia y mostraban #REF!)."""
+
+    type: Literal["permute"]
+    range: list[int]
+    orientation: Literal["rows", "cols"] = "rows"
+    src: list[int] = Field(min_length=1, max_length=sorting.MAX_LINES)
+    dst: list[int] = Field(min_length=1, max_length=sorting.MAX_LINES)
+    exact: list[ExactInput] = Field(default_factory=list, max_length=MAX_SHEET_CELLS)
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -330,6 +385,8 @@ Op = Annotated[
     | NamesRestore
     | PageSetupOp
     | ReplaceText
+    | SortRange
+    | Permute
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -498,10 +555,12 @@ class Applier:
             raise ApiError(404, "sheet.not_found", "La hoja no existe.")
         return s
 
-    def _budget(self, n: int) -> None:
+    def _budget(self, n: int, limit: int | None = None) -> None:
+        # El límite se lee al llamar (no al definir la función), para que siga el valor del módulo.
+        limit = MAX_BATCH_CELLS if limit is None else limit
         self.touched += n
-        if self.touched > MAX_BATCH_CELLS:
-            raise _limit("sheet.batch_too_large", "Demasiadas celdas en un solo cambio.", limit=MAX_BATCH_CELLS)
+        if self.touched > limit:
+            raise _limit("sheet.batch_too_large", "Demasiadas celdas en un solo cambio.", limit=limit)
 
     def _cells_at(self, sheet: WorkbookSheet, coords: list[tuple[int, int]]) -> dict[tuple[int, int], Any]:
         if not coords:
@@ -703,6 +762,128 @@ class Applier:
                 self._write(sheet, states)
                 inverse.append({"type": "restore_cells", "sheet": str(sheet.id), "cells": prev})
         return inverse
+
+    def _op_sort(self, op: SortRange) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rows = op.orientation == "rows"
+        if op.header and not rows:
+            raise _limit("sheet.sort_header", "Al ordenar de izquierda a derecha no hay fila de encabezados.")
+        rect = self._rect(sheet, op.range)
+        if op.header:
+            if rect.rows < 2:
+                return []
+            rect = Rect(rect.r0 + 1, rect.c0, rect.r1, rect.c1)
+        lo, hi = (rect.c0, rect.c1) if rows else (rect.r0, rect.r1)
+        seen: set[tuple[int, str, str]] = set()
+        for k in op.keys:
+            if not lo <= k.index <= hi:
+                raise _limit("sheet.sort_key", "Ordena por una columna (o fila) del rango.", index=k.index)
+            if (k.by == "values" and k.color is not None) or (k.by != "values" and k.order):
+                raise _limit("sheet.sort_key", "Ese criterio no aplica a ese tipo de orden.", index=k.index)
+            ident = (k.index, k.by, (k.color or "").upper())
+            if ident in seen:  # como Excel: la misma columna por el mismo criterio dos veces no tiene sentido
+                raise _limit("sheet.sort_duplicate", "Una columna se ordena dos veces por lo mismo.", index=k.index)
+            seen.add(ident)
+        used = sorting.trim(self.db, sheet, rect)
+        if used is None:
+            return []
+        if any(used.intersects(Rect(*m)) for m in sheet.merges or []):
+            raise _limit("sheet.sort_merged", "Para ordenar, quita primero la combinación de celdas del rango.")
+        first, last = (used.r0, used.r1) if rows else (used.c0, used.c1)
+        if last - first + 1 > sorting.MAX_LINES:
+            raise _limit("sheet.range_too_large", "El rango es demasiado grande para ordenar.", limit=sorting.MAX_LINES)
+        hidden: set[int] = set()
+        for a, b in (sheet.hidden_rows if rows else sheet.hidden_cols) or []:
+            hidden.update(range(max(a, first), min(b, last) + 1))
+        visible = [i for i in range(first, last + 1) if i not in hidden]  # lo oculto no se mueve (como Excel)
+        cells = self._cells_in(sheet, used, limit=MAX_SHEET_CELLS)
+        lines = {i: sorting.Line(i) for i in visible}
+        for x in cells:
+            line = lines.get(x.row if rows else x.col)
+            if line is not None:
+                line.cells[x.col if rows else x.row] = x
+        keys = [sorting.Key(k.index, k.by, k.descending, k.color, tuple(k.order) if k.order else None) for k in op.keys]
+        spanish = str(self.settings.get("locale", "es-MX")).startswith("es")
+        ordered = sorting.order([lines[i] for i in visible], keys, case_sensitive=op.case_sensitive, spanish=spanish)
+        pairs = [(line.index, to) for line, to in zip(ordered, visible, strict=True) if line.index != to]
+        self.info["moved"] = self.info.get("moved", 0) + len(pairs)
+        if not pairs:
+            return []
+        return self._permute(sheet, used, rows, pairs, {}, cells)
+
+    def _op_permute(self, op: Permute) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rows = op.orientation == "rows"
+        rect = self._rect(sheet, op.range)
+        first, last = (rect.r0, rect.r1) if rows else (rect.c0, rect.c1)
+        if (
+            len(op.src) != len(op.dst)
+            or len(set(op.src)) != len(op.src)
+            or set(op.src) != set(op.dst)
+            or not all(first <= i <= last for i in op.src)
+        ):
+            raise _limit("sheet.invalid_permutation", "El cambio de orden no es válido.")
+        exact = {(e.r, e.c): e.input for e in op.exact if rect.contains(e.r, e.c)}
+        pairs = [(a, b) for a, b in zip(op.src, op.dst, strict=True) if a != b]
+        return self._permute(sheet, rect, rows, pairs, exact) if pairs else []
+
+    def _permute(
+        self,
+        sheet: WorkbookSheet,
+        rect: Rect,
+        rows: bool,
+        pairs: list[tuple[int, int]],
+        exact: dict[tuple[int, int], str],
+        cells: list[Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Mueve líneas completas de `rect` (filas, o columnas si no `rows`): cada par es (origen, destino). Devuelve
+        la inversa: otro `permute` con los pares al revés y las fórmulas que no se pueden recuperar ajustándolas."""
+        moving = {a for a, _ in pairs}
+        if cells is None:
+            lo, hi = (rect.c0, rect.c1) if rows else (rect.r0, rect.r1)
+            cells = list(
+                self.db.execute(
+                    text(_PERMUTE_SQL["row" if rows else "col"]),
+                    {"s": sheet.id, "lines": sorted(moving), "lo": lo, "hi": hi},
+                )
+            )
+        by_line: dict[int, list[Any]] = defaultdict(list)
+        for x in cells:
+            i = x.row if rows else x.col
+            if i in moving:
+                by_line[i].append(x)
+        decimal = self.settings.get("decimal", ".")
+        states: dict[tuple[int, int], dict[str, Any]] = {}
+        back: list[dict[str, Any]] = []
+        for a, b in pairs:
+            d = b - a
+            forward, undo = (rw.shift(d, 0), rw.shift(-d, 0)) if rows else (rw.shift(0, d), rw.shift(0, -d))
+            for x in by_line.get(a, ()):
+                r, c = (b, x.col) if rows else (x.row, b)
+                raw = x.input
+                if raw is not None and fx.is_formula(raw):
+                    moved = exact.get((r, c)) or rw.rewrite(raw, decimal, forward)
+                    if rw.rewrite(moved, decimal, undo) != raw:  # p. ej. una referencia que quedó fuera: #REF!
+                        back.append({"r": x.row, "c": x.col, "input": raw})
+                    raw = moved
+                states[(r, c)] = {"r": r, "c": c, "input": raw, "value": x.value, "style": x.style}
+        for a in moving:  # lo que había en un destino y no se reemplazó (su origen estaba vacío) se vacía
+            for x in by_line.get(a, ()):
+                if (x.row, x.col) not in states:
+                    states[(x.row, x.col)] = {"r": x.row, "c": x.col, "input": None, "value": None, "style": None}
+        self._budget(len(states), limit=MAX_SHEET_CELLS)
+        self._write(sheet, list(states.values()))
+        return [
+            {
+                "type": "permute",
+                "sheet": str(sheet.id),
+                "range": rect.to_list(),
+                "orientation": "rows" if rows else "cols",
+                "src": [b for _, b in pairs],
+                "dst": [a for a, _ in pairs],
+                "exact": back,
+            }
+        ]
 
     def _op_restore_cells(self, op: RestoreCells) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)

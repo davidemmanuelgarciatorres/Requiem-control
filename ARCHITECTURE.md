@@ -256,7 +256,9 @@ solo lo afectado, dentro de la misma transacción. Los nombres definidos se guar
 y cada fórmula registra los que usa (`sheet_formulas.names`, índice GIN) para recalcular solo lo necesario cuando
 cambia uno. Importar y exportar (`app/sheets/files/`) pasa por un modelo intermedio (`BookData`) común a todos los
 formatos. Buscar recorre las celdas en el servidor por lotes (`app/sheets/search.py`, comodines de Excel sin
-expresiones regulares que puedan volverse lentas) y reemplazar es una operación más, con su inversa. Detalle, los 14
+expresiones regulares que puedan volverse lentas) y reemplazar es una operación más, con su inversa. Ordenar
+(`app/sheets/sorting.py`) compara con el orden de Excel en el servidor y mueve filas o columnas completas con una
+sola operación `sort`, cuya inversa es una `permute` compacta. Detalle, los 14
 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API

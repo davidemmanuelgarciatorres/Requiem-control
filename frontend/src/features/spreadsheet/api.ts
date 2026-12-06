@@ -1,6 +1,7 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
 import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
+import type { SortRegion } from './model/sort';
 import type {
   Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
   WorkbookSummary,
@@ -28,6 +29,9 @@ export const sheetsApi = {
   functions: () => api<FunctionInfo[]>(`${base}/functions`),
   trace: (id: string, sheet: string, r: number, c: number) => api<TraceResult>(`${base}/${id}/sheets/${sheet}/trace?r=${r}&c=${c}`),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
+  /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
+  region: (id: string, sheet: string, r: Rect, expand: boolean) =>
+    api<SortRegion>(`${base}/${id}/sheets/${sheet}/region?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}&expand=${expand}`),
   importFile: (file: File) => uploadFile<ImportResult>(`${base}/import`, file),
   importInto: (id: string, file: File, place: ImportPlace, baseRevision: number) =>
     uploadFile<ImportIntoResult>(`${base}/${id}/import`, file, {
