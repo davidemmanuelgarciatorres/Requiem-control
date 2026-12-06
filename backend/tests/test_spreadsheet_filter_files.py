@@ -1,10 +1,14 @@
-"""REQUIEM Spreadsheet — fase 4: el filtro automático viaja en XLSX (importar y exportar), como lo guarda Excel.
+"""REQUIEM Spreadsheet — fase 4: el filtro automático viaja en XLSX y en ODS (importar y exportar).
 
 Excel guarda el rango, un criterio por columna y, aparte, las filas ocultas (las del filtro junto con las ocultas a
 mano). Al importar, las filas ocultas en el archivo que el criterio también oculta son del filtro y las demás quedan
-ocultas a mano: la hoja se ve igual que en Excel.
+ocultas a mano: la hoja se ve igual que en Excel. LibreOffice (ODS) guarda las condiciones unidas con «y» y «o» y marca
+qué filas oculta el filtro: se respetan tal cual.
 """
 
+import io
+import re
+import zipfile
 from datetime import datetime
 
 import pytest
@@ -209,3 +213,192 @@ def test_import_into_the_open_workbook_keeps_the_filter_with_undo_and_warns_in_a
     here = import_into(client, wb, "Ventas.xlsx", content, mode="here", sheet=s1, r=0, c=0)
     assert warning(here["report"], "filters_here") is not None
     assert book_meta(client, wb)["sheets"][0]["auto_filter"] == {}
+
+
+# ---- ODS
+
+
+def ods_patched(content: bytes, ranges: str, marks: dict[int, str]) -> bytes:
+    """El ODS de REQUIEM con otros rangos de base de datos (como los escribe LibreOffice) y la visibilidad de algunas
+    filas cambiada (fila → «filter» o «collapse»; las filas de la hoja se escriben una por una)."""
+    src = zipfile.ZipFile(io.BytesIO(content))
+    xml = src.read("content.xml").decode()
+    xml = re.sub(r"<table:database-ranges>.*?</table:database-ranges>", "", xml)
+    xml = xml.replace(
+        "</office:spreadsheet>", f"<table:database-ranges>{ranges}</table:database-ranges></office:spreadsheet>"
+    )
+    rows = xml.split("<table:table-row ")
+    for r, mark in marks.items():
+        tag, rest = rows[r + 1].split(">", 1)
+        tag = re.sub(r' table:visibility="\w+"', "", tag)
+        rows[r + 1] = f'{tag} table:visibility="{mark}">{rest}'
+    xml = "<table:table-row ".join(rows)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for info in src.infolist():
+            data = xml.encode() if info.filename == "content.xml" else src.read(info.filename)
+            z.writestr(info, data, compress_type=zipfile.ZIP_STORED if info.filename == "mimetype" else None)
+    return out.getvalue()
+
+
+def db_range(body: str, name: str = "__Anonymous_Sheet_DB__0", buttons: bool = True) -> str:
+    flags = ' table:display-filter-buttons="true"' if buttons else ""
+    return (
+        f'<table:database-range table:name="{name}" table:target-range-address="&apos;Hoja 1&apos;.A1:&apos;Hoja 1&apos;.E8"'
+        f"{flags}><table:filter>{body}</table:filter></table:database-range>"
+    )
+
+
+def cond(field: int, op: str, value: str = "", extra: str = "", items: tuple[str, ...] = ()) -> str:
+    attrs = f'{extra} table:value="{value}" table:operator="{op}" table:field-number="{field}"'
+    if not items:
+        return f"<table:filter-condition{attrs}/>"
+    body = "".join(f'<table:filter-set-item table:value="{x}"/>' for x in items)
+    return f"<table:filter-condition{attrs}>{body}</table:filter-condition>"
+
+
+def test_an_ods_filter_from_libreoffice_comes_with_its_criteria_and_the_rows_it_filtered(client):
+    client.register("ana@example.com")
+    wb, s1 = shop(client)
+    apply(client, wb, {"type": "hide", "sheet": s1, "axis": "row", "start": 9, "end": 9})
+    base = export(client, wb["id"], "ods").content
+    herramienta = cond(1, "=", "Herramienta", items=("Herramienta", "Otro"))
+    # Categoría Herramienta u Otro, y Precio > 50 o vacío: LibreOffice lo guarda repartido, (A y B) o (A y C).
+    sum_of_products = (
+        f"<table:filter-or><table:filter-and>{herramienta}{cond(2, '&gt;', '50')}</table:filter-and>"
+        f"<table:filter-and>{herramienta}{cond(2, 'empty', extra=' table:data-type="number"')}</table:filter-and>"
+        "</table:filter-or>"
+    )
+    # Filtradas: Clavos, Ñandú, nube y árbol (3 a 6); la 7 está oculta a mano y la 9 (fuera del rango) también.
+    content = ods_patched(
+        base,
+        db_range(sum_of_products),
+        {3: "filter", 4: "filter", 5: "filter", 6: "filter", 7: "collapse", 9: "filter"},
+    )
+    out = upload(client, "LibreOffice.ods", content)
+    sheet = book_meta(client, out["workbook"])["sheets"][0]
+    assert sheet["auto_filter"] == {
+        "range": [0, 0, 7, 4],
+        "columns": {"1": values("Herramienta", "Otro"), "2": custom(("gt", "50"), ("eq", ""), any_=True)},
+        "hidden": [[3, 6]],
+    }
+    assert sheet["hidden_rows"] == [[7, 7], [9, 9]]
+    assert out["report"]["warnings"] == []
+
+    # Lo que REQUIEM no tiene se avisa y el resto llega: una expresión regular, una «o» entre columnas distintas, un
+    # segundo filtro en la hoja y un filtro estándar sin botones. Las filas filtradas siguen siéndolo.
+    regex = f"<table:filter-and>{cond(0, 'match', '^M')}{cond(1, '=', 'Herramienta')}{cond(3, '!empty', extra=' table:data-type="number"')}</table:filter-and>"
+    across = f"<table:filter-or>{cond(1, '=', 'Otro')}{cond(2, '&gt;', '100')}</table:filter-or>"
+    cases = {
+        "regex": (db_range(regex), {"1": custom(("eq", "Herramienta")), "3": custom(("ne", ""))}, "filter_criteria"),
+        "across": (db_range(across), {}, "filter_criteria"),
+        "extra": (
+            db_range(across, "Otro") + db_range(regex) + db_range(across, "Estándar", buttons=False),
+            {"1": custom(("eq", "Herramienta")), "3": custom(("ne", ""))},
+            "filters",
+        ),
+    }
+    for name, (ranges, columns, code) in cases.items():
+        out = upload(client, f"{name}.ods", ods_patched(base, ranges, {4: "filter"}))
+        sheet = book_meta(client, out["workbook"])["sheets"][0]
+        assert sheet["auto_filter"]["columns"] == columns, name
+        assert sheet["auto_filter"]["hidden"] == [[4, 4]], name
+        assert warning(out["report"], code) is not None, name
+
+
+def test_a_filter_exported_to_ods_is_the_one_libreoffice_writes_and_comes_back_the_same(client, tmp_path):
+    client.register("ana@example.com")
+    wb, s1 = shop(client)
+    apply(
+        client,
+        wb,
+        on(s1),
+        col(s1, 0, custom(("begins", "M"), ("ends", "a"), any_=True)),
+        col(s1, 1, values("Herramienta", "Material")),
+        col(s1, 2, custom(("ne", ""))),
+        col(s1, 3, custom(("ge", "01/01/2026"), ("le", "31/12/2026"))),
+        {"type": "hide", "sheet": s1, "axis": "row", "start": 10, "end": 10},
+    )
+    state = book_meta(client, wb)["sheets"][0]["auto_filter"]
+    assert state["hidden"] == [[3, 6]]  # se ven Martillo, Pinza y Martillo
+    content = export(client, wb["id"], "ods").content
+    xml = zipfile.ZipFile(io.BytesIO(content)).read("content.xml").decode()
+    # Como LibreOffice: «o» de una columna repartida entre las demás, valores elegidos, «no vacías», fechas como
+    # número de serie, comodines como Excel y las filas filtradas aparte de las ocultas a mano.
+    assert 'table:use-wildcards="true"' in xml and 'table:case-sensitive="false"' in xml
+    ranges = re.search(r"<table:database-ranges>(.*)</table:database-ranges>", xml).group(1)
+    assert ranges.startswith(
+        '<table:database-range table:name="__Anonymous_Sheet_DB__0" '
+        "table:target-range-address=\"'Hoja 1'.A1:'Hoja 1'.E8\" table:display-filter-buttons=\"true\"><table:filter><table:filter-or><table:filter-and>"
+    )
+    assert ranges.count("<table:filter-and>") == 2
+    assert ranges.count('<table:filter-set-item table:value="Material"/>') == 2
+    assert (
+        'table:operator="begins-with" table:value="M"' in ranges
+        and 'table:operator="ends-with" table:value="a"' in ranges
+    )
+    assert 'table:operator="!=" table:value=""' in ranges
+    assert (
+        'table:operator="&gt;=" table:value="46023"' in ranges
+        and 'table:operator="&lt;=" table:value="46387"' in ranges
+    )
+    assert re.findall(r'table:visibility="(\w+)"', xml) == ["filter"] * 4 + ["collapse"]
+
+    back = book_meta(client, upload(client, "Vuelta.ods", content)["workbook"])["sheets"][0]
+    dates = custom(("ge", "2026-01-01"), ("le", "2026-12-31"))
+    assert back["auto_filter"] == {**state, "columns": {**state["columns"], "3": dates}}
+    assert back["hidden_rows"] == [[10, 10]]
+
+    # Promedio y periodos no existen en LibreOffice: no se escriben, pero sus filas siguen filtradas.
+    wb2, s2 = shop(client)
+    apply(
+        client,
+        wb2,
+        on(s2),
+        col(s2, 0, {"kind": "color", "by": "fill", "color": "#FF0000"}),
+        col(s2, 2, {"kind": "average", "below": True}),
+    )
+    state2 = book_meta(client, wb2)["sheets"][0]["auto_filter"]
+    content2 = export(client, wb2["id"], "ods").content
+    xml2 = zipfile.ZipFile(io.BytesIO(content2)).read("content.xml").decode()
+    assert 'table:operator="=" table:value="#ff0000" loext:data-type="background-color"' in xml2
+    assert "average" not in xml2.lower()
+    back2 = book_meta(client, upload(client, "Color.ods", content2)["workbook"])["sheets"][0]
+    assert back2["auto_filter"]["columns"] == {"0": state2["columns"]["0"]}
+    assert back2["auto_filter"]["hidden"] == state2["hidden"]
+
+    if SOFFICE is None:
+        pytest.skip("LibreOffice no está instalado")
+    # LibreOffice abre el filtro de REQUIEM y lo vuelve a guardar igual.
+    lo = libreoffice_convert(tmp_path, content, "Filtro.ods", "ods")
+    again = book_meta(client, upload(client, "LibreOffice.ods", lo)["workbook"])["sheets"][0]
+    assert again["auto_filter"] == back["auto_filter"]
+    assert again["hidden_rows"] == [[10, 10]]
+
+
+@pytest.mark.skipif(SOFFICE is None, reason="LibreOffice no está instalado")
+def test_the_ods_libreoffice_writes_from_an_excel_filter_is_understood(client, tmp_path):
+    client.register("ana@example.com")
+    book = XWorkbook()
+    fill = book._differential_styles.add(
+        DifferentialStyle(fill=PatternFill(patternType="solid", fgColor="FFFDE2E1", bgColor="FFFDE2E1"))
+    )
+    rules = [CustomFilter(operator="equal", val="*ill*"), CustomFilter(operator="notEqual", val="Pi*")]
+    excel_sheet(book, "Texto", FilterColumn(colId=0, customFilters=CustomFilters(_and=True, customFilter=rules)))
+    excel_sheet(book, "Inferior", FilterColumn(colId=2, top10=Top10(top=False, percent=True, val=25)))
+    excel_sheet(book, "Relleno", FilterColumn(colId=0, colorFilter=ColorFilter(dxfId=fill)))
+    groups = [DateGroupItem(year=2026, month=1, dateTimeGrouping="month")]
+    excel_sheet(book, "Fechas", FilterColumn(colId=3, filters=Filters(dateGroupItem=groups)), hidden=(3, 4, 6, 8))
+    book.remove(book.worksheets[0])
+    ods = libreoffice_convert(tmp_path, xlsx_bytes(book), "Filtros.xlsx", "ods")
+    out = upload(client, "Filtros.ods", ods)
+    sheets = {s["name"]: s for s in book_meta(client, out["workbook"])["sheets"]}
+    got = {name: s["auto_filter"]["columns"] for name, s in sheets.items()}
+    assert got["Texto"] == {"0": custom(("contains", "ill"), ("not_begins", "Pi"))}
+    assert got["Inferior"] == {"2": {"kind": "top", "n": 25, "percent": True, "bottom": True}}
+    assert got["Relleno"] == {"0": {"kind": "color", "by": "fill", "color": "#FDE2E1"}}
+    # Las fechas elegidas llegan en ISO y se vuelven las fechas de la columna como se ven.
+    assert got["Fechas"]["3"]["kind"] == "values"
+    assert sorted(got["Fechas"]["3"]["items"]) == ["01/01/2026", "02/01/2026", "15/01/2026"]
+    assert sheets["Fechas"]["auto_filter"]["hidden"] == [[2, 3], [5, 5], [7, 7]]
+    assert sheets["Fechas"]["hidden_rows"] == []

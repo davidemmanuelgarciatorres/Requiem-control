@@ -3,7 +3,8 @@
 El contenido se lee en streaming (fila por fila, liberando lo ya leído): un ODS puede declarar millones de filas o
 columnas repetidas vacías, que no se expanden. Se conservan valores, fechas, fórmulas (OpenFormula → REQUIEM),
 formatos (fuente, colores, relleno, alineación, ajuste, bordes, formatos numéricos), combinadas, anchos y altos,
-ocultas, inmovilizado (settings.xml), color de pestaña y hojas ocultas. Las macros nunca se ejecutan.
+ocultas, inmovilizado (settings.xml), color de pestaña, hojas ocultas y el filtro automático (`odf_filter.py`). Las
+macros nunca se ejecutan.
 """
 
 import bisect
@@ -21,6 +22,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
+from app.sheets.files import odf_filter
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
 from app.sheets.files.odf_numfmt import Unsupported, excel_code
@@ -110,6 +112,8 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
             reader.frozen = _frozen_panes(settings_xml)
             with zf.open("content.xml") as stream:
                 reader.read_content(stream)
+            for sheet in reader.sheets:
+                odf_filter.settle(sheet)
     except ElementTree.ParseError as e:
         raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo ODS.") from e
     if not reader.sheets:
@@ -329,7 +333,7 @@ class _Reader:
                 self.report.warn("pivots", n=len(list(el)))
                 el.clear()
             elif tag == q("table:database-ranges"):
-                self.report.warn("filters", n=sum(1 for r in el if r.get(q("table:display-filter-buttons")) == "true"))
+                odf_filter.read_ranges(el, self.sheets, self.report)
                 el.clear()
             elif tag == q("calcext:conditional-formats") and self.sheet is not None:
                 self.report.warn("conditional_formats", self.sheet.name, len(list(el)))
@@ -369,7 +373,7 @@ class _Reader:
         if el.get(q("table:print-ranges")):
             self.report.warn("print_settings", name)
         state.clear()
-        state.update(r=0, max_r=0, max_c=0, widths={}, hidden_cols=[], hidden_rows=[], col=0)
+        state.update(r=0, max_r=0, max_c=0, widths={}, hidden_cols=[], hidden_rows=[], filter_rows=[], col=0)
 
     def _column(self, el: ElementTree.Element, state: dict[str, Any], cols: list[Any], starts: list[int]) -> None:
         repeat = int(el.get(q("table:number-columns-repeated")) or 1)
@@ -407,7 +411,10 @@ class _Reader:
         if r0 >= MAX_ROWS:
             return
         repeat = min(repeat, MAX_ROWS - r0)
-        if el.get(q("table:visibility")) in ("collapse", "filter"):
+        visibility = el.get(q("table:visibility"))
+        if visibility == "filter":  # oculta por el filtro (LibreOffice lo distingue de las ocultas a mano)
+            state["filter_rows"].append([r0, r0 + repeat - 1])
+        elif visibility == "collapse":
             state["hidden_rows"].append([r0, r0 + repeat - 1])
         props = self._resolve(el.get(q("table:style-name")))
         if props.get(q("style:use-optimal-row-height")) == "false" and repeat <= MAX_STYLE_ONLY_SPAN:
@@ -503,11 +510,12 @@ class _Reader:
                 sheet.col_widths[str(c)] = px  # columnas con ancho propio aunque estén vacías
         sheet.hidden_cols = _merge_ranges(state["hidden_cols"], MAX_COLS)
         sheet.hidden_rows = _merge_ranges(state["hidden_rows"], MAX_ROWS)
+        sheet.filter_rows = _merge_ranges(state["filter_rows"], MAX_ROWS)
         rows, cols = self.frozen.get(sheet.name, (0, 0))
         if rows > 500 or cols > 100:
             self.report.warn("frozen_too_large", sheet.name)
         sheet.frozen_rows, sheet.frozen_cols = min(max(rows, 0), 500), min(max(cols, 0), 100)
-        hidden_end = max([0] + [b for _, b in sheet.hidden_rows if b < 1_000_000])
+        hidden_end = max([0] + [b for _, b in [*sheet.hidden_rows, *sheet.filter_rows] if b < 1_000_000])
         sheet.row_count = min(MAX_ROWS, max(1000, max_r + 1, sheet.frozen_rows + 1, min(hidden_end + 1, MAX_ROWS)))
         sheet.col_count = min(MAX_COLS, max(26, max_c + 1, sheet.frozen_cols + 1))
         self.sheets.append(sheet)

@@ -30,6 +30,9 @@ class SheetData:
     page_setup: dict[str, Any] = field(default_factory=dict)  # app.sheets.page (solo lo distinto a lo predeterminado)
     # Filtro automático (app.sheets.files.autofilter): rango y criterios; las filas que oculta se reparten al guardar.
     auto_filter: dict[str, Any] = field(default_factory=dict)
+    # Filas que el archivo marca como ocultas por un filtro (ODS: `table:visibility="filter"`), aparte de las ocultas a
+    # mano; al terminar de leer pasan al filtro de la hoja o, si no tiene, a las ocultas a mano.
+    filter_rows: list[list[int]] = field(default_factory=list)
 
 
 @dataclass

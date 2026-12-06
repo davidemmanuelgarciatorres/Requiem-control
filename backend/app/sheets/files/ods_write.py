@@ -3,9 +3,10 @@
 El XML se escribe como texto, fila por fila (un árbol en memoria con un millón de celdas sería enorme). Se
 conservan valores (fechas y horas como tales), fórmulas en OpenFormula con su resultado, formatos (fuente, colores,
 relleno, alineación, ajuste, sangría, bordes y formatos numéricos), combinadas, anchos y altos, filas y columnas
-ocultas, inmovilizado, color de pestaña y hojas ocultas.
+ocultas, inmovilizado, color de pestaña, hojas ocultas y el filtro automático (`odf_filter.py`).
 """
 
+import bisect
 import io
 import itertools
 import json
@@ -17,10 +18,12 @@ from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
-from app.sheets import values
+from app.sheets import filtering, values
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
+from app.sheets.files import odf_filter
+from app.sheets.files.autofilter import merge_spans
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
 from app.sheets.files.xlsx_write import SheetRows
@@ -47,6 +50,13 @@ _NAMESPACES = (
 _BORDER_WIDTH = {"thin": "0.74pt", "medium": "1.76pt", "thick": "2.49pt", "dashed": "0.74pt", "dotted": "0.74pt"}
 _ALIGN = {"left": "start", "center": "center", "right": "end", "justify": "justify"}
 _ONLY_RANGE = re.compile(r"^of:=\[([^\]]+)\]$")  # la fórmula es solo un rango: [$Hoja.$A$1:.$B$2]
+# Como Excel (y como guarda LibreOffice un libro de Excel): comparaciones sin distinguir mayúsculas y comodines `*` `?`
+# en vez de expresiones regulares, en las fórmulas (CONTAR.SI, BUSCARV…) y en los filtros. Sin esto, ODS supone lo
+# contrario.
+_CALCULATION = (
+    '<table:calculation-settings table:case-sensitive="false" table:automatic-find-labels="false" '
+    'table:use-regular-expressions="false" table:use-wildcards="true"/>'
+)
 
 
 def _inches(px: float) -> str:
@@ -289,11 +299,17 @@ def build_ods(
     }
     named = _named_expressions(sheets, defined or [], ctx)
     tables = [_table(rows, ctx, named.get(str(rows.sheet.id), "")) for rows in sheets]
+    filters = [
+        odf_filter.write_range(rows.sheet.name, i, state, settings)
+        for i, rows in enumerate(sheets)
+        if (state := filtering.load(getattr(rows.sheet, "auto_filter", None))) is not None
+    ]
+    ranges = f"<table:database-ranges>{''.join(filters)}</table:database-ranges>" if filters else ""
     content = (
         f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NAMESPACES} office:version="1.3">'
         f"<office:automatic-styles>{''.join(styles.xml)}</office:automatic-styles>"
-        f"<office:body><office:spreadsheet>{''.join(tables)}{named.get('', '')}</office:spreadsheet></office:body>"
-        "</office:document-content>"
+        f"<office:body><office:spreadsheet>{_CALCULATION}{''.join(tables)}{named.get('', '')}{ranges}"
+        "</office:spreadsheet></office:body></office:document-content>"
     )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -362,9 +378,12 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
             attrs += ' table:visibility="collapse"'
         out.append(f'<table:table-column {attrs} table:default-cell-style-name="Default"/>')
         c = end
-    # filas: solo las que tienen algo se escriben una por una; los huecos van como filas repetidas
+    # filas: solo las que tienen algo se escriben una por una; los huecos van como filas repetidas. Las ocultas a mano
+    # van como «collapse» y las que oculta el filtro, como «filter» (así LibreOffice las distingue, igual que REQUIEM).
     heights = {int(k): int(v) for k, v in (s.row_heights or {}).items()}
-    hidden_rows = [list(x) for x in s.hidden_rows or []]
+    by_hand = merge_spans(s.hidden_rows or [])
+    by_filter = merge_spans((s.auto_filter or {}).get("hidden") or [])
+    hidden_rows = merge_spans(by_hand, by_filter)
     covered: dict[int, list[tuple[int, int]]] = {}
     tops: dict[tuple[int, int], tuple[int, int]] = {}
     for r0, c0, r1, c1 in merges:
@@ -374,8 +393,18 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
     special = sorted(set(cells) | set(covered) | set(heights))
     default_row = styles.row(DEFAULT_ROW_PX, False)
 
-    def is_hidden(r: int) -> bool:
-        return any(a <= r <= b for a, b in hidden_rows)
+    def within(spans: list[list[int]], starts: list[int], r: int) -> bool:
+        i = bisect.bisect_right(starts, r) - 1
+        return i >= 0 and spans[i][0] <= r <= spans[i][1]
+
+    hand_starts, filter_starts = [a for a, _ in by_hand], [a for a, _ in by_filter]
+
+    def visibility(r: int) -> str:
+        if within(by_hand, hand_starts, r):
+            return ' table:visibility="collapse"'
+        if within(by_filter, filter_starts, r):
+            return ' table:visibility="filter"'
+        return ""
 
     def gap(start: int, end: int) -> None:
         """Filas vacías [start, end): repetidas, partidas donde cambia si están ocultas."""
@@ -383,12 +412,12 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
             {
                 start,
                 end,
-                *[a for a, _ in hidden_rows if start < a < end],
-                *[b + 1 for _, b in hidden_rows if start < b + 1 < end],
+                *[a for a, _ in [*by_hand, *by_filter] if start < a < end],
+                *[b + 1 for _, b in [*by_hand, *by_filter] if start < b + 1 < end],
             }
         )
         for a, b in itertools.pairwise(points):
-            vis = ' table:visibility="collapse"' if is_hidden(a) else ""
+            vis = visibility(a)
             rep = f' table:number-rows-repeated="{b - a}"' if b - a > 1 else ""
             empty = f'<table:table-cell table:number-columns-repeated="{ncols}"/>'
             out.append(f'<table:table-row table:style-name="{default_row}"{rep}{vis}>{empty}</table:table-row>')
@@ -399,7 +428,7 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
         if r > cur:
             gap(cur, r)
         style = styles.row(heights[r], True) if r in heights else default_row
-        vis = ' table:visibility="collapse"' if is_hidden(r) else ""
+        vis = visibility(r)
         body = _row_cells(r, cells.get(r, []), covered.get(r, []), tops, ncols, ctx)
         out.append(f'<table:table-row table:style-name="{style}"{vis}>{body}</table:table-row>')
         cur = r + 1

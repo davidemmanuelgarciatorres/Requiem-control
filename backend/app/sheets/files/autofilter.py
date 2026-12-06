@@ -80,7 +80,7 @@ _PERIODS_IN = {
 }
 _PERIODS_OUT: dict[str, Any] = {v: k for k, v in _PERIODS_IN.items()}
 _BLANK_OPS: dict[bool, Any] = {True: "notEqual", False: "equal"}
-_NUMBER = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
+NUMBER = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
 _SCAN_ROWS = 200  # filas que se miran para saber si una columna tiene fechas
 
 
@@ -193,16 +193,22 @@ def _rule_in(cf: Any, out: SheetData, col: int, r0: int, r1: int) -> dict[str, s
         if core and "*" not in core and "?" not in core and (head or tail):
             kind = "contains" if head and tail else "ends" if head else "begins"
             return {"op": neg + kind, "value": core[: filtering.MAX_RULE_CHARS]}
-    if _NUMBER.match(val) and _date_column(out, col, r0, r1):
+    return {"op": op, "value": serial_text(out, col, r0, r1, val)[: filtering.MAX_RULE_CHARS]}
+
+
+def serial_text(out: SheetData, col: int, r0: int, r1: int, val: str) -> str:
+    """Un número de una condición sobre una columna de fechas es una fecha (número de serie): se guarda en ISO, que vale
+    con cualquier orden de día y mes. Cualquier otro valor queda igual."""
+    if NUMBER.match(val) and date_column(out, col, r0, r1):
         try:
             y, m, d = xl.serial_ymd(math.floor(float(val)))
-            val = f"{y:04d}-{m:02d}-{d:02d}"  # ISO: vale con cualquier orden de día y mes
+            return f"{y:04d}-{m:02d}-{d:02d}"
         except (xl.XlError, ValueError, OverflowError):
             pass
-    return {"op": op, "value": val[: filtering.MAX_RULE_CHARS]}
+    return val
 
 
-def _date_column(out: SheetData, col: int, r0: int, r1: int) -> bool:
+def date_column(out: SheetData, col: int, r0: int, r1: int) -> bool:
     """¿La columna tiene fechas? (la primera celda con un número, como «Filtros de fecha» de Excel)."""
     for r in range(r0 + 1, min(r1, r0 + _SCAN_ROWS) + 1):
         cell = out.cells.get((r, col))
@@ -213,8 +219,8 @@ def _date_column(out: SheetData, col: int, r0: int, r1: int) -> bool:
 
 
 def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str, Any], report: Report) -> None:
-    """Guarda el filtro leído en la hoja ya creada (con sus celdas calculadas) y reparte las filas ocultas del
-    archivo entre el filtro y las ocultas a mano."""
+    """Guarda el filtro leído en la hoja ya creada (con sus celdas calculadas). Si el archivo no dice qué filas oculta
+    el filtro (XLSX), reparte sus filas ocultas entre el filtro y las ocultas a mano; si lo dice (ODS), se respeta."""
     raw = data.auto_filter
     if not raw:
         return
@@ -229,7 +235,7 @@ def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str
         crit = dict(crit)
         if comma and crit.get("kind") == "custom":  # Excel escribe los números con punto
             crit["rules"] = [
-                {**r, "value": r["value"].replace(".", ",")} if _NUMBER.match(r["value"]) else r for r in crit["rules"]
+                {**r, "value": r["value"].replace(".", ",")} if NUMBER.match(r["value"]) else r for r in crit["rules"]
             ]
         dates = crit.pop("dates", None)
         if dates:
@@ -240,6 +246,11 @@ def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str
             state.columns[key] = filtering.FilterState(range=state.range, columns={key: crit}).columns[key]
         except ValidationError:
             report.warn("filter_criteria", data.name)
+    known = raw.get("hidden")
+    if known is not None:  # ODS: las filas que el archivo marca como filtradas (las demás ya quedaron a mano)
+        state.hidden = [list(x) for x in known]
+        sheet.auto_filter = filtering.dump(state)
+        return
     r0, _, r1, _ = state.range
     inside: set[int] = set()
     outside: list[list[int]] = []
@@ -325,9 +336,12 @@ def _rule_out(rule: filtering.Rule, settings: dict[str, Any]) -> CustomFilter:
 
 def merged_hidden(sheet: Any) -> list[list[int]]:
     """Las filas ocultas a mano y las que oculta el filtro, unidas en tramos (Excel las guarda juntas)."""
-    by_hand = [list(x) for x in sheet.hidden_rows or []]
-    by_filter = [list(x) for x in (sheet.auto_filter or {}).get("hidden") or []]
-    spans = sorted(by_hand + by_filter)
+    return merge_spans(sheet.hidden_rows or [], (sheet.auto_filter or {}).get("hidden") or [])
+
+
+def merge_spans(*lists: Any) -> list[list[int]]:
+    """Tramos [desde, hasta] de varias listas, ordenados y unidos donde se tocan o se pisan."""
+    spans = sorted([int(a), int(b)] for group in lists for a, b in group)
     out: list[list[int]] = []
     for a, b in spans:
         if out and a <= out[-1][1] + 1:

@@ -62,7 +62,8 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   data: [
     ...at(3, 'getData', 'importData'), ...at(5, 'transform', 'refresh'), sep,
     ...at(4, 'sortAsc', 'sortDesc', 'sort'), { id: 'filter', phase: 4, shortcut: 'Ctrl+Shift+L' },
-    ...at(4, 'clearFilter', 'reapplyFilter', 'advancedFilter', 'filterViews', 'slicers', 'validation', 'dropdown'), sep,
+    // Las vistas de filtro son personales mientras otras personas trabajan en la hoja: llegan con la colaboración.
+    ...at(4, 'clearFilter', 'reapplyFilter', 'advancedFilter'), ...at(11, 'filterViews'), ...at(4, 'slicers', 'validation', 'dropdown'), sep,
     ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), ...at(4, 'group', 'ungroup', 'subtotals'), sep,
     ...at(8, 'relations', 'connections', 'queries', 'dataModel'), sep,
     ...at(9, 'whatIf', 'goalSeek', 'scenarios', 'dataTables', 'forecast'), ...at(5, 'columnStats', 'autoClean'),
