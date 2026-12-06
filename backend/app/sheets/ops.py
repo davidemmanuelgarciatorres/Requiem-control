@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import page, search, sorting, values
+from app.sheets import filtering, page, search, sorting, values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
@@ -51,6 +51,7 @@ STRUCTURAL = {
     "sheet_duplicate",
     "sheet_add",
 }
+FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore"}
 
 
 _PERMUTE_SQL = {
@@ -120,12 +121,14 @@ class Clear(_SheetOp):
     type: Literal["clear"]
     range: list[int]
     what: Literal["all", "contents", "formats"] = "all"
+    visible: bool = False  # solo lo que se ve: como Excel, las filas que oculta el filtro no se borran
 
 
 class StyleRanges(_SheetOp):
     type: Literal["style"]
     ranges: list[list[int]] = Field(min_length=1, max_length=20)
     patch: StylePatch
+    visible: bool = False  # solo lo que se ve: como Excel, las filas que oculta el filtro no cambian
 
 
 class Dims(_SheetOp):
@@ -180,6 +183,7 @@ class SheetMeta(BaseModel):
     hidden_cols: list[list[int]] = Field(max_length=10_000)
     merges: list[list[int]] = Field(max_length=10_000)
     page_setup: dict[str, Any] | None = None  # (las inversas guardadas antes de la configuración de página no la traen)
+    auto_filter: dict[str, Any] | None = None  # (ni las de antes del filtro)
 
 
 class SheetMetaSet(_SheetOp):
@@ -353,6 +357,38 @@ class Permute(_SheetOp):
     exact: list[ExactInput] = Field(default_factory=list, max_length=MAX_SHEET_CELLS)
 
 
+class FilterSet(_SheetOp):
+    """Datos → Filtrar: pone el filtro en un rango (su primera fila son los títulos, con su botón) o lo quita (`range`
+    None, y vuelven a verse las filas que ocultaba). Con una sola celda, el rango es el bloque de datos que la rodea;
+    con solo la fila de títulos, llega hasta el final de los datos (como Excel)."""
+
+    type: Literal["filter"]
+    range: list[int] | None = None
+
+
+class FilterColumn(_SheetOp):
+    """El criterio de una columna del filtro (None = «Borrar filtro de…»). Vuelve a ver qué filas se ocultan."""
+
+    type: Literal["filter_column"]
+    col: int = Field(ge=0, lt=MAX_COLS)
+    criteria: filtering.Criteria | None = None
+
+
+class FilterApply(_SheetOp):
+    """«Volver a aplicar» el filtro (con los datos de ahora y los nuevos de justo debajo) o «Borrar» (`clear`: quita
+    todos los criterios; el filtro y sus botones se quedan)."""
+
+    type: Literal["filter_apply"]
+    clear: bool = False
+
+
+class FilterRestore(_SheetOp):
+    """El filtro de la hoja tal como estaba (None = sin filtro): la inversa de los cambios de filtro."""
+
+    type: Literal["filter_restore"]
+    state: filtering.FilterState | None = None
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -387,6 +423,10 @@ Op = Annotated[
     | ReplaceText
     | SortRange
     | Permute
+    | FilterSet
+    | FilterColumn
+    | FilterApply
+    | FilterRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -458,6 +498,36 @@ def _shift_page_setup(raw: dict[str, Any] | None, axis: str, at: int, count: int
     moved = [_shift_index(b, at, count, insert) for b in getattr(setup, breaks)]
     setattr(setup, breaks, sorted({b for b in moved if b is not None and b > 0}))
     return page.dump(setup)
+
+
+def _shift_filter(
+    raw: dict[str, Any] | None, axis: str, at: int, count: int, insert: bool
+) -> tuple[dict[str, Any], bool]:
+    """Insertar o eliminar filas o columnas mueve el filtro (y crece si se inserta dentro). Sin su fila de títulos o
+    sin columnas, la hoja se queda sin filtro. Devuelve el filtro y si perdió el criterio de alguna columna (entonces
+    hay que volver a ver qué filas oculta)."""
+    state = filtering.load(raw)
+    if state is None:
+        return {}, False
+    r0, c0, r1, c1 = state.range
+    if axis == "row":
+        span = _shift_span(r0, r1, at, count, insert)
+        if _shift_index(r0, at, count, insert) is None or span is None:
+            return {}, False
+        state.range = [span[0], c0, span[1], c1]
+        state.hidden = [list(x) for x in (_shift_span(a, b, at, count, insert) for a, b in state.hidden) if x]
+        return filtering.dump(state), False
+    span = _shift_span(c0, c1, at, count, insert)
+    if span is None:
+        return {}, False
+    columns = {}
+    for k, criteria in state.columns.items():
+        n = _shift_index(int(k), at, count, insert)
+        if n is not None:
+            columns[str(n)] = criteria
+    lost = len(columns) < len(state.columns)
+    state.range, state.columns = [r0, span[0], r1, span[1]], columns
+    return filtering.dump(state), lost
 
 
 def _shift_span(s: int, e: int, at: int, count: int, insert: bool) -> tuple[int, int] | None:
@@ -662,6 +732,7 @@ class Applier:
             "hidden_cols": [list(x) for x in sheet.hidden_cols or []],
             "merges": [list(x) for x in sheet.merges or []],
             "page_setup": dict(sheet.page_setup or {}),
+            "auto_filter": dict(sheet.auto_filter or {}),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -795,6 +866,8 @@ class Applier:
         hidden: set[int] = set()
         for a, b in (sheet.hidden_rows if rows else sheet.hidden_cols) or []:
             hidden.update(range(max(a, first), min(b, last) + 1))
+        if rows:  # las filas que oculta el filtro tampoco
+            hidden.update(filtering.hidden_set(sheet.auto_filter))
         visible = [i for i in range(first, last + 1) if i not in hidden]  # lo oculto no se mueve (como Excel)
         cells = self._cells_in(sheet, used, limit=MAX_SHEET_CELLS)
         lines = {i: sorting.Line(i) for i in visible}
@@ -898,6 +971,9 @@ class Applier:
         sheet = self.sheet(op.sheet)
         rect = self._rect(sheet, op.range)
         existing = self._cells_in(sheet, rect)
+        if op.visible and existing:
+            skip = filtering.hidden_set(sheet.auto_filter)
+            existing = [x for x in existing if x.row not in skip]
         if not existing:
             return []
         self._budget(len(existing))
@@ -920,7 +996,8 @@ class Applier:
         existing: dict[tuple[int, int], Any] = {}
         for rect in rects:
             existing.update({(x.row, x.col): x for x in self._cells_in(sheet, rect)})
-        coords = list(dict.fromkeys(rc for rect in rects for rc in rect.cells()))
+        skip = filtering.hidden_set(sheet.auto_filter) if op.visible else set()
+        coords = list(dict.fromkeys(rc for rect in rects for rc in rect.cells() if rc[0] not in skip))
         states, prev = [], []
         for r, c in coords:
             before = existing.get((r, c))
@@ -1121,6 +1198,11 @@ class Applier:
                 merges.append(m)
         sheet.merges = merges
         sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, op.at, count, insert)
+        sheet.auto_filter, lost = _shift_filter(sheet.auto_filter, axis, op.at, count, insert)
+        state = filtering.load(sheet.auto_filter) if lost else None
+        if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
+            state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
+            sheet.auto_filter = filtering.dump(state)
         frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
         frozen = getattr(sheet, frozen_attr)
         if op.at < frozen:
@@ -1168,6 +1250,10 @@ class Applier:
         attr = "hidden_rows" if op.axis == "row" else "hidden_cols"
         current = [list(x) for x in getattr(sheet, attr) or []]
         setattr(sheet, attr, _intervals_add(current, start, end) if hide else _intervals_remove(current, start, end))
+        state = filtering.load(sheet.auto_filter) if not hide and op.axis == "row" else None
+        if state is not None and state.hidden:  # como Excel, mostrar filas también muestra las que ocultaba el filtro
+            state.hidden = _intervals_remove(state.hidden, start, end)
+            sheet.auto_filter = filtering.dump(state)
         return inverse
 
     def _op_merge(self, op: MergeOp) -> list[dict[str, Any]]:
@@ -1227,9 +1313,13 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            if key == "page_setup" and value is None:
+            if key in ("page_setup", "auto_filter") and value is None:
                 continue
-            setattr(sheet, key, page.dump(page.load(value)) if key == "page_setup" else value)
+            if key == "page_setup":
+                value = page.dump(page.load(value))
+            elif key == "auto_filter":
+                value = filtering.dump(filtering.load(value))
+            setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
 
@@ -1588,6 +1678,74 @@ class Applier:
             self.recalc.force.update((x.sheet_id, x.row, x.col) for x in rows)
         return []
 
+    # ---- filtro (Datos → Filtrar)
+
+    def _filter_of(self, sheet: WorkbookSheet) -> filtering.FilterState:
+        state = filtering.load(sheet.auto_filter)
+        if state is None:
+            raise _limit("sheet.no_filter", "La hoja no tiene filtro.")
+        return state
+
+    def _save_filter(self, sheet: WorkbookSheet, state: filtering.FilterState | None) -> list[dict[str, Any]]:
+        """Guarda el filtro de la hoja; la inversa es el que había (nada, si no cambió)."""
+        new = filtering.dump(state)
+        before = dict(sheet.auto_filter or {})
+        if new == before:
+            return []
+        sheet.auto_filter = new
+        return [{"type": "filter_restore", "sheet": str(sheet.id), "state": before or None}]
+
+    def _refilter(self, sheet: WorkbookSheet, state: filtering.FilterState) -> None:
+        """Vuelve a ver qué filas oculta el filtro; como Excel, antes lo alarga si hay datos nuevos justo debajo."""
+        state.range = filtering.extend_down(self.db, sheet, state.rect).to_list()
+        state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
+
+    def _op_filter(self, op: FilterSet) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        if op.range is None:
+            return self._save_filter(sheet, None)
+        rect = self._rect(sheet, op.range)
+        if rect.area == 1:
+            rect = sorting.current_region(self.db, sheet, rect)
+        elif rect.rows == 1:  # solo los títulos: el filtro baja hasta donde llegan los datos
+            region = sorting.current_region(self.db, sheet, rect)
+            rect = Rect(rect.r0, rect.c0, max(rect.r0, region.r1), rect.c1)
+        used = sorting.trim(self.db, sheet, rect)
+        if used is None:
+            raise _limit("sheet.filter_empty", "Selecciona una celda de un rango con datos para filtrar.")
+        if used.rows - 1 > filtering.MAX_LINES:
+            raise _limit(
+                "sheet.range_too_large", "El rango es demasiado grande para filtrar.", limit=filtering.MAX_LINES
+            )
+        return self._save_filter(sheet, filtering.FilterState(range=used.to_list()))
+
+    def _op_filter_column(self, op: FilterColumn) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        state = self._filter_of(sheet)
+        if not state.range[1] <= op.col <= state.range[3]:
+            raise _limit("sheet.filter_column", "Esa columna no está en el filtro.", col=op.col)
+        if op.criteria is None:
+            state.columns.pop(str(op.col), None)
+        else:
+            state.columns[str(op.col)] = op.criteria
+        self._refilter(sheet, state)
+        return self._save_filter(sheet, state)
+
+    def _op_filter_apply(self, op: FilterApply) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        state = self._filter_of(sheet)
+        if op.clear:
+            state.columns, state.hidden = {}, []
+        else:
+            self._refilter(sheet, state)
+        return self._save_filter(sheet, state)
+
+    def _op_filter_restore(self, op: FilterRestore) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        if op.state is not None and (op.state.range[2] >= sheet.row_count or op.state.range[3] >= sheet.col_count):
+            raise _limit("sheet.invalid_range", "El filtro queda fuera de la hoja.")
+        return self._save_filter(sheet, op.state)
+
     # ---- fórmulas: reescribir referencias y recalcular
 
     def recalculate(self) -> None:
@@ -1746,6 +1904,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "names"
     if types == {"page_setup"}:
         return "page"
+    if types <= FILTER_OPS:
+        return "filter"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):

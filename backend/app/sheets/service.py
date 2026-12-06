@@ -14,7 +14,7 @@ from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.lexer import Ref, is_formula, ref_text
 from app.sheets.calc.parser import Node, names_in, refs_in
-from app.sheets.ops import Applier, OpsIn, batch_kind
+from app.sheets.ops import FILTER_OPS, Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
 MAX_WORKBOOKS = 500  # por organización (incluye la papelera)
@@ -289,9 +289,10 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
         applier.apply(op)
     applier.recalculate()
     applier.check_limits()
-    if all(op.type in ("recalc", "replace", "sort", "permute") for op in body.ops) and not applier.changed:
-        # Recalcular sin que cambie ningún valor, reemplazar sin coincidencias u ordenar lo que ya estaba en orden
-        # no es una edición: no sube la revisión ni queda en el historial.
+    quiet = {"recalc", "replace", "sort", "permute", *FILTER_OPS}
+    if all(op.type in quiet for op in body.ops) and not applier.changed and not applier.inverse:
+        # Recalcular sin que cambie ningún valor, reemplazar sin coincidencias, ordenar lo que ya estaba en orden o
+        # filtrar sin que cambie el filtro no es una edición: no sube la revisión ni queda en el historial.
         db.flush()
         return {
             "revision": wb.revision,
