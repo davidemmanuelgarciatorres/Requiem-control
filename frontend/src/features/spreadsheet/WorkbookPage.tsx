@@ -14,13 +14,17 @@ import { availableHandlers, type CommandContext } from './commands';
 import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
 import { ExportDialog, ImportDialog } from './FileDialogs';
 import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPanel';
+import { FilterMenu } from './FilterMenu';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { NameManagerDialog } from './NameDialogs';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { SortDialog, SortWarningDialog } from './SortDialog';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
-import { a1, area, contains, key, parseRange, rectLabel, toList } from './model/a1';
+import { a1, area, colLetters, contains, key, parseRange, rectLabel, toList } from './model/a1';
+import {
+  filterApplyOp, filterColumnOp, filterCounts, filterOf, filteredOut, filterRect, filterToggleOp, isFiltering, type AutoFilter, type FilterValues,
+} from './model/filter';
 import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, selectionRef, visibleNames } from './model/names';
@@ -41,6 +45,7 @@ type DialogState =
   | { kind: 'functions'; family?: string }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
+  | { kind: 'filter'; sheet: string; col: number; name: string; values: FilterValues; anchor: { x: number; y: number } | null }
   | null;
 type SortMode = 'asc' | 'desc' | 'dialog';
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
@@ -129,6 +134,7 @@ function WorkbookPage({ id }: { id: string }) {
   const sheetId = sheet?.id ?? '';
   const rows = sheet?.row_count ?? 1;
   const cols = sheet?.col_count ?? 1;
+  const filter = filterOf(sheet);
   const selection = useMemo(() => {
     const raw = cur.sheet === sheetId ? cur.sel : saved[sheetId] ?? single({ r: 0, c: 0 });
     // La selección nunca queda fuera de la hoja (por ejemplo, después de eliminar filas).
@@ -237,8 +243,10 @@ function WorkbookPage({ id }: { id: string }) {
   const applyStyle = useCallback(
     (patch: StylePatch) => {
       if (!sheet || readOnly) return;
-      const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc));
-      void send([{ type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch }], 'edit', cells && { sheet: sheet.id, cells });
+      // Como Excel: con el filtro ocultando filas, el formato solo cambia lo que se ve.
+      const f = filterOf(sheet);
+      const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(f, x.r));
+      void send([{ type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch, visible: true }], 'edit', cells && { sheet: sheet.id, cells });
     },
     [sheet, readOnly, rect, cellOf, send],
   );
@@ -247,7 +255,7 @@ function WorkbookPage({ id }: { id: string }) {
     if (!sheet || readOnly) return;
     const r = rect;
     const ops: Op[] = [];
-    const style = (rr: Rect, patch: StylePatch) => ops.push({ type: 'style', sheet: sheet.id, ranges: [toList(rr)], patch });
+    const style = (rr: Rect, patch: StylePatch) => ops.push({ type: 'style', sheet: sheet.id, ranges: [toList(rr)], patch, visible: true });
     if (kind === 'all') style(r, { bt: BORDER, bb: BORDER, bl: BORDER, br: BORDER });
     else if (kind === 'none') style(r, { bt: null, bb: null, bl: null, br: null });
     else if (kind === 'top') style({ ...r, r1: r.r0 }, { bt: BORDER });
@@ -575,6 +583,54 @@ function WorkbookPage({ id }: { id: string }) {
     }
   };
 
+  // ---- filtro (Datos → Filtrar; como Excel, uno por hoja)
+
+  /** Título de una columna del filtro (o «Columna B» si está vacío). */
+  const filterName = (f: AutoFilter, col: number) => {
+    const cell = getCell(f.range[0], col);
+    const text = cell?.v && wb ? formatValue(cell.v, cell.s?.nf, wb.settings) : cell?.i ?? '';
+    return text.trim() || `${s.sortDialog.column} ${colLetters(col)}`;
+  };
+  /** Abre la ventana de filtro de una columna junto a su botón (antes trae sus valores del servidor). */
+  const openFilterMenu = async (col: number, box: DOMRect) => {
+    if (!sheet || readOnly) return;
+    const f = filterOf(sheet);
+    if (!f) return;
+    if (editing) commit('none');
+    const sh = sheet.id;
+    try {
+      const values = await sheetsApi.filterValues(id, sh, col);
+      const w = 360;
+      // Debajo del título de la columna y alineada a su borde izquierdo (sin salirse de la pantalla).
+      const anchor = { x: clamp(box.left, 16, Math.max(16, window.innerWidth - w - 16)), y: clamp(box.bottom + 2, 16, Math.max(16, window.innerHeight - 460)) };
+      setDialog({ kind: 'filter', sheet: sh, col, name: filterName(f, col), values, anchor });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  /** Filtrar (activar o quitar), Borrar (los criterios) y Volver a aplicar. */
+  const filterCommand = (action: 'toggle' | 'clear' | 'reapply') => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    const f = filterOf(sheet);
+    if (action !== 'toggle' && !f) return notify(s.filterMenu.noFilter);
+    const op = action === 'toggle' ? filterToggleOp(sh, f ? null : rect) : filterApplyOp(sh, action === 'clear');
+    wbs.sendChecked([op]).then((res) => {
+      const now = filterOf(res.sheets.find((x) => x.id === sh));
+      if (action === 'clear') notify(s.filterMenu.cleared);
+      else if (action === 'reapply') notify(now ? interpolate(s.filterMenu.reapplied, filterCounts(now)) : s.filterMenu.noFilter);
+      else notify(now ? interpolate(s.filterMenu.on, { ref: rectLabel(filterRect(now), rows, cols) }) : s.filterMenu.off);
+    }, fail);
+  };
+  const filterSort = async (sheetTo: string, f: AutoFilter, col: number, descending: boolean) => {
+    const spec: SortSpec = {
+      range: filterRect(f), header: true, orientation: 'rows', caseSensitive: false,
+      levels: [{ index: col, by: 'values', descending, color: null, order: null }],
+    };
+    const res = await wbs.sendChecked([sortOp(sheetTo, spec)]);
+    notify(sortedText(res, spec));
+  };
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -611,12 +667,13 @@ function WorkbookPage({ id }: { id: string }) {
     errorCheck: () => setDialog({ kind: 'errors' }),
     findReplace: openFind,
     sort: (mode) => void sort(mode),
+    filter: filterCommand,
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
     t: {
       goToPrompt: s.goToPrompt, rowHeightPrompt: s.rowHeightPrompt, colWidthPrompt: s.colWidthPrompt, invalidRef: s.invalidRef,
-      printAreaSet: s.printAreaSet, pageBreakAdded: s.pageBreakAdded, pageBreakHint: s.pageBreakHint,
+      printAreaSet: s.printAreaSet, pageBreakAdded: s.pageBreakAdded, pageBreakHint: s.pageBreakHint, tooManyBands: s.tooManyBands,
     },
   } : null;
 
@@ -695,6 +752,10 @@ function WorkbookPage({ id }: { id: string }) {
       handlers.redo?.();
       return true;
     }
+    if (ctrl && e.shiftKey && !e.altKey && k === 'l') {
+      handlers.filter?.();
+      return true;
+    }
     const cmd = ctrl && !e.shiftKey && !e.altKey ? shortcuts[k] : undefined;
     if (cmd) {
       handlers[cmd]?.();
@@ -711,7 +772,7 @@ function WorkbookPage({ id }: { id: string }) {
     const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
     if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
     else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
-    else ids.push('insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort');
+    else ids.push('insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort', 'filter');
     const labels = s.cmd as Record<string, string>;
     return ids.map((x) => (x === 'sep' ? 'sep' : { id: x, label: labels[x] ?? x, disabled: readOnly && !READ_ONLY_OK.has(x) }));
   };
@@ -745,12 +806,16 @@ function WorkbookPage({ id }: { id: string }) {
         max = Math.max(max, cell.v.v);
       }
     };
+    // Como Excel, las filas que oculta el filtro no cuentan.
     const m = loadedCells(sheetId);
     if (area(rect) <= m.size) {
-      for (let r = rect.r0; r <= rect.r1; r++) for (let c = rect.c0; c <= rect.c1; c++) visit(m.get(key(r, c)));
-    } else for (const cell of m.values()) if (contains(rect, cell.r, cell.c)) visit(cell);
+      for (let r = rect.r0; r <= rect.r1; r++) {
+        if (filteredOut(filter, r)) continue;
+        for (let c = rect.c0; c <= rect.c1; c++) visit(m.get(key(r, c)));
+      }
+    } else for (const cell of m.values()) if (contains(rect, cell.r, cell.c) && !filteredOut(filter, cell.r)) visit(cell);
     return { count, nums, sum, avg: nums ? sum / nums : 0, min: nums ? min : 0, max: nums ? max : 0 };
-  }, [sheetId, rect, version, isLoaded, loadedCells]);
+  }, [sheetId, rect, version, isLoaded, loadedCells, filter]);
 
   const labels = useMemo(
     () => ({
@@ -852,10 +917,16 @@ function WorkbookPage({ id }: { id: string }) {
           onAutoFit={(axis, index) => void autoFit(axis, index)} onContextMenu={(x, y, kind) => setMenu({ x, y, target: kind })}
           onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
           readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
-          showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines} />
+          showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines}
+          filter={filter ? {
+            rect: filterRect(filter), active: new Set(Object.keys(filter.columns).map(Number)), filtering: isFiltering(filter), readOnly,
+            label: (c, on) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(filter, c) }),
+          } : null}
+          onFilterMenu={(c, box) => void openFilterMenu(c, box)} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
-      <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null} />
+      <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
+        filter={isFiltering(filter) && filter ? interpolate(s.filterMenu.records, filterCounts(filter)) : null} />
       {toast && (
         <div className="rc-sheet-toast" role="status">
           <span>{toast}</span>
@@ -918,6 +989,17 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'trace' && (
         <TraceDialog workbookId={id} sheetId={sheet.id} r={target.r} c={target.c} onGo={goToRange} onClose={closeDialog} />
+      )}
+      {dialog?.kind === 'filter' && filter && dialog.sheet === sheet.id && (
+        <FilterMenu name={dialog.name} values={dialog.values} criteria={filter.columns[String(dialog.col)]} dmy={wb.settings.dmy} anchor={dialog.anchor}
+          describeError={errorText} onClose={closeDialog}
+          apply={async (criteria) => {
+            await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, criteria)]);
+          }}
+          clear={async () => {
+            await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, null)]);
+          }}
+          sort={(descending) => filterSort(dialog.sheet, filter, dialog.col, descending)} />
       )}
       {dialog?.kind === 'sortWarning' && (
         <SortWarningDialog onChoose={(expand) => void chooseSortRange(dialog, expand)} onClose={closeDialog} />

@@ -446,7 +446,11 @@ export function SheetTabs({ sheets, activeId, readOnly, onSelect, onAdd, onActio
 
 export type Stats = { count: number; nums: number; sum: number; avg: number; min: number; max: number };
 
-export function StatusBar({ stats, save, zoom, mode }: { stats: Stats | null; save: ReactNode; zoom: number; mode?: string | null }) {
+export function StatusBar({ stats, save, zoom, mode, filter }: {
+  stats: Stats | null; save: ReactNode; zoom: number; mode?: string | null;
+  /** Mientras el filtro oculta filas: «X de Y registros». */
+  filter?: string | null;
+}) {
   const { t, lang } = usePreferences();
   const s = t.sheets;
   const fmt = (n: number) => new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'es-MX', { maximumFractionDigits: 6 }).format(n);
@@ -454,6 +458,7 @@ export function StatusBar({ stats, save, zoom, mode }: { stats: Stats | null; sa
     <div className="rc-sheet-status" role="group" aria-label={s.statusBar}>
       <span className="rc-sheet-status__save" role="status">{save}</span>
       {mode && <span className="rc-sheet-status__mode">{mode}</span>}
+      {filter && <span className="rc-sheet-status__filter">{filter}</span>}
       {stats && stats.count > 0 && (
         <span className="rc-sheet-status__stats">
           {stats.nums > 0 && <>{s.sum}: <b>{fmt(stats.sum)}</b> · {s.avg}: <b>{fmt(stats.avg)}</b> · {s.min}: <b>{fmt(stats.min)}</b> · {s.max}: <b>{fmt(stats.max)}</b> · </>}
@@ -465,7 +470,11 @@ export function StatusBar({ stats, save, zoom, mode }: { stats: Stats | null; sa
   );
 }
 
-export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, footer, wide, anchor }: {
+  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean;
+  /** Se abre junto a un botón (como menú desplegable) en lugar de en el centro; en el teléfono, como hoja inferior. */
+  anchor?: { x: number; y: number } | null;
+}) {
   const { t } = usePreferences();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -495,8 +504,9 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
     }
   };
   return (
-    <div className="rc-sheet-modal" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className={`rc-sheet-modal__box rc-glass rc-glass--strong${wide ? ' rc-sheet-modal__box--wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onKeyDown={trap}>
+    <div className={`rc-sheet-modal${anchor ? ' rc-sheet-modal--anchored' : ''}`} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} className={`rc-sheet-modal__box rc-glass rc-glass--strong${wide ? ' rc-sheet-modal__box--wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onKeyDown={trap}
+        style={anchor ? { ['--pop-x' as string]: `${anchor.x}px`, ['--pop-y' as string]: `${anchor.y}px` } : undefined}>
         <div className="rc-sheet-modal__head">
           <h2 className="rc-card__title">{title}</h2>
           <button type="button" className="rc-sheet-tool" aria-label={t.sheets.close} onClick={onClose}><X size={16} /></button>

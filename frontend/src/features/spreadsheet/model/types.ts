@@ -1,3 +1,4 @@
+import type { AutoFilter } from './filter';
 import type { PageSetup } from './print';
 
 /** Tipos de REQUIEM Spreadsheet (coinciden con la API /api/workbooks). Filas y columnas empiezan en 0. */
@@ -23,6 +24,8 @@ export type SheetMeta = {
   hidden_rows: [number, number][]; hidden_cols: [number, number][]; merges: [number, number, number, number][];
   /** Diseño de página (solo lo distinto a lo predeterminado; ver model/print.ts). */
   page_setup?: Partial<PageSetup>;
+  /** Filtro de la hoja (Datos → Filtrar); vacío si no tiene. Ver model/filter.ts. */
+  auto_filter?: Partial<AutoFilter>;
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */

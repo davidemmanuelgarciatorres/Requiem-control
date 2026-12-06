@@ -1,4 +1,4 @@
-import { isHidden } from './model/a1';
+import { hiddenRowsOf, mergeSpans } from './model/filter';
 import type { SheetMeta } from './model/types';
 
 export const DEFAULT_COL_WIDTH = 100;
@@ -18,10 +18,15 @@ export class Axis {
     readonly zoom: number,
   ) {
     this.starts = new Float64Array(count + 1);
+    // Los tramos ocultos en orden: se recorren junto con las filas (un filtro puede ocultar miles de tramos).
+    const spans = mergeSpans(hidden);
+    let k = 0;
     let acc = 0;
     for (let i = 0; i < count; i++) {
       this.starts[i] = acc;
-      acc += isHidden(hidden, i) ? 0 : Math.round((sizes[String(i)] ?? fallback) * zoom);
+      while (k < spans.length && spans[k]![1] < i) k++;
+      const off = k < spans.length && spans[k]![0] <= i;
+      acc += off ? 0 : Math.round((sizes[String(i)] ?? fallback) * zoom);
     }
     this.starts[count] = acc;
   }
@@ -60,7 +65,7 @@ export class Axis {
 
 export function axes(sheet: SheetMeta, zoom: number) {
   return {
-    rows: new Axis(sheet.row_count, sheet.row_heights, sheet.hidden_rows, DEFAULT_ROW_HEIGHT, zoom),
+    rows: new Axis(sheet.row_count, sheet.row_heights, hiddenRowsOf(sheet), DEFAULT_ROW_HEIGHT, zoom),
     cols: new Axis(sheet.col_count, sheet.col_widths, sheet.hidden_cols, DEFAULT_COL_WIDTH, zoom),
   };
 }

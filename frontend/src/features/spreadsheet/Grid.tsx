@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { ChevronDown, Funnel } from 'lucide-react';
 import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
 import { autoTextColor } from './model/color';
@@ -47,6 +48,10 @@ type Props = {
   lang?: 'es' | 'en';
   /** Vista de saltos de página: el área que se imprime y dónde empieza cada página (los manuales, línea continua). */
   pageLines?: { area: Rect; rows: number[]; cols: number[]; manualRows: number[]; manualCols: number[] } | null;
+  /** Filtro de la hoja: un botón en cada título (abre la ventana de su columna; Alt+↓ desde el título) y los números de
+   * fila en color mientras filtra. Quien solo puede ver, ve cuáles columnas filtran pero no las cambia. */
+  filter?: { rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string } | null;
+  onFilterMenu?: (col: number, anchor: DOMRect) => void;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -163,6 +168,27 @@ export function Grid(p: Props) {
   /** Zona de la hoja: inmovilizada arriba/izquierda o la principal (cada celda tiene su id solo en la suya). */
   const regionOf = (r: number, c: number) => `${r < fr ? 't' : 'b'}${c < fc ? 'l' : 'r'}`;
 
+  const filterButton = (c: number): ReactNode => {
+    const f = p.filter!;
+    const on = f.active.has(c);
+    const Icon = on ? Funnel : ChevronDown;
+    const label = f.label(c, on);
+    if (f.readOnly) {
+      return <span className={`rc-cell__filter is-static${on ? ' is-active' : ''}`} role="img" aria-label={label} title={label}><Icon size={11} aria-hidden="true" /></span>;
+    }
+    return (
+      <button type="button" className={`rc-cell__filter${on ? ' is-active' : ''}`} tabIndex={-1} aria-haspopup="dialog" aria-label={label} title={label}
+        onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          // La ventana se alinea con el título de la columna (la celda que tiene el botón), como Excel.
+          p.onFilterMenu?.(c, (e.currentTarget.parentElement ?? e.currentTarget).getBoundingClientRect());
+        }}>
+        <Icon size={11} aria-hidden="true" />
+      </button>
+    );
+  };
+
   function renderCell(r: number, c: number, ox: number, oy: number, withId = true): ReactNode {
     const k = key(r, c);
     if (merges.covered.has(k)) return null;
@@ -180,8 +206,10 @@ export function Grid(p: Props) {
     const text = asFormula || pending ? (cell?.i ?? '') : cell?.v ? formatValue(cell.v, cell.s?.nf, settings) : cell?.i ?? '';
     const isNumber = !asFormula && (cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i)));
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
+    const f = p.filter;
+    const filterHead = !!f && r === f.rect.r0 && c >= f.rect.c0 && c <= f.rect.c1;
     let spill = 0;
-    if (text && !cell?.s?.wr && !isNumber && !merge && (cell?.s?.ha ?? 'left') === 'left') {
+    if (text && !filterHead && !cell?.s?.wr && !isNumber && !merge && (cell?.s?.ha ?? 'left') === 'left') {
       for (let cc = c + 1; cc <= Math.min(sheet.col_count - 1, c + 12); cc++) {
         const n = p.getCell(r, cc);
         if (n?.i || merges.covered.has(key(r, cc)) || merges.anchors.has(key(r, cc))) break;
@@ -195,9 +223,10 @@ export function Grid(p: Props) {
     };
     return (
       <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
-        aria-selected={contains(sel, r, c)} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}`}
+        aria-selected={contains(sel, r, c)} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}`}
         style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
         {text && <span className="rc-cell__text" style={spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined}>{text}</span>}
+        {filterHead && filterButton(c)}
       </div>
     );
   }
@@ -421,6 +450,14 @@ export function Grid(p: Props) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (p.editing) return;
+    const f = p.filter;
+    if (e.altKey && e.key === 'ArrowDown' && f && !f.readOnly && active.r === f.rect.r0 && active.c >= f.rect.c0 && active.c <= f.rect.c1) {
+      // Como Excel: Alt+↓ en un título abre la ventana de filtro de esa columna.
+      e.preventDefault();
+      const head = document.getElementById(`cell-${sheet.id}-${key(active.r, active.c)}`);
+      p.onFilterMenu?.(active.c, (head ?? bodyRef.current!).getBoundingClientRect());
+      return;
+    }
     if (p.onKeyCommand(e)) {
       e.preventDefault();
       return;
@@ -557,14 +594,17 @@ export function Grid(p: Props) {
     }
     return out;
   };
+  // Mientras el filtro oculta filas, los números de las que se ven van en color (como en Excel).
+  const filtering = p.filter?.filtering ? p.filter.rect : null;
   const rowHeaders = (from: number, to: number, oy: number) => {
     const out: ReactNode[] = [];
     for (let r = from; r <= to; r++) {
       const h = rows.size(r);
       if (!h) continue;
       const on = r >= sel.r0 && r <= sel.r1;
+      const shown = !!filtering && r > filtering.r0 && r <= filtering.r1;
       out.push(
-        <div key={r} className={`rc-head rc-head--row${on ? ' is-on' : ''}`} style={{ top: rows.start(r) - oy, height: h, width: hw }}>
+        <div key={r} className={`rc-head rc-head--row${on ? ' is-on' : ''}${shown ? ' is-filtered' : ''}`} style={{ top: rows.start(r) - oy, height: h, width: hw }}>
           {r + 1}
           <span className="rc-head__resize rc-head__resize--row" data-resize={r} aria-hidden="true" />
         </div>,

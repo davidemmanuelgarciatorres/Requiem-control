@@ -6,6 +6,7 @@
  */
 import { colLetters, colIndex } from './a1';
 import type { Rect, SheetMeta } from './types';
+import { hiddenRowsOf, inSpans } from './filter';
 
 export type Paper = 'letter' | 'legal' | 'tabloid' | 'a3' | 'a4' | 'a5';
 export type HeaderFooter = { left: string; center: string; right: string };
@@ -142,12 +143,14 @@ function range0(a: number, b: number): number[] {
   return Array.from({ length: b - a + 1 }, (_, i) => a + i);
 }
 
-/** Ancho y alto (px a 100 %) de cada columna y fila de la hoja, con las ocultas en 0. */
+/** Ancho y alto (px a 100 %) de cada columna y fila de la hoja, con las ocultas en 0 (también las que oculta el
+ * filtro: como en Excel, no se imprimen). */
 export function sizesOf(sheet: SheetMeta, defaults: { col: number; row: number }) {
   const hidden = (spans: [number, number][], i: number) => spans.some(([a, b]) => i >= a && i <= b);
+  const rows = hiddenRowsOf(sheet);
   return {
     width: (c: number) => (hidden(sheet.hidden_cols, c) ? 0 : sheet.col_widths[String(c)] ?? defaults.col),
-    height: (r: number) => (hidden(sheet.hidden_rows, r) ? 0 : sheet.row_heights[String(r)] ?? defaults.row),
+    height: (r: number) => (inSpans(rows, r) ? 0 : sheet.row_heights[String(r)] ?? defaults.row),
   };
 }
 

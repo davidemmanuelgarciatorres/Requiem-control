@@ -1,6 +1,7 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
 import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
+import type { FilterValues } from './model/filter';
 import type { SortRegion } from './model/sort';
 import type {
   Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
@@ -32,6 +33,8 @@ export const sheetsApi = {
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>
     api<SortRegion>(`${base}/${id}/sheets/${sheet}/region?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}&expand=${expand}`),
+  /** La lista del botón de una columna del filtro (valores, vacías, tipo de dato y colores). */
+  filterValues: (id: string, sheet: string, col: number) => api<FilterValues>(`${base}/${id}/sheets/${sheet}/filter/values?col=${col}`),
   importFile: (file: File) => uploadFile<ImportResult>(`${base}/import`, file),
   importInto: (id: string, file: File, place: ImportPlace, baseRevision: number) =>
     uploadFile<ImportIntoResult>(`${base}/${id}/import`, file, {

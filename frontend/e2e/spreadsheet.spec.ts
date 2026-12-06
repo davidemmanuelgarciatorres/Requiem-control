@@ -753,6 +753,101 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('filter: buttons on the header row, by values and by condition, counts, visible-only delete, sort from the button and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const columns = [
+      ['Producto', 'Pinza', 'Clavos', 'Martillo', 'Ñandú'],
+      ['Categoría', 'Herramienta', 'Ferretería', 'Herramienta', 'Juguete'],
+      ['Precio', '12', '3', '25', '7'],
+    ];
+    for (const [j, values] of columns.entries()) {
+      await goTo(page, `${'ABC'[j]}1`);
+      for (const v of values) {
+        await page.keyboard.type(v);
+        await page.keyboard.press('Enter');
+      }
+    }
+    await expect(cell(page, 'C5')).toHaveText('7');
+    const dataMenu = async (item: string | RegExp) => {
+      await menu(page, 'Datos').click();
+      await page.getByRole('menuitem', { name: item, exact: typeof item === 'string' }).click();
+    };
+    const toast = (text: string) => page.getByRole('status').filter({ hasText: text });
+    const records = page.locator('.rc-sheet-status__filter');
+
+    // Datos → Filtrar con una celda: el filtro toma todo el bloque y la fila 1 recibe un botón por columna.
+    await goTo(page, 'B3');
+    await dataMenu(/^Filtrar Ctrl\+Shift\+L$/);
+    await expect(toast('Filtro activado en A1:C5.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Filtro de «/ })).toHaveCount(3);
+    await expect(records).toHaveCount(0);
+
+    // Por valores: sin «Herramienta».
+    await page.getByRole('button', { name: 'Filtro de «Categoría»' }).click();
+    let filter = page.getByRole('dialog', { name: 'Filtro de «Categoría»' });
+    await expect(filter.getByRole('checkbox', { name: /Ferretería/ })).toBeChecked();
+    await filter.getByRole('checkbox', { name: /Herramienta/ }).uncheck();
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await filter.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(filter).toHaveCount(0);
+    await expect(cell(page, 'A2')).toHaveCount(0); // Pinza (Herramienta) queda oculta
+    await expect(cell(page, 'A4')).toHaveCount(0);
+    await expect(cell(page, 'A3')).toHaveText('Clavos');
+    await expect(cell(page, 'A5')).toHaveText('Ñandú');
+    await expect(records).toHaveText('2 de 4 registros');
+    await expect(page.getByRole('button', { name: 'Filtro de «Categoría» (filtrando)' })).toBeVisible();
+
+    // Por condición en los precios: mayor que 5.
+    await page.getByRole('button', { name: 'Filtro de «Precio»' }).click();
+    filter = page.getByRole('dialog', { name: 'Filtro de «Precio»' });
+    await filter.getByRole('tab', { name: 'Por condición' }).click();
+    await filter.getByLabel('Condición', { exact: true }).selectOption({ label: 'Mayor que' });
+    await filter.getByLabel('Valor', { exact: true }).fill('5');
+    await filter.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(filter).toHaveCount(0);
+    await expect(cell(page, 'A3')).toHaveCount(0);
+    await expect(cell(page, 'A5')).toHaveText('Ñandú');
+    await expect(records).toHaveText('1 de 4 registros');
+
+    // Borrar contenido con filas ocultas por el filtro solo borra lo que se ve (como Excel).
+    await goTo(page, 'A2:C5');
+    await page.keyboard.press('Delete');
+    await expect(cell(page, 'A5')).toHaveText('');
+    await dataMenu('Borrar filtro');
+    await expect(toast('Se borraron los criterios del filtro.')).toBeVisible();
+    await expect(records).toHaveCount(0);
+    await expect(cell(page, 'A2')).toHaveText('Pinza');
+    await expect(cell(page, 'A3')).toHaveText('Clavos');
+    await expect(cell(page, 'A4')).toHaveText('Martillo');
+    await expect(cell(page, 'C4')).toHaveText('25');
+
+    // Ordenar desde el botón de la columna: el rango del filtro, sin los títulos (las vacías al final).
+    await page.getByRole('button', { name: 'Filtro de «Producto»' }).click();
+    filter = page.getByRole('dialog', { name: 'Filtro de «Producto»' });
+    await filter.getByRole('button', { name: 'Ordenar de A a Z' }).click();
+    await expect(filter).toHaveCount(0);
+    await expect(cell(page, 'A2')).toHaveText('Clavos');
+    await expect(cell(page, 'A4')).toHaveText('Pinza');
+    await expect(cell(page, 'A5')).toHaveText('');
+    await expect(cell(page, 'A1')).toHaveText('Producto');
+
+    // El filtro se guarda con el libro; Datos → Filtrar otra vez lo quita.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Filtro de «Producto»' })).toBeVisible();
+    await goTo(page, 'A1');
+    await dataMenu(/^Filtrar Ctrl\+Shift\+L$/);
+    await expect(toast('Se quitó el filtro.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Filtro de «/ })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

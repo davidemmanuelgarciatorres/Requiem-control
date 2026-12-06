@@ -378,6 +378,112 @@ describe('workbook page', () => {
     expect(ops[2]!.ops).toEqual([sortOf([0, 0, 3, 0], [{ index: 0, by: 'values', descending: true }])]);
   });
 
+  it('Filtrar: Ctrl+Mayús+L pone los botones, filtra por valores y por condición, cuenta los registros y se quita', async () => {
+    const ops: { kind: string; ops: unknown[] }[] = [];
+    const lists: string[] = [];
+    const text = (r: number, c: number, v: string) => ({ r, c, i: v, v: { t: 's' as const, v }, s: null });
+    const num = (r: number, c: number, v: number) => ({ r, c, i: String(v), v: { t: 'n' as const, v }, s: null });
+    const range: [number, number, number, number] = [0, 0, 3, 1];
+    // Lo que el servidor devuelve después de cada lote: el filtro de la hoja va en `sheets`.
+    const states: SheetMeta['auto_filter'][] = [
+      { range, columns: {}, hidden: [] },
+      { range, columns: { 0: { kind: 'values', items: ['Martillo', 'Pinza'], blanks: true } }, hidden: [[2, 2]] },
+      { range, columns: { 0: { kind: 'values', items: ['Martillo', 'Pinza'], blanks: true }, 1: { kind: 'custom', rules: [{ op: 'gt', value: '20' }], any: false } }, hidden: [[1, 2]] },
+      { range, columns: {}, hidden: [] },
+      {},
+    ];
+    const list = (col: number, body: unknown) => ({
+      [`GET /api/workbooks/wb-1/sheets/s-1/filter/values?col=${col}`]: () => {
+        lists.push(String(col));
+        return { status: 200, body };
+      },
+    });
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, {
+        revision: 0, used: [3, 1], truncated: false,
+        cells: [text(0, 0, 'Producto'), text(0, 1, 'Precio'), text(1, 0, 'Pinza'), num(1, 1, 12), text(2, 0, 'Clavos'), num(2, 1, 3), text(3, 0, 'Martillo'), num(3, 1, 25)],
+      }),
+      ...list(0, {
+        revision: 1, items: [{ text: 'Clavos', count: 1 }, { text: 'Martillo', count: 1 }, { text: 'Pinza', count: 1 }], blanks: 0, kind: 'text',
+        colors: { fill: [], font: [] }, truncated: false, rows: 3,
+      }),
+      ...list(1, { revision: 2, items: [{ text: '12', count: 1 }, { text: '25', count: 1 }], blanks: 0, kind: 'number', colors: { fill: [], font: [] }, truncated: false, rows: 2 }),
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        ops.push(body as { kind: string; ops: unknown[] });
+        const n = ops.length;
+        const res: OpsResult = {
+          revision: n, op_id: n, stale: false, new_sheet: null, refetch: [], names: [], cells: [],
+          sheets: [{ ...SHEET, auto_filter: states[n - 1] }], inverse: [{ type: 'filter_restore', sheet: 's-1', state: null }],
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    expect(await screen.findByText('Clavos')).toBeInTheDocument();
+    const grid = screen.getByRole('grid', { name: 'Cuadrícula de la hoja' });
+    const status = () => document.querySelector('.rc-sheet-status__filter');
+
+    // 1) Ctrl+Mayús+L con A1: el servidor toma el bloque de datos y la fila 1 recibe los botones.
+    grid.focus();
+    await user.keyboard('{Control>}{Shift>}L{/Shift}{/Control}');
+    expect(await screen.findByText('Filtro activado en A1:B4.')).toBeInTheDocument();
+    // (el servidor clasifica el lote como «filter» para el historial)
+    expect(ops[0]).toEqual({ base_revision: 0, kind: 'edit', ops: [{ type: 'filter', sheet: 's-1', range: [0, 0, 0, 0] }] });
+    expect(screen.getByRole('button', { name: 'Filtro de «Precio»' })).toBeInTheDocument();
+    expect(status()).toBeNull(); // todavía no oculta nada
+
+    // 2) Por valores: sin «Clavos».
+    await user.click(screen.getByRole('button', { name: 'Filtro de «Producto»' }));
+    let menu = await screen.findByRole('dialog', { name: 'Filtro de «Producto»' });
+    expect(lists).toEqual(['0']);
+    expect(within(menu).getByRole('tab', { name: 'Por valores' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(menu).getByRole('button', { name: 'Ordenar de A a Z' })).toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'Borrar filtro de «Producto»' })).toBeDisabled();
+    await user.click(within(menu).getByRole('checkbox', { name: /Clavos/ }));
+    expect(within(menu).getByRole('checkbox', { name: '(Seleccionar todo)' })).toHaveProperty('indeterminate', true);
+    await user.click(within(menu).getByRole('button', { name: 'Aceptar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(ops[1]!.ops).toEqual([{ type: 'filter_column', sheet: 's-1', col: 0, criteria: { kind: 'values', items: ['Martillo', 'Pinza'], blanks: true } }]);
+    await waitFor(() => expect(screen.queryByText('Clavos')).not.toBeInTheDocument());
+    expect(screen.getByText('Pinza')).toBeInTheDocument();
+    expect(status()).toHaveTextContent('2 de 3 registros');
+    expect(screen.getByRole('button', { name: 'Filtro de «Producto» (filtrando)' })).toBeInTheDocument();
+
+    // 3) Por condición en la columna de números: «Mayor que 20»; marcar todo sin elegir nada avisa en vez de enviar.
+    await user.click(screen.getByRole('button', { name: 'Filtro de «Precio»' }));
+    menu = await screen.findByRole('dialog', { name: 'Filtro de «Precio»' });
+    expect(within(menu).getByRole('button', { name: 'Ordenar de menor a mayor' })).toBeInTheDocument();
+    await user.click(within(menu).getByRole('checkbox', { name: '(Seleccionar todo)' }));
+    await user.click(within(menu).getByRole('button', { name: 'Aceptar' }));
+    expect(within(menu).getByRole('alert')).toHaveTextContent('Marca al menos un valor.');
+    await user.click(within(menu).getByRole('tab', { name: 'Por condición' }));
+    await user.selectOptions(within(menu).getByRole('combobox', { name: 'Condición' }), 'Mayor que');
+    await user.click(within(menu).getByRole('button', { name: 'Aceptar' }));
+    expect(within(menu).getByRole('alert')).toHaveTextContent('Escribe el valor de la condición.');
+    await user.type(within(menu).getByRole('textbox', { name: 'Valor' }), '20');
+    await user.click(within(menu).getByRole('button', { name: 'Aceptar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(ops[2]!.ops).toEqual([{ type: 'filter_column', sheet: 's-1', col: 1, criteria: { kind: 'custom', rules: [{ op: 'gt', value: '20' }], any: false } }]);
+    await waitFor(() => expect(screen.queryByText('Pinza')).not.toBeInTheDocument());
+    expect(screen.getByText('Martillo')).toBeInTheDocument();
+    expect(status()).toHaveTextContent('1 de 3 registros');
+
+    // 4) Datos → Borrar filtro deja los botones y vuelve a mostrar todo; Ctrl+Mayús+L lo quita.
+    await user.click(screen.getByRole('button', { name: 'Datos' }));
+    await user.click(within(screen.getByRole('menu', { name: 'Datos' })).getByRole('menuitem', { name: 'Borrar filtro' }));
+    expect(await screen.findByText('Se borraron los criterios del filtro.')).toBeInTheDocument();
+    expect(ops[3]!.ops).toEqual([{ type: 'filter_apply', sheet: 's-1', clear: true }]);
+    expect(await screen.findByText('Clavos')).toBeInTheDocument();
+    expect(status()).toBeNull();
+    grid.focus();
+    await user.keyboard('{Control>}{Shift>}L{/Shift}{/Control}');
+    expect(await screen.findByText('Se quitó el filtro.')).toBeInTheDocument();
+    expect(ops[4]!.ops).toEqual([{ type: 'filter', sheet: 's-1', range: null }]);
+    expect(screen.queryByRole('button', { name: /^Filtro de/ })).not.toBeInTheDocument();
+  });
+
   it('viewers can read but not edit', async () => {
     mockSignedIn(
       { 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) },

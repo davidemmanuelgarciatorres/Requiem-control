@@ -1,5 +1,6 @@
 import { interpolate } from '../../lib/format';
 import { a1, rectLabel, toList } from './model/a1';
+import { filterOf, visibleBands } from './model/filter';
 import { changeDecimals } from './model/numfmt';
 import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
@@ -47,9 +48,17 @@ export type CommandContext = {
   findReplace: (mode: 'find' | 'replace') => void;
   /** Ordenar de A a Z, de Z a A (por la columna de la celda activa) o el diálogo «Ordenar». */
   sort: (mode: 'asc' | 'desc' | 'dialog') => void;
+  /** Datos → Filtrar (activar o quitar), Borrar (los criterios) y Volver a aplicar. */
+  filter: (action: 'toggle' | 'clear' | 'reapply') => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
-  t: { goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string };
+  t: {
+    goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
+    tooManyBands: string;
+  };
 };
+
+/** Tramos de filas visibles que se eliminan de una vez (cada uno es una operación del lote). */
+const MAX_BANDS = 150;
 
 const sizePrompt = (ctx: CommandContext, axis: 'row' | 'col') => {
   const { sheet, rect } = ctx;
@@ -164,7 +173,12 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     insertRowBelow: () => send({ type: 'insert_rows', sheet: s, at: rect.r1 + 1, count: newRows }),
     insertColLeft: () => send({ type: 'insert_cols', sheet: s, at: rect.c0, count: newCols }),
     insertColRight: () => send({ type: 'insert_cols', sheet: s, at: rect.c1 + 1, count: newCols }),
-    deleteRows: () => send({ type: 'delete_rows', sheet: s, at: rect.r0, count: rows }),
+    deleteRows: () => {
+      // Como Excel: con el filtro ocultando filas solo se eliminan las que se ven (de abajo hacia arriba).
+      const bands = visibleBands(rect.r0, rect.r1, filterOf(sheet)).reverse();
+      if (bands.length > MAX_BANDS) return ctx.notify(ctx.t.tooManyBands);
+      if (bands.length) send(...bands.map(([a, b]) => ({ type: 'delete_rows', sheet: s, at: a, count: b - a + 1 })));
+    },
     deleteCols: () => send({ type: 'delete_cols', sheet: s, at: rect.c0, count: cols }),
     rowHeight: () => sizePrompt(ctx, 'row'),
     colWidth: () => sizePrompt(ctx, 'col'),
@@ -172,9 +186,10 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     unhideRows: () => send({ type: 'unhide', sheet: s, axis: 'row', start: Math.max(0, rect.r0 - 1), end: rect.r1 + 1 }),
     hideCols: () => send({ type: 'hide', sheet: s, axis: 'col', start: rect.c0, end: rect.c1 }),
     unhideCols: () => send({ type: 'unhide', sheet: s, axis: 'col', start: Math.max(0, rect.c0 - 1), end: rect.c1 + 1 }),
-    clearAll: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'all' }),
-    clearContents: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'contents' }),
-    clearFormats: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'formats' }),
+    // `visible`: como Excel, las filas que oculta el filtro no se borran.
+    clearAll: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'all', visible: true }),
+    clearContents: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'contents', visible: true }),
+    clearFormats: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'formats', visible: true }),
     fillDown: () => ctx.fill('down'),
     fillRight: () => ctx.fill('right'),
     find: () => ctx.findReplace('find'),
@@ -182,6 +197,9 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     sortAsc: () => ctx.sort('asc'),
     sortDesc: () => ctx.sort('desc'),
     sort: () => ctx.sort('dialog'),
+    filter: () => ctx.filter('toggle'),
+    clearFilter: () => ctx.filter('clear'),
+    reapplyFilter: () => ctx.filter('reapply'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

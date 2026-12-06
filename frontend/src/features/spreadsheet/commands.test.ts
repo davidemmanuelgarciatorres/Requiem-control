@@ -27,7 +27,11 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
-    t: { goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint' },
+    filter: spy('filter'),
+    t: {
+      goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
+      tooManyBands: 'bands',
+    },
   };
   return { ctx, calls };
 }
@@ -64,6 +68,40 @@ describe('spreadsheet commands', () => {
     expect((ctx.sort as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['asc', 'desc', 'dialog']);
   });
 
+  it('Filtrar, Borrar y Volver a aplicar usan el mismo flujo', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    h.filter!();
+    h.clearFilter!();
+    h.reapplyFilter!();
+    expect((ctx.filter as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['toggle', 'clear', 'reapply']);
+  });
+
+  it('con el filtro ocultando filas, eliminar filas solo quita las visibles (de abajo hacia arriba)', () => {
+    const { ctx } = spyContext({ r0: 1, c0: 0, r1: 8, c1: 2 });
+    // Filtro A1:C10 que oculta las filas 3-4 y 7 (índices desde 0).
+    ctx.sheet = { ...SHEET, auto_filter: { range: [0, 0, 9, 2], columns: { 0: { kind: 'values', items: ['x'], blanks: false } }, hidden: [[3, 4], [7, 7]] } };
+    availableHandlers(ctx).deleteRows!();
+    expect((ctx.send as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual([
+      { type: 'delete_rows', sheet: 's-1', at: 8, count: 1 },
+      { type: 'delete_rows', sheet: 's-1', at: 5, count: 2 },
+      { type: 'delete_rows', sheet: 's-1', at: 1, count: 2 },
+    ]);
+    // Sin filtro, una sola operación.
+    const plain = spyContext({ r0: 1, c0: 0, r1: 8, c1: 2 });
+    availableHandlers(plain.ctx).deleteRows!();
+    expect((plain.ctx.send as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual([{ type: 'delete_rows', sheet: 's-1', at: 1, count: 8 }]);
+  });
+
+  it('no intenta eliminar cientos de tramos sueltos de una vez', () => {
+    const { ctx } = spyContext({ r0: 1, c0: 0, r1: 999, c1: 0 });
+    const hidden = Array.from({ length: 400 }, (_, i) => [2 + i * 2, 2 + i * 2]);
+    ctx.sheet = { ...SHEET, auto_filter: { range: [0, 0, 999, 0], columns: { 0: { kind: 'average', below: false } }, hidden: hidden as [number, number][] } };
+    availableHandlers(ctx).deleteRows!();
+    expect(ctx.send).not.toHaveBeenCalled();
+    expect(ctx.notify).toHaveBeenCalledWith('bands');
+  });
+
   it('every menu option has a label in Spanish and English', () => {
     const ids = new Set(Object.values(MENUS).flat().flatMap((i) => ('id' in i ? [i.id] : [])));
     for (const id of ids) {
@@ -86,7 +124,7 @@ describe('spreadsheet commands', () => {
       { type: 'delete_cols', sheet: 's-1', at: 1, count: 3 },
       { type: 'merge', sheet: 's-1', range: [2, 1, 4, 3] },
       { type: 'freeze', sheet: 's-1', rows: 2, cols: 1 },
-      { type: 'clear', sheet: 's-1', range: [2, 1, 4, 3], what: 'formats' },
+      { type: 'clear', sheet: 's-1', range: [2, 1, 4, 3], what: 'formats', visible: true },
     ]);
     h.bold!(); // ya está en negrita → la quita
     h.decimalsMore!();
