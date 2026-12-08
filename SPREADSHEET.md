@@ -399,6 +399,66 @@ interfaz dibuja los botones y la ventana.
   mayúsculas y comodines `*` `?`, como Excel (sin esa declaración ODS supone expresiones regulares, también en
   CONTAR.SI y BUSCARV). Comprobado con LibreOffice en ambos sentidos.
 
+### 2.12 Validación de datos (Fase 4, migración `0024_spreadsheet_validation`)
+
+Datos → «Validación de datos», «Rodear con un círculo datos no válidos», «Borrar círculos de validación» y la lista
+desplegable (Alt+↓), como Excel. Cada hoja guarda sus reglas en `workbook_sheets.validations`, cada una con los rangos
+donde vale (`app/sheets/validation.py`); el servidor revisa lo que se escribe y la interfaz dibuja el cuadro, la flecha
+de la lista, el mensaje de entrada, los avisos y los círculos (`ValidationDialogs.tsx`, `model/validation.ts`).
+
+- **El cuadro.** Configuración (permitir cualquier valor, número entero, decimal, lista, fecha, hora, longitud del
+  texto o personalizada; entre, no está entre, igual, no igual, mayor, menor, mayor o igual y menor o igual; «Omitir
+  blancos» y «Celda con lista desplegable»), Mensaje de entrada (título de hasta 32 caracteres y mensaje de hasta 255)
+  y Mensaje de error (Detener, Advertencia o Información; título de 32 y mensaje de 225), con los mismos límites y
+  errores que Excel. Los límites se escriben como en una celda del libro (separador decimal, orden de día y mes) o
+  como fórmula con «=». Una lista se escribe a mano (elementos separados por «,» o, con coma decimal, «;»; hasta 255
+  caracteres) o toma sus elementos de una fila o columna (referencia, nombre o fórmula). Al elegir celdas con y sin
+  regla, o con reglas distintas, pregunta si se amplía o se reemplaza; «Aplicar estos cambios a otras celdas con la
+  misma configuración» cambia la regla en todas sus celdas y «Borrar todos» la quita. Una celda tiene a lo sumo una
+  regla; hasta 500 reglas y 2,000 rangos por hoja.
+- **Fórmulas relativas.** Se escriben desde la celda activa (el cuadro lo dice) y se guardan desde el ancla de la
+  regla (la esquina superior izquierda de su primer rango, como en los archivos de Excel); en cada celda se mueven
+  como al copiar la fórmula, dando la vuelta a la hoja como Excel.
+- **Qué se revisa.** Como en Excel, solo lo que se escribe (editor, barra de fórmulas o lista desplegable): pegar,
+  rellenar, reemplazar, ordenar e importar no revisan. Una fórmula vale por su resultado; las listas comparan sin
+  mayúsculas y con lo que se ve en sus celdas. «Detener» no deja guardar (Reintentar vuelve a la celda con lo escrito
+  o Cancelar); «Advertencia» pregunta «¿Desea continuar?»; «Información» deja guardar con Aceptar. Sin el mensaje de
+  error se acepta cualquier valor. Lo decide el servidor (`set_cells` con `check`: «all» revisa todo y «stop», después
+  de que la persona aceptó una advertencia, solo lo que tiene «Detener»), así que el navegador no puede saltarse una
+  regla. Si se pide deshacer antes de que el servidor responda, se espera a esa respuesta y se deshace ese cambio.
+- **La lista desplegable** (la flecha junto a la celda activa o Alt+↓) muestra los elementos como se ven, con los
+  vacíos de en medio, hasta 10,000; elegir uno escribe un valor que siempre está en la lista (el exacto cuando lo que
+  se ve no lo es, como 3.14 de 3.14159).
+- **Rodear con un círculo datos no válidos** marca las celdas con datos que no cumplen su regla (revisa hasta 50,000
+  celdas con datos y marca hasta 1,000); el círculo de una celda se quita al corregirla y «Borrar círculos de
+  validación» los quita todos.
+- **Las reglas viajan con sus celdas.** Insertar y eliminar filas y columnas, copiar y pegar (pegar valores no toca
+  la regla; pegar una celda sin regla se la quita), rellenar (extiende la regla), cortar y mover, duplicar hojas y
+  libros: las reglas se mueven como en Excel y sus fórmulas se ajustan como las de las celdas, también al renombrar o
+  eliminar la hoja que leen (`#REF!`). «Borrar todo» también quita la regla (como `Range.Clear` de Excel; con el
+  filtro, solo en las filas que se ven); borrar el contenido (Supr) o los formatos no. Todo con deshacer exacto
+  (`validation_restore`) y en el historial. Quien solo puede ver el libro ve las reglas, pero no puede cambiarlas.
+- **En XLSX** (`app/sheets/files/validations.py`). Al importar, las reglas se leen del XML de cada hoja (openpyxl
+  pierde el orden de los rangos, del que depende desde qué celda están escritas las fórmulas, y descarta la extensión
+  `x14` donde Excel 2010+ guarda las listas que leen otra hoja). Fechas y horas pasan de número de serie a como se
+  escriben en el libro (también con el sistema de fechas 1904 de Mac); un límite que no cabe en su tipo (5,5 en un
+  entero) va como fórmula; los mensajes más largos de lo que admite Excel se recortan y se avisa. Cada regla se revisa
+  igual que las del cuadro: la que lee otro libro o no cumple se avisa y no se importa. Al exportar se escribe como
+  Excel, con las fórmulas escritas desde el primer rango que openpyxl pone en `sqref`; una lista escrita a mano con
+  un elemento que lleva coma, o un límite de más de 255 caracteres, no se puede escribir en XLSX y esa regla se omite.
+  Comprobado con archivos como los guardan Excel y LibreOffice (que escribe `true`/`false` y `type="none"`).
+- **En ODS** (`app/sheets/files/odf_validations.py`). LibreOffice guarda las reglas antes de las hojas
+  (`table:content-validations`), con una condición como `of:cell-content-is-whole-number() and
+  cell-content-is-between(1,10)`, `of:cell-content-is-in-list("a";"b")` o `of:is-true-formula(…)`, y cada celda nombra
+  la suya (también las combinadas). Al importar se juntan las celdas de cada regla en rangos; al exportar se escriben
+  así, con las filas vacías con regla repetidas (una columna completa no escribe un millón de filas). Una regla con
+  macro en lugar del mensaje de error queda como «Detener»; una lista que LibreOffice muestra ordenada se muestra como
+  está escrita. Comprobado con LibreOffice en ambos sentidos (abre el XLSX y el ODS de REQUIEM y REQUIEM lee lo que
+  guarda).
+- **Importar en el libro abierto.** Como hojas nuevas, las reglas vienen con sus hojas (y las fórmulas siguen a las
+  hojas que entraron con otro nombre); en la celda seleccionada se traen las celdas sin sus reglas, como al pegar, y
+  se avisa.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -430,7 +490,7 @@ parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del pl
 externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 300 (contando repetidas en varios menús) · ✅ 153 · 🟡 2 · 🔧 54 · ⏳ 91
+Opciones en menús: 302 (contando repetidas en varios menús) · ✅ 158 · 🟡 2 · 🔧 51 · ⏳ 91
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
@@ -539,7 +599,7 @@ Opciones en menús: 300 (contando repetidas en varios menús) · ✅ 153 · 🟡
 | Insertar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Insertar | Nota | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Insertar | Casilla de verificación | 🔧 En desarrollo · Fase 4 (Análisis) | — |
-| Insertar | Lista desplegable | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Lista desplegable | ✅ Implementada | abre «Validación de datos» con «Lista»: pytest (elementos escritos o de una fila o columna, como se ven; elegir escribe un valor que está en la lista) + unitaria + e2e (escritorio y teléfono) (flecha, Alt+↓, Fin y Enter) |
 | Insertar | Función | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
 | Insertar | Función con nombre | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Insertar | Formulario | ⏳ Pendiente · Fase 10 (Automatización) | — |
@@ -608,8 +668,10 @@ Opciones en menús: 300 (contando repetidas en varios menús) · ✅ 153 · 🟡
 | Datos | Filtro avanzado | 🔧 En desarrollo · Fase 4 (Análisis) | — |
 | Datos | Vistas de filtro | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Datos | Segmentaciones | 🔧 En desarrollo · Fase 4 (Análisis) | — |
-| Datos | Validación de datos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
-| Datos | Lista desplegable | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Datos | Validación de datos | ✅ Implementada | pytest (los 8 tipos con sus operadores, límites y errores como Excel; solo se revisa lo escrito: pegar, rellenar e importar no; detener, advertencia e información; fórmulas escritas desde la celda activa; las reglas viajan al insertar, eliminar, copiar, rellenar, mover, renombrar y duplicar, con deshacer; «Borrar todo» las quita; límites; Observador y otra organización; XLSX y ODS en ambos sentidos, comprobado con LibreOffice) + unitaria (cuadro, ampliar o reemplazar reglas, avisos, deshacer mientras responde el servidor) + e2e (escritorio y teléfono) (lista con mensaje de entrada, aviso «Detener», círculos, Borrar todos, deshacer y recargar, axe) |
+| Datos | Rodear con un círculo datos no válidos | ✅ Implementada | pytest (las celdas que no cumplen su regla, con los topes de revisión y de marcas) + unitaria (el círculo de una celda corregida se quita) + e2e (escritorio y teléfono) |
+| Datos | Borrar círculos de validación | ✅ Implementada | unitaria + e2e (escritorio y teléfono) |
+| Datos | Lista desplegable | ✅ Implementada | abre «Validación de datos» con «Lista»: pytest (elementos escritos o de una fila o columna, como se ven; elegir escribe un valor que está en la lista) + unitaria + e2e (escritorio y teléfono) (flecha, Alt+↓, Fin y Enter) |
 | Datos | Quitar duplicados | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Recortar espacios | ⏳ Pendiente · Fase 5 (Datos) | — |
 | Datos | Dividir texto en columnas | ⏳ Pendiente · Fase 5 (Datos) | — |
@@ -784,12 +846,27 @@ Parciales:
 | pytest | `backend/tests/test_spreadsheet_sort.py` (19) | Orden de texto como Excel (acentos y mayúsculas como desempate, apóstrofo y guion, ñ en español), valores de A a Z y de Z a A con las vacías al final, listas personalizadas; ordenar con encabezado y deshacer/rehacer exactos e historial; varios niveles con fechas; ya ordenado no cambia nada; por color de celda y de fuente; distinguir mayúsculas; de izquierda a derecha; una fórmula en `#REF!` que vuelve exacta al deshacer; filas ocultas en su lugar y columnas completas recortadas; 12,000 filas (la respuesta pide volver a leer); errores (nivel fuera del rango o repetido, encabezado de izquierda a derecha, combinadas, permutación inválida); Observador y otra organización; región actual (diagonales, sin ampliar, vacía), títulos, tipos y colores; reglas de encabezado |
 | pytest | `backend/tests/test_spreadsheet_filter.py` (41) | Activar con una celda (toma el bloque) o con los títulos, quitar y deshacer; por valores (sin mayúsculas, vacías) y la lista de cada columna (cuántas veces, tipo, colores, solo lo que pasan las otras columnas, máximo de valores y de caracteres); 18 condiciones de texto, número y fecha (comodines, entre, Y/O, vacías, números y fechas escritos como en la celda); 10 mejores y por ciento con empates, promedio, color de relleno y de fuente, periodos respecto a hoy (con una fecha fija); varias columnas, volver a aplicar y el rango que crece, borrar criterios; filas ocultas a mano aparte y «Mostrar filas»; ordenar con filtro (las ocultas en su lugar); insertar y eliminar filas y columnas (y perder los títulos); borrar y dar formato solo a lo visible; duplicar hoja y libro; validación (columna fuera, rango vacío o demasiado grande, criterios inválidos); Observador y otra organización |
 | pytest | `backend/tests/test_spreadsheet_filter_files.py` (7) | Filtro en XLSX: un archivo como lo guarda Excel (rango, valores y condición) con filas ocultas que no eran del filtro y una vista sin volver a aplicar; cada clase de criterio de Excel traducida (comodines de texto, «vacías», 10 inferiores por ciento, promedio, mes de cualquier año, fecha como número de serie → ISO, color de relleno y de fuente, fechas agrupadas por mes y día, ícono con aviso); exportar y revisar lo que encuentra Excel (rango, criterios, número de serie, filas ocultas), volver a importar igual y **LibreOffice** abre el filtro y lo vuelve a guardar igual; importar al libro abierto como hojas nuevas (con deshacer y rehacer) y en una celda (sin filtro, con aviso). Filtro en ODS: suma de productos de LibreOffice → un criterio por columna, filas filtradas aparte de las ocultas a mano y fuera del rango; avisos para expresión regular, «o» entre columnas, un segundo filtro y uno sin botones; exportar como LibreOffice (la «o» repartida, valores, «no vacías», fechas como número de serie, `<` escapado, comodines declarados, «filter» y «collapse»), volver a importar igual, promedio sin escribir con sus filas filtradas; **LibreOffice** vuelve a guardar el filtro igual y su ODS hecho desde un XLSX se entiende (texto, 10 inferiores, color, fechas en ISO) |
+| pytest | `backend/tests/test_spreadsheet_validation.py` (24) | Entero que revisa lo escrito y no lo pegado; advertencia e información que esperan el «sí» de la persona; listas escritas o tomadas de celdas (sin mayúsculas, lo que se ve con su formato, vacíos de en medio, una fila sirve y un bloque no) y la lista desplegable que siempre escribe un valor de la lista; fechas, horas, longitud, límites desde celdas y fórmulas personalizadas; fórmulas escritas desde la celda activa y reglas iguales que se juntan; una regla nueva toma sus celdas de la anterior y «Borrar todos» con deshacer; insertar y eliminar filas y columnas; copiar, rellenar y cortar como Excel; «Borrar todo» quita la regla (con filtro, solo en lo visible) y borrar contenido no; renombrar, eliminar y copiar hojas y libros; topes de los círculos; 9 reglas que Excel no aceptaría; límites y lo que limpia el cuadro; Observador y otra organización; geometría de rangos |
+| pytest | `backend/tests/test_spreadsheet_validation_files.py` (9) | Un XLSX como los de Excel con una regla de cada tipo (mensajes, «showDropDown» al revés, fechas y horas como se escriben, rangos en el orden del archivo, un límite que va como fórmula, la lista de Excel 2010+ que lee otra hoja en la extensión x14, una regla que lee otro libro con aviso) que después funciona como las del cuadro; sistema de fechas 1904; exportar a XLSX y a ODS (lo que encuentra Excel o LibreOffice: tipo, operador, fórmulas desde el primer rango, mensajes, una columna completa sin escribir un millón de filas) y volver a importar igual; **LibreOffice** guarda nuestras reglas en ODS y en XLSX y REQUIEM las lee igual; libro con coma decimal (lo que no cabe en XLSX se omite y en ODS se guarda); importar al libro abierto como hojas nuevas (la lista sigue a su hoja renombrada, coma decimal) y en una celda (con aviso); mensajes recortados; ODS de otros programas (lista ordenada, macro, límites con «;», condición sin tipo, celdas combinadas, condición desconocida y regla sin definir con aviso) |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
-| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `model/print.test.ts`, `model/find.test.ts`, `model/sort.test.ts`, `model/filter.test.ts`, `model/color.test.ts`, `commands.test.ts`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Filtrar: tramos ocultos unidos y búsqueda binaria, conteo de registros, tramos visibles para eliminar, operaciones, «Por valores» (marcar y criterio), «Por condición» (opciones por tipo, criterio, avisos y volver a abrir como estaba), fechas del libro (y las ISO de un filtro importado) ↔ campo de fecha; en la página, Ctrl+Shift+L, por valores, aviso sin nada marcado, por condición con aviso sin valor, «X de Y registros», Borrar filtro y quitarlo; Filtrar, Borrar y Volver a aplicar usan el mismo flujo y eliminar filas solo quita las visibles (con un límite de tramos); Buscar: orden por filas o columnas, siguiente / anterior con vuelta al final; Ctrl+F busca en el servidor, va a la coincidencia sin quitarle el foco al panel, no repite la búsqueda si el libro no cambió, «Reemplazar todos» envía la operación exacta y queda para deshacer, Escape devuelve el foco a la hoja; Paginación como Excel (papel y orientación, columnas ocultas, ajustar a 1 página de ancho o a una sola página, nunca agrandar, saltos manuales, títulos repetidos), códigos de encabezado y pie, títulos escritos a mano; importar datos en la celda seleccionada (lo que se envía y «Deshacer» activo); reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
-| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Filtrar:** Datos → Filtrar con una celda (toma el bloque y pone un botón por título), por valores (axe en la ventana), por condición («Mayor que»), «X de Y registros», borrar contenido con filas ocultas (solo lo visible), Borrar filtro, ordenar desde el botón de la columna, recargar y quitarlo. **Ordenar:** escribir columnas seguidas con Enter (también empezando con Ñ), de A a Z con una celda (todo el bloque sin el encabezado; la fórmula viaja con su fila), deshacer, diálogo con dos niveles (axe), advertencia con datos al lado y ampliar la selección, y que todo siga al recargar. **Buscar y reemplazar:** Inicio → Buscar, siguiente y anterior (Shift+Enter) con vuelta al final, «Buscar todos» en los valores del libro (incluye el resultado de una fórmula y otra hoja) e ir a otra hoja desde la lista, axe; Ctrl+H, reemplazar solo la coincidencia actual, «Reemplazar todos» con recálculo de la fórmula que leía la celda, Escape y deshacer con Ctrl+Z; recuerda lo buscado. **Impresión:** orientación y pie «Página X de Y» con los botones de códigos, área de impresión con la selección, vista previa (2 páginas con su pie, axe), imprimir con **el PDF real que genera el navegador** (2 páginas), salto manual y vista de saltos de página. **Importar datos:** un CSV como hoja nueva y en la celda seleccionada, con deshacer y axe. **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
+| Vitest | `model/model.test.ts`, `model/paste.test.ts`, `model/formula.test.ts`, `model/names.test.ts`, `model/print.test.ts`, `model/find.test.ts`, `model/sort.test.ts`, `model/filter.test.ts`, `model/validation.test.ts`, `model/color.test.ts`, `commands.test.ts`, `Validation.test.tsx`, `WorkbookPage.test.tsx`, `lib/download.test.ts` | Validación de datos: el aviso «Detener» no guarda y Reintentar vuelve a la celda con lo escrito; «Advertencia» guarda con Sí e «Información» se puede cancelar; el cuadro arma una lista (y muestra los errores de cada campo que manda el servidor) y la lista desplegable escribe el elemento elegido; preguntas al ampliar una regla o reemplazar varias y «Borrar todos»; círculos (el de una celda corregida se quita) y una hoja sin reglas; Ctrl+Z justo después de escribir espera la respuesta del servidor y deshace ese cambio; Filtrar: tramos ocultos unidos y búsqueda binaria, conteo de registros, tramos visibles para eliminar, operaciones, «Por valores» (marcar y criterio), «Por condición» (opciones por tipo, criterio, avisos y volver a abrir como estaba), fechas del libro (y las ISO de un filtro importado) ↔ campo de fecha; en la página, Ctrl+Shift+L, por valores, aviso sin nada marcado, por condición con aviso sin valor, «X de Y registros», Borrar filtro y quitarlo; Filtrar, Borrar y Volver a aplicar usan el mismo flujo y eliminar filas solo quita las visibles (con un límite de tramos); Buscar: orden por filas o columnas, siguiente / anterior con vuelta al final; Ctrl+F busca en el servidor, va a la coincidencia sin quitarle el foco al panel, no repite la búsqueda si el libro no cambió, «Reemplazar todos» envía la operación exacta y queda para deshacer, Escape devuelve el foco a la hoja; Paginación como Excel (papel y orientación, columnas ocultas, ajustar a 1 página de ancho o a una sola página, nunca agrandar, saltos manuales, títulos repetidos), códigos de encabezado y pie, títulos escritos a mano; importar datos en la celda seleccionada (lo que se envía y «Deshacer» activo); reglas de nombres, referencia fija de la selección, ámbito, destino y sugerencias de nombres; «Definir nombre» desde el menú (con validación en el diálogo), Administrador de nombres, «Ir a» y el cuadro de nombres; direcciones A1, formatos numéricos, portapapeles TSV/HTML; pegado externo y vista inmediata; **toda opción disponible ejecuta algo** y tiene texto en es/en; operaciones exactas; escribir en una celda envía un lote y muestra el valor del servidor; opciones pendientes desactivadas; Observador solo lectura; lista y creación de libros; F4, convertir todas las referencias, sugerencias y sintaxis de funciones, rango de Autosuma; Autosuma con un rango seleccionado (nunca encima de datos); importar desde la lista con el informe y abrir el libro; descargar la hoja como CSV desde el menú; nombre del archivo descargado con acentos |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Validación de datos:** una lista con su mensaje de entrada (axe en el cuadro), la flecha y Alt+↓ / Fin / Enter, el aviso «Detener» con Reintentar, rodear con un círculo y borrar los círculos, el círculo que se va al corregir, «Borrar todos» y deshacer, y que todo siga al recargar. **Filtrar:** Datos → Filtrar con una celda (toma el bloque y pone un botón por título), por valores (axe en la ventana), por condición («Mayor que»), «X de Y registros», borrar contenido con filas ocultas (solo lo visible), Borrar filtro, ordenar desde el botón de la columna, recargar y quitarlo. **Ordenar:** escribir columnas seguidas con Enter (también empezando con Ñ), de A a Z con una celda (todo el bloque sin el encabezado; la fórmula viaja con su fila), deshacer, diálogo con dos niveles (axe), advertencia con datos al lado y ampliar la selección, y que todo siga al recargar. **Buscar y reemplazar:** Inicio → Buscar, siguiente y anterior (Shift+Enter) con vuelta al final, «Buscar todos» en los valores del libro (incluye el resultado de una fórmula y otra hoja) e ir a otra hoja desde la lista, axe; Ctrl+H, reemplazar solo la coincidencia actual, «Reemplazar todos» con recálculo de la fórmula que leía la celda, Escape y deshacer con Ctrl+Z; recuerda lo buscado. **Impresión:** orientación y pie «Página X de Y» con los botones de códigos, área de impresión con la selección, vista previa (2 páginas con su pie, axe), imprimir con **el PDF real que genera el navegador** (2 páginas), salto manual y vista de saltos de página. **Importar datos:** un CSV como hoja nueva y en la celda seleccionada, con deshacer y axe. **Más formatos:** descargar JSON, SQL y XML de Excel 2003 (desde Desarrollador → Exportar XML, con axe) y revisar su contenido; importar una página web guardada como `.xls`. **Nombres:** definir desde el menú y desde el cuadro de nombres, recálculo de fórmulas que ya los usaban, sugerencia al escribir, renombrar en el administrador (cambia en las fórmulas) y deshacer, eliminar y deshacer, ir a un nombre y que todo siga al recargar, axe en ambos diálogos. **Archivos:** descargar el libro como XLSX y ODS y la hoja como CSV (descarga real del navegador), volver a importar el XLSX y el ODS, mismas cifras y cada fórmula comprobada, axe en ambos diálogos. **Fórmulas:** escribir en minúsculas y ver el resultado del servidor, recálculo al cambiar un precedente, sugerencias (una sola lista, **axe sin violaciones con la lista abierta**), F4, «Insertar función», Autosuma (Alt+=), mostrar fórmulas, errores con explicación e «Ir», precedentes/dependientes y que todo siga al recargar. **Núcleo:** crear libro, escribir moneda y porcentaje, negrita, insertar fila y deshacer, copiar y pegar con el teclado, estadísticas, opciones «Próximamente», hojas, recargar y que todo siga; renombrar, duplicar, papelera y restaurar; sin desborde horizontal, sin errores de consola y **sin violaciones graves de axe** |
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
 ## 6. Limitaciones conocidas (Fases 1 a 4)
+
+Validación de datos:
+
+- No hay «Pegado especial → Validación» todavía (pegar todo lleva la regla y pegar valores no la toca).
+- En XLSX no caben una lista escrita a mano con un elemento que lleva coma (libros con coma decimal) ni un límite de
+  más de 255 caracteres: al exportar esa regla se omite (en ODS sí se guarda). El XML de Excel 2003 no lleva
+  validación: al importar se avisa y al exportar no se escribe.
+- ODS: una lista que LibreOffice muestra ordenada se muestra como está escrita; una macro en lugar del mensaje de
+  error queda como «Detener»; se ignora la hoja de la celda base (LibreOffice a veces escribe otra). LibreOffice, al
+  guardar en XLSX una regla de columna completa, la recorta cerca de lo usado (por ejemplo, L1:L1001), también con
+  sus propios archivos.
+- «Rodear con un círculo datos no válidos» revisa hasta 50,000 celdas con datos y marca hasta 1,000 (Excel marca 255);
+  los círculos no se guardan (como en Excel). La lista desplegable muestra hasta 10,000 elementos.
 
 Filtrar:
 
@@ -835,9 +912,9 @@ Importar y exportar:
   actual, con la primera fila como nombres de columna si es texto; las filas vacías no se exportan; en SQL, una celda
   con error en una columna de números se escribe como NULL (el archivo lo indica). El XML de Excel 2003 no tiene
   color de pestaña.
-- No se importan: gráficos, imágenes, tablas dinámicas (quedan sus valores), validaciones, formatos condicionales,
-  comentarios, hipervínculos (queda el texto), filtros del XML de Excel 2003, protección, grupos y configuración de impresión; el informe
-  los cuenta. Las fuentes que REQUIEM no tiene se cambian por la predeterminada; texto girado, «reducir hasta ajustar»
+- No se importan: gráficos, imágenes, tablas dinámicas (quedan sus valores), formatos condicionales, comentarios,
+  hipervínculos (queda el texto), filtros y validaciones del XML de Excel 2003, protección, grupos y configuración de
+  impresión; el informe los cuenta. Las fuentes que REQUIEM no tiene se cambian por la predeterminada; texto girado, «reducir hasta ajustar»
   y rellenos degradados no se aplican.
 - La hoja de REQUIEM es oscura: el texto negro automático de Excel se conserva solo sobre celdas con relleno; los
   colores muy oscuros elegidos en Excel pueden leerse mal sobre el fondo oscuro. Sobre un relleno sin color de fuente
@@ -884,7 +961,8 @@ Núcleo:
 ## 7. Siguiente iteración: Fase 4 — Análisis
 
 La Fase 3 (Compatibilidad) está terminada. La Fase 4 avanza en este orden: ~~buscar y reemplazar~~ (✅, ver 2.9),
-~~ordenar~~ (✅, ver 2.10), ~~filtrar~~ (✅, ver 2.11, también en XLSX y ODS), validación de datos y listas desplegables, formato condicional, tablas con formato (y con ellas el filtro avanzado y las segmentaciones), estilos de
+~~ordenar~~ (✅, ver 2.10), ~~filtrar~~ (✅, ver 2.11, también en XLSX y ODS), ~~validación de datos y listas
+desplegables~~ (✅, ver 2.12, también en XLSX y ODS), formato condicional, tablas con formato (y con ellas el filtro avanzado y las segmentaciones), estilos de
 celda, insertar/eliminar celdas desplazando, hipervínculos, agrupar y subtotales, evaluar fórmula y ventana de
 inspección; después gráficos, tablas dinámicas e imágenes. Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).

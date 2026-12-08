@@ -1049,12 +1049,13 @@ class Applier:
     def _op_clear(self, op: Clear) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
         rect = self._rect(sheet, op.range)
+        checks = self._clear_validations(sheet, Rect.from_list(op.range), op.visible) if op.what == "all" else []
         existing = self._cells_in(sheet, rect)
         if op.visible and existing:
             skip = filtering.hidden_set(sheet.auto_filter)
             existing = [x for x in existing if x.row not in skip]
         if not existing:
-            return []
+            return checks
         self._budget(len(existing))
         prev = [self._prev(x.row, x.col, x) for x in existing]
         states = []
@@ -1063,7 +1064,27 @@ class Applier:
             style = None if op.what in ("all", "formats") else x.style
             states.append(self._state(x.row, x.col, raw, style, auto=False))
         self._write(sheet, states, values_changed=op.what != "formats")
-        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}, *checks]
+
+    def _clear_validations(self, sheet: WorkbookSheet, rect: Rect, visible: bool) -> list[dict[str, Any]]:
+        """«Borrar todo» también quita la validación de datos, como Excel (con el filtro, solo en las filas que se
+        ven). Toda la altura o el ancho de la cuadrícula vale por la columna o la fila completa, como en el cuadro."""
+        if not sheet.validations:
+            return []
+        r1 = MAX_ROWS - 1 if rect.r0 == 0 and rect.r1 >= sheet.row_count - 1 else rect.r1
+        c1 = MAX_COLS - 1 if rect.c0 == 0 and rect.c1 >= sheet.col_count - 1 else rect.c1
+        holes, start = [], rect.r0
+        hidden = (sheet.auto_filter or {}).get("hidden") or [] if visible else []
+        for a, b in sorted(hidden):
+            if b < start or a > r1:
+                continue
+            if a > start:
+                holes.append(Rect(start, rect.c0, a - 1, c1))
+            start = max(start, b + 1)
+        if start <= r1:
+            holes.append(Rect(start, rect.c0, r1, c1))
+        decimal = str(self.settings.get("decimal", "."))
+        return self._save_validations(sheet, validation.clear(validation.load(sheet.validations), holes, decimal))
 
     def _op_style(self, op: StyleRanges) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)

@@ -262,7 +262,12 @@ sola operación `sort`, cuya inversa es una `permute` compacta. Filtrar (`app/sh
 por hoja en `workbook_sheets.auto_filter` (rango, criterio por columna y filas que oculta, aparte de las ocultas a mano);
 el servidor decide qué filas pasan y la cuadrícula solo salta las que vienen ocultas; en XLSX y ODS el filtro se lee y
 se escribe como lo guardan Excel y LibreOffice (`app/sheets/files/autofilter.py`, `odf_filter.py`), ya con las
-celdas calculadas. Detalle, los 14
+celdas calculadas. La validación de datos (`app/sheets/validation.py`) guarda las reglas de cada hoja en
+`workbook_sheets.validations`, cada una con sus rangos y sus fórmulas escritas desde su primera celda; el servidor
+revisa lo que se escribe (`set_cells` con `check`), así que la interfaz no puede saltarse una regla, y las reglas se
+mueven con sus celdas como las fórmulas. En XLSX se leen del XML de cada hoja (openpyxl pierde el orden de los rangos
+y la extensión `x14`) y en ODS de `table:content-validations` (`app/sheets/files/validations.py`,
+`odf_validations.py`); toda regla importada pasa por la misma revisión que las del cuadro. Detalle, los 14
 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API

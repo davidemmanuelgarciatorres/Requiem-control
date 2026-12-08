@@ -320,6 +320,43 @@ def test_copy_fill_and_cut_carry_the_validation_like_excel(client):
     assert rule_at(client, wb, s1, 8, 1)["f1"] == "=B9>$A$20" and rule_at(client, wb, s1, 8, 3) is None
 
 
+def test_clear_all_also_removes_the_validation_but_clear_contents_does_not(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    clear = {"type": "clear", "sheet": s1}
+    apply(client, wb, rule(s1, [(0, 0, MAX_ROWS - 1, 0)], "whole", op="gt", f1="0"), put(s1, (0, 0, "5"), (1, 0, "6")))
+    # Borrar contenido (Supr) y borrar formatos no tocan la regla.
+    apply(
+        client,
+        wb,
+        {**clear, "range": [0, 0, 1, 0], "what": "contents"},
+        {**clear, "range": [0, 0, 1, 0], "what": "formats"},
+    )
+    assert rules_of(client, wb, s1)[0]["ranges"] == [[0, 0, MAX_ROWS - 1, 0]]
+    # Borrar todo sí la quita (Range.Clear de Excel), también de celdas vacías, con deshacer exacto.
+    res = apply(client, wb, {**clear, "range": [2, 0, 4, 0], "what": "all"})
+    assert rules_of(client, wb, s1)[0]["ranges"] == [[0, 0, 1, 0], [5, 0, MAX_ROWS - 1, 0]]
+    apply(client, wb, *res["inverse"], kind="undo")
+    assert rules_of(client, wb, s1)[0]["ranges"] == [[0, 0, MAX_ROWS - 1, 0]]
+    # Con el filtro, solo de las filas que se ven; la columna entera de la cuadrícula vale por la columna completa.
+    apply(
+        client,
+        wb,
+        put(s1, (0, 1, "Clave"), *[(r, 1, "x" if r % 2 else "y") for r in range(1, 7)]),
+        {"type": "filter", "sheet": s1, "range": [0, 1, 0, 1]},
+        {
+            "type": "filter_column",
+            "sheet": s1,
+            "col": 1,
+            "criteria": {"kind": "values", "items": ["x"], "blanks": False},
+        },
+    )
+    apply(client, wb, {**clear, "range": [0, 0, 999, 0], "what": "all", "visible": True})
+    assert rules_of(client, wb, s1)[0]["ranges"] == [[2, 0, 2, 0], [4, 0, 4, 0], [6, 0, 6, 0]]
+    apply(client, wb, {**clear, "range": [0, 0, 999, 0], "what": "all"})
+    assert rules_of(client, wb, s1) == []
+
+
 def test_renaming_deleting_and_copying_sheets_and_workbooks(client):
     client.register("ana@example.com")
     wb, s1 = new_book(client)
