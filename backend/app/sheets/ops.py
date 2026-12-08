@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import filtering, page, search, sorting, values
+from app.sheets import filtering, page, search, sorting, validation, values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
@@ -52,6 +52,7 @@ STRUCTURAL = {
     "sheet_add",
 }
 FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore"}
+VALIDATION_OPS = {"validation", "validation_restore"}
 
 
 _PERMUTE_SQL = {
@@ -108,8 +109,14 @@ class _SheetOp(BaseModel):
 
 
 class SetCells(_SheetOp):
+    """Escribir en celdas. Con `check`, lo escrito pasa por la validación de datos de cada celda, como al escribir en
+    Excel: "all" rechaza lo que no cumple su regla (con el aviso de la regla: detener, advertencia o información) y
+    "stop" solo lo que tiene el aviso «Detener» (la persona ya aceptó la advertencia). Sin `check` (pegar desde otra
+    aplicación, por ejemplo) no se revisa, también como en Excel."""
+
     type: Literal["set_cells"]
     cells: list[CellPatch] = Field(min_length=1, max_length=MAX_BATCH_CELLS)
+    check: Literal["none", "all", "stop"] = "none"
 
 
 class RestoreCells(_SheetOp):
@@ -184,6 +191,7 @@ class SheetMeta(BaseModel):
     merges: list[list[int]] = Field(max_length=10_000)
     page_setup: dict[str, Any] | None = None  # (las inversas guardadas antes de la configuración de página no la traen)
     auto_filter: dict[str, Any] | None = None  # (ni las de antes del filtro)
+    validations: list[dict[str, Any]] | None = Field(default=None, max_length=validation.MAX_RULES)  # (ni validación)
 
 
 class SheetMetaSet(_SheetOp):
@@ -389,6 +397,24 @@ class FilterRestore(_SheetOp):
     state: filtering.FilterState | None = None
 
 
+class ValidationSet(_SheetOp):
+    """Datos → Validación de datos: pone la regla en las celdas de `ranges` (las que tenían otra la pierden, como en
+    Excel) o se la quita (`rule` None: «Borrar todos»). Las fórmulas de la regla están escritas desde la celda `at`
+    (la celda activa, como en el cuadro de Excel); sin `at`, desde la primera celda del primer rango."""
+
+    type: Literal["validation"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=100)
+    at: list[int] | None = Field(default=None, min_length=2, max_length=2)
+    rule: validation.RuleSpec | None = None
+
+
+class ValidationRestore(_SheetOp):
+    """Las reglas de validación de la hoja tal como estaban: la inversa de los cambios de validación."""
+
+    type: Literal["validation_restore"]
+    rules: list[validation.Rule] = Field(max_length=validation.MAX_RULES)
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -427,6 +453,8 @@ Op = Annotated[
     | FilterColumn
     | FilterApply
     | FilterRestore
+    | ValidationSet
+    | ValidationRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -530,6 +558,53 @@ def _shift_filter(
     return filtering.dump(state), lost
 
 
+def _shift_validations(
+    raw: list[dict[str, Any]] | None, home: str, axis: str, at: int, count: int, insert: bool, decimal: str
+) -> list[dict[str, Any]]:
+    """Insertar o eliminar filas o columnas mueve las reglas de validación con sus celdas (crecen si se inserta
+    dentro, y una columna completa sigue completa) y ajusta sus fórmulas como las de las celdas."""
+    rules = validation.load(raw)
+    if not rules:
+        return []
+    adjust = (rw.insert if insert else rw.delete)(home, home, axis, at, count)
+    top = MAX_ROWS if axis == "row" else MAX_COLS
+
+    def before(i: int) -> int:  # dónde estaba una celda que sigue existiendo
+        if insert:
+            return i - count if i >= at + count else i
+        return i + count if i >= at else i
+
+    out = []
+    for rule in rules:
+        moved = []
+        for r0, c0, r1, c1 in rule.ranges:
+            lo, hi = (r0, r1) if axis == "row" else (c0, c1)
+            if (lo, hi) == (0, top - 1):  # una columna (o fila) completa sigue completa
+                moved.append(Rect(r0, c0, r1, c1))
+                continue
+            span = _shift_span(lo, hi, at, count, insert)
+            if span is None or span[0] >= top:
+                continue
+            a, b = span[0], min(span[1], top - 1)
+            moved.append(Rect(a, c0, b, c1) if axis == "row" else Rect(r0, a, r1, b))
+        if not moved:
+            continue
+        ordered = validation.coalesce(moved)
+        nr, nc = ordered[0].r0, ordered[0].c0
+        dr, dc = (
+            (before(nr) - rule.ranges[0][0], nc - rule.ranges[0][1])
+            if axis == "row"
+            else (
+                nr - rule.ranges[0][0],
+                before(nc) - rule.ranges[0][1],
+            )
+        )
+        f1, f2 = (validation.rebase(f, dr, dc, decimal) for f in (rule.f1, rule.f2))
+        f1, f2 = (rw.rewrite(f, decimal, adjust) if f and fx.is_formula(f) else f for f in (f1, f2))
+        out.append(rule.model_copy(update={"ranges": [x.to_list() for x in ordered], "f1": f1, "f2": f2}))
+    return validation.dump(out)
+
+
 def _shift_span(s: int, e: int, at: int, count: int, insert: bool) -> tuple[int, int] | None:
     if insert:
         return (s + count if s >= at else s, e + count if e >= at else e)
@@ -612,6 +687,7 @@ class Applier:
         self.touched = 0
         self.new_sheet: uuid.UUID | None = None
         self.info: dict[str, Any] = {}  # datos extra para la respuesta (p. ej. cuántos textos se reemplazaron)
+        self.checks: dict[tuple[uuid.UUID, int, int], str] = {}  # celdas escritas que pasan por la validación
         self.recalc = Recalc(self)
 
     # ---- acceso
@@ -733,6 +809,7 @@ class Applier:
             "merges": [list(x) for x in sheet.merges or []],
             "page_setup": dict(sheet.page_setup or {}),
             "auto_filter": dict(sheet.auto_filter or {}),
+            "validations": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.validations or []],
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -774,6 +851,8 @@ class Applier:
                 style = merge_style(style, p.style) if p.style is not None else None
             states.append(self._state(r, c, raw, style))
             prev.append(self._prev(r, c, before))
+            if op.check != "none" and "input" in p.model_fields_set:
+                self.checks[(sheet.id, r, c)] = op.check
         self._write(sheet, states)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
@@ -1076,6 +1155,18 @@ class Applier:
         inverse: list[dict[str, Any]] = []
         if op.what != "values":
             inverse += self._copy_merges(op, src_sheet, dst_sheet, src, dst, h, w)
+        if op.what == "all":
+            original = validation.load(src_sheet.validations)
+            # Al mover, las fórmulas de las demás reglas que leían el bloque lo siguen (las del bloque movido se
+            # ajustan aparte, desde como estaban). Deshacer aplica después lo de antes de este ajuste.
+            dr, dc = dst.r0 - src.r0, dst.c0 - src.c0
+            following = (
+                self._rewrite_validations(lambda home: rw.move(home.name, src_sheet.name, src, dst_sheet.name, dr, dc))
+                if op.cut
+                else []
+            )
+            inverse += self._copy_validations(op, src_sheet, dst_sheet, src, dst, h, w, original)
+            inverse += following
         if op.cut:
             # Las fórmulas que leían el bloque lo siguen a su nuevo lugar (salvo las que se mueven o se pisan).
             def in_blocks(s: uuid.UUID, r: int, c: int) -> bool:
@@ -1203,6 +1294,10 @@ class Applier:
         if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
             sheet.auto_filter = filtering.dump(state)
+        decimal = str(self.settings.get("decimal", "."))
+        sheet.validations = _shift_validations(sheet.validations, sheet.name, axis, op.at, count, insert, decimal)
+        make = rw.insert if insert else rw.delete
+        readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, op.at, count), sheet.id)
         frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
         frozen = getattr(sheet, frozen_attr)
         if op.at < frozen:
@@ -1211,13 +1306,18 @@ class Applier:
         self.refetch.add(sheet.id)
         self._remap(sheet.id, moved)
         if insert:
-            return [{"type": f"delete_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count}, inverse_meta]
+            return [
+                {"type": f"delete_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count},
+                *readers,
+                inverse_meta,
+            ]
         inverse: list[dict[str, Any]] = [
             {"type": f"insert_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count}
         ]
         if captured:
             inverse.append({"type": "restore_cells", "sheet": str(sheet.id), "cells": captured})
         inverse += self._restore_ops(rewritten)  # lo que quedó en #REF! vuelve a ser lo que era
+        inverse += readers
         inverse.append(inverse_meta)
         return inverse
 
@@ -1313,12 +1413,14 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            if key in ("page_setup", "auto_filter") and value is None:
+            if key in ("page_setup", "auto_filter", "validations") and value is None:
                 continue
             if key == "page_setup":
                 value = page.dump(page.load(value))
             elif key == "auto_filter":
                 value = filtering.dump(filtering.load(value))
+            elif key == "validations":
+                value = validation.dump(validation.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
@@ -1390,7 +1492,8 @@ class Applier:
         self._renumber([s for s in self.live() if s.id != sheet.id])
         lost = self._rewrite_formulas(readers, lambda home: rw.drop_sheet(home.name, sheet.name))  # como Excel: #REF!
         self._rewrite_names(lambda home: rw.drop_sheet(home, sheet.name), drop_scope=sheet.id)
-        return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost)]
+        rules = self._rewrite_validations(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
+        return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost), *rules]
 
     def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet, allow_deleted=True)
@@ -1413,7 +1516,8 @@ class Applier:
         sheet.name = name
         self._rewrite_formulas(readers, lambda home: rw.rename_sheet(old, name))
         self._rewrite_names(lambda home: rw.rename_sheet(old, name))
-        return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}]
+        rules = self._rewrite_validations(lambda home: rw.rename_sheet(old, name))
+        return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}, *rules]
 
     def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -1746,6 +1850,141 @@ class Applier:
             raise _limit("sheet.invalid_range", "El filtro queda fuera de la hoja.")
         return self._save_filter(sheet, op.state)
 
+    # ---- validación de datos (Datos → Validación de datos)
+
+    def _save_validations(self, sheet: WorkbookSheet, rules: list[validation.Rule]) -> list[dict[str, Any]]:
+        """Guarda las reglas de la hoja; la inversa son las que había (nada, si no cambiaron)."""
+        new = validation.dump(rules)
+        before = [dict(x) for x in sheet.validations or []]
+        if new == before:
+            return []
+        validation.check_limits(rules)
+        sheet.validations = new
+        return [{"type": "validation_restore", "sheet": str(sheet.id), "rules": before}]
+
+    def _rewrite_validations(
+        self, adjust: Callable[[WorkbookSheet], rw.Adjust], skip: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
+        """Ajusta las fórmulas de las reglas de validación de las hojas, como las de las celdas (hojas renombradas o
+        eliminadas, filas insertadas en otra hoja…). Devuelve cómo deshacerlo."""
+        decimal = str(self.settings.get("decimal", "."))
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            if sheet.id != skip and sheet.validations:
+                rules = validation.rewrite(validation.load(sheet.validations), adjust(sheet), decimal)
+                inverse += self._save_validations(sheet, rules)
+        return inverse
+
+    def _op_validation(self, op: ValidationSet) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        try:
+            cells = [Rect.from_list(x) for x in op.ranges]  # sin recortar: una columna completa vale completa
+        except ValueError as e:
+            raise _limit("sheet.invalid_range", str(e)) from e
+        at = (op.at[0], op.at[1]) if op.at else (cells[0].r0, cells[0].c0)
+        decimal, dmy = str(self.settings.get("decimal", ".")), bool(self.settings.get("dmy", True))
+        spec = validation.clean(op.rule, decimal, dmy) if op.rule is not None else None
+        rules = validation.assign(validation.load(sheet.validations), cells, spec, at, decimal)
+        return self._save_validations(sheet, rules)
+
+    def _op_validation_restore(self, op: ValidationRestore) -> list[dict[str, Any]]:
+        return self._save_validations(self.sheet(op.sheet), list(op.rules))
+
+    def _copy_validations(
+        self,
+        op: CopyRange,
+        src_sheet: WorkbookSheet,
+        dst_sheet: WorkbookSheet,
+        src: Rect,
+        dst: Rect,
+        h: int,
+        w: int,
+        source: list[validation.Rule],
+    ) -> list[dict[str, Any]]:
+        """Como Excel, pegar todo pega también la validación de las celdas copiadas (rellenar extiende la regla) y las
+        celdas pegadas que no tenían regla se quedan sin la suya. Al mover, el origen pierde su validación y las
+        fórmulas de la regla siguen apuntando a las mismas celdas (como al mover una fórmula)."""
+        decimal = str(self.settings.get("decimal", "."))
+        pieces = [
+            (rule, Rect(max(x.r0, src.r0), max(x.c0, src.c0), min(x.r1, src.r1), min(x.c1, src.c1)))
+            for rule in source
+            for x in validation.rects(rule)
+            if x.intersects(src)
+        ]
+        target = validation.load(dst_sheet.validations)
+        if not pieces and not any(x.intersects(dst) for rule in target for x in validation.rects(rule)):
+            return []
+        inverse: list[dict[str, Any]] = []
+        if op.cut:
+            left = validation.clear(validation.load(src_sheet.validations), [src], decimal)
+            if src_sheet.id == dst_sheet.id:
+                target = left
+            else:
+                inverse += self._save_validations(src_sheet, left)
+        target = validation.clear(target, [dst], decimal)
+        dr, dc = dst.r0 - src.r0, dst.c0 - src.c0
+        follow = rw.relocate(src_sheet.name, dst_sheet.name, src, dr, dc)
+        for tr in range(0, dst.rows, h):
+            for tc in range(0, dst.cols, w):
+                for rule, x in pieces:
+                    a0, b0, a1, b1 = x.r0 - src.r0, x.c0 - src.c0, x.r1 - src.r0, x.c1 - src.c0
+                    if op.transpose:
+                        a0, b0, a1, b1 = b0, a0, b1, a1
+                    r0, c0 = dst.r0 + tr + a0, dst.c0 + tc + b0
+                    if r0 > dst.r1 or c0 > dst.c1:
+                        continue
+                    cells = Rect(r0, c0, min(dst.r0 + tr + a1, dst.r1), min(dst.c0 + tc + b1, dst.c1))
+                    if op.cut:  # la regla vista desde su celda de origen, con las referencias de una fórmula movida
+                        here = validation.with_ranges(rule, [x], decimal)
+                        assert here is not None
+                        placed = validation.rewrite([here], follow, decimal)[0]
+                        placed = placed.model_copy(update={"ranges": [cells.to_list()]})
+                    else:  # copiar: la regla se extiende a las celdas pegadas
+                        copied = validation.with_ranges(rule, [cells], decimal)
+                        assert copied is not None
+                        placed = copied
+                    target = validation.add(target, placed, decimal)
+        return inverse + self._save_validations(dst_sheet, target)
+
+    def enforce_validation(self) -> None:
+        """Después de calcular el lote: lo escrito con `check` debe cumplir la regla de su celda (con su fórmula ya
+        calculada, como en Excel). Si no, el lote completo no se guarda y el error trae el aviso de la regla."""
+        if not self.checks:
+            return
+        rank = {"stop": 0, "warning": 1, "information": 2}
+        worst: tuple[int, validation.Rule, uuid.UUID, int, int] | None = None
+        by_sheet: dict[uuid.UUID, list[tuple[int, int, str]]] = defaultdict(list)
+        for (sid, r, c), level in sorted(self.checks.items()):
+            by_sheet[sid].append((r, c, level))
+        for sid, cells in by_sheet.items():
+            sheet = self.sheets.get(sid)
+            if sheet is None or sheet.deleted_at is not None or not sheet.validations:
+                continue
+            rules = validation.load(sheet.validations)
+            checker = validation.Checker(self.recalc, sheet)
+            for r, c, level in cells:
+                rule = validation.rule_at(rules, r, c)
+                if rule is None or not rule.show_error or (level == "stop" and rule.error_style != "stop"):
+                    continue
+                bad = not checker.valid(rule, self.recalc.value(sid, r, c), r, c)
+                if bad and (worst is None or rank[rule.error_style] < worst[0]):
+                    worst = (rank[rule.error_style], rule, sid, r, c)
+        if worst is not None:
+            _, rule, sid, r, c = worst
+            raise ApiError(
+                422,
+                "validation.rejected",
+                rule.error_message or validation.DEFAULT_ERROR,
+                {
+                    "style": rule.error_style,
+                    "title": rule.error_title,
+                    "text": rule.error_message,
+                    "sheet": str(sid),
+                    "r": r,
+                    "c": c,
+                },
+            )
+
     # ---- fórmulas: reescribir referencias y recalcular
 
     def recalculate(self) -> None:
@@ -1876,6 +2115,11 @@ class Applier:
             pos = moved(key[1], key[2])
             if pos is not None:
                 self.recalc.inputs_changed.add((sheet_id, *pos))
+        for key in [k for k in self.checks if k[0] == sheet_id]:
+            level = self.checks.pop(key)
+            pos = moved(key[1], key[2])
+            if pos is not None:
+                self.checks[(sheet_id, *pos)] = level
 
     def check_limits(self) -> None:
         for sheet_id in self.grown:
@@ -1906,6 +2150,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "page"
     if types <= FILTER_OPS:
         return "filter"
+    if types <= VALIDATION_OPS:
+        return "validation"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):

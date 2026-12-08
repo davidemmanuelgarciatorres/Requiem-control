@@ -104,6 +104,17 @@ class Recalc:
     def sheet_named(self, name: str) -> "WorkbookSheet | None":
         return self.by_name.get(name.casefold())
 
+    def prepare(self) -> None:
+        """Lo que hace falta para evaluar fuera del recálculo (las fórmulas de la validación de datos): las hojas por
+        nombre y los nombres definidos. El recálculo ya lo deja listo."""
+        if not self.by_name:
+            self.by_name = {s.name.casefold(): s for s in self.ap.live()}
+            self.load_names()
+
+    def evaluator(self, sheet_id: uuid.UUID, r: int, c: int) -> Evaluator:
+        """Evaluador para una fórmula que no está guardada en una celda, como si estuviera en (r, c)."""
+        return Evaluator(_Ctx(self, (sheet_id, r, c)), lookup)
+
     # ---- nombres definidos
 
     def load_names(self) -> None:

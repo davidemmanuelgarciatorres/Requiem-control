@@ -11,10 +11,11 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
+from app.sheets import validation
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.lexer import Ref, is_formula, ref_text
 from app.sheets.calc.parser import Node, names_in, refs_in
-from app.sheets.ops import FILTER_OPS, Applier, OpsIn, batch_kind
+from app.sheets.ops import FILTER_OPS, VALIDATION_OPS, Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
 MAX_WORKBOOKS = 500  # por organización (incluye la papelera)
@@ -288,8 +289,9 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
     for op in body.ops:
         applier.apply(op)
     applier.recalculate()
+    applier.enforce_validation()
     applier.check_limits()
-    quiet = {"recalc", "replace", "sort", "permute", *FILTER_OPS}
+    quiet = {"recalc", "replace", "sort", "permute", *FILTER_OPS, *VALIDATION_OPS}
     if all(op.type in quiet for op in body.ops) and not applier.changed and not applier.inverse:
         # Recalcular sin que cambie ningún valor, reemplazar sin coincidencias, ordenar lo que ya estaba en orden o
         # filtrar sin que cambie el filtro no es una edición: no sube la revisión ni queda en el historial.
@@ -423,6 +425,72 @@ def history(db: Session, wb: Workbook, limit: int = 50) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def _live_sheet(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> WorkbookSheet:
+    sheet = next((s for s in live_sheets(db, wb.id) if s.id == sheet_id), None)
+    if sheet is None:
+        raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+    return sheet
+
+
+def validation_rule(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
+    """La regla de validación de una celda, con sus fórmulas escritas desde esa celda (como las muestra Excel)."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    rule = validation.rule_at(validation.load(sheet.validations), r, c)
+    if rule is None:
+        return {"revision": wb.revision, "rule": None}
+    decimal = str({**DEFAULT_SETTINGS, **(wb.settings or {})}["decimal"])
+    out = rule.model_dump(mode="json")
+    out["f1"] = validation.at_cell(rule, rule.f1, r, c, decimal)
+    out["f2"] = validation.at_cell(rule, rule.f2, r, c, decimal)
+    return {"revision": wb.revision, "rule": out}
+
+
+def validation_choices(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
+    """Lo que muestra la lista desplegable de una celda, tal como se ve en las celdas de origen."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    rule = validation.rule_at(validation.load(sheet.validations), r, c)
+    if rule is None or rule.kind != "list":
+        return {"revision": wb.revision, "items": [], "truncated": False}
+    items, truncated = validation.Checker(Applier(db, wb).recalc, sheet).choices(rule, r, c)
+    return {"revision": wb.revision, "items": items, "truncated": truncated}
+
+
+def validation_invalid(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> dict[str, Any]:
+    """«Rodear con un círculo datos no válidos»: las celdas con datos que no cumplen la regla de su celda."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    rules = validation.load(sheet.validations)
+    spans = [(i, *x) for i, rule in enumerate(rules) if rule.kind != "any" for x in rule.ranges]
+    if not spans:
+        return {"revision": wb.revision, "cells": [], "truncated": False}
+    rows = db.execute(
+        text(
+            "SELECT t.i, sc.row, sc.col FROM sheet_cells sc JOIN unnest(CAST(:i AS int[]), CAST(:r0 AS int[]), "
+            "CAST(:c0 AS int[]), CAST(:r1 AS int[]), CAST(:c1 AS int[])) AS t(i, r0, c0, r1, c1) "
+            "ON sc.row BETWEEN t.r0 AND t.r1 AND sc.col BETWEEN t.c0 AND t.c1 "
+            "WHERE sc.sheet_id = :s AND sc.input IS NOT NULL ORDER BY sc.row, sc.col LIMIT :lim"
+        ),
+        {
+            "s": sheet.id,
+            "i": [x[0] for x in spans],
+            "r0": [x[1] for x in spans],
+            "c0": [x[2] for x in spans],
+            "r1": [x[3] for x in spans],
+            "c1": [x[4] for x in spans],
+            "lim": validation.MAX_SCAN + 1,
+        },
+    ).all()
+    recalc = Applier(db, wb).recalc
+    checker = validation.Checker(recalc, sheet)
+    cells: list[list[int]] = []
+    for x in rows[: validation.MAX_SCAN]:
+        if not checker.valid(rules[x.i], recalc.value(sheet.id, x.row, x.col), x.row, x.col):
+            cells.append([x.row, x.col])
+            if len(cells) >= validation.MAX_INVALID:
+                break
+    truncated = len(rows) > validation.MAX_SCAN or len(cells) >= validation.MAX_INVALID
+    return {"revision": wb.revision, "cells": cells, "truncated": truncated}
 
 
 def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:

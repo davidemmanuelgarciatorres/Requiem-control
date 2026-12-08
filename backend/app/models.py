@@ -686,6 +686,7 @@ class WorkbookSheet(Base):
     merges: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)
     page_setup: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     auto_filter: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)  # Datos → Filtrar
+    validations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Validación
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

@@ -19,7 +19,7 @@ from app.sheets import filtering, search, service, sorting
 from app.sheets.calc.functions.catalog import catalog
 from app.sheets.files import service as files
 from app.sheets.ops import OpsIn
-from app.sheets.refs import Rect
+from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 
 router = APIRouter(prefix="/api/workbooks", tags=["spreadsheet"])
 
@@ -310,6 +310,44 @@ def filter_values(
     state.range = filtering.extend_down(db, sheet, state.rect).to_list()
     settings = {**service.DEFAULT_SETTINGS, **(wb.settings or {})}
     return {"revision": wb.revision, **filtering.column_values(db, sheet, state, col, settings)}
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/validation")
+def validation_rule(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r: int = Query(ge=0, lt=MAX_ROWS),
+    c: int = Query(ge=0, lt=MAX_COLS),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """La regla de validación de datos de una celda, con sus fórmulas escritas desde esa celda (como las muestra el
+    cuadro de Excel con esa celda activa)."""
+    return service.validation_rule(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/validation/list")
+def validation_list(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r: int = Query(ge=0, lt=MAX_ROWS),
+    c: int = Query(ge=0, lt=MAX_COLS),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Los elementos de la lista desplegable de una celda (validación «Lista»), tal como se ven en su origen."""
+    return service.validation_choices(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/validation/invalid")
+def validation_invalid(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Rodear con un círculo datos no válidos: las celdas con datos que no cumplen la regla de su celda."""
+    return service.validation_invalid(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
 
 
 @router.get("/{workbook_id}/sheets/{sheet_id}/errors")
