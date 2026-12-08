@@ -30,6 +30,7 @@ from app.sheets.files import (
     html_write,
     ods_read,
     ods_write,
+    validations,
     xls_read,
     xlsx_read,
     xlsx_write,
@@ -134,6 +135,8 @@ def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
                 s.cells[key] = (new, value, style)
     for n in book.names:
         n.formula = rw.rewrite(n.formula, ".", fn)
+    for s in book.sheets:
+        validations.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
 
 
 def _import_names(book: BookData, rows: list[WorkbookSheet], decimal: str = ".") -> list[dict[str, Any]]:
@@ -220,6 +223,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             hidden_cols=s.hidden_cols,
             merges=s.merges,
             page_setup=s.page_setup,
+            validations=validations.rules_for(s, wb.settings, book.report),
         )
         db.add(row)
         rows.append(row)
@@ -309,7 +313,10 @@ def import_into(
         if renamed:
             _follow_renamed_sheets(book, renamed)
         anchor = next((i for i, s in enumerate(live) if s.id == sheet_id), len(live) - 1)
-        rows = [applier.import_sheet(s, anchor + 1 + k) for k, s in enumerate(book.sheets)]
+        rows = [
+            applier.import_sheet(s, anchor + 1 + k, validations.rules_for(s, settings, book.report))
+            for k, s in enumerate(book.sheets)
+        ]
         new_ids = [r.id for r in rows]
         placed = list(zip(rows, book.sheets, strict=True))
         for name in applier.add_names(_import_names(book, rows, str(settings["decimal"]))):
@@ -324,6 +331,8 @@ def import_into(
             book.report.warn("merges_here", n=len(source.merges))
         if source.auto_filter:
             book.report.warn("filters_here")  # en una celda no se trae el filtro (como al pegar)
+        if source.validations:
+            book.report.warn("validations_here", n=len(source.validations))  # ni las reglas de validación
         decimal = str(settings["decimal"])
         states: list[CellState] = []
         for (r, c), (raw, _value, style) in sorted(source.cells.items()):

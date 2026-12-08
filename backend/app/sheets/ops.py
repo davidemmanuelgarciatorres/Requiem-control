@@ -1577,9 +1577,10 @@ class Applier:
         self._copy_sheet_names(source, copy)
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
 
-    def import_sheet(self, data: Any, position: int) -> WorkbookSheet:
+    def import_sheet(self, data: Any, position: int, validations: list[dict[str, Any]] | None = None) -> WorkbookSheet:
         """Una hoja leída de un archivo (`files.model.SheetData`, ya con las entradas del libro) como hoja nueva, con su
-        formato, tamaños, ocultas, combinadas e inmovilizado. Deshacer la elimina (y rehacer la recupera completa)."""
+        formato, tamaños, ocultas, combinadas, inmovilizado y sus reglas de validación de datos (ya escritas como en
+        este libro). Deshacer la elimina (y rehacer la recupera completa)."""
         live = self.live()
         if len(live) >= MAX_SHEETS:
             raise _limit("sheet.too_many", "El libro llegó al máximo de hojas.", limit=MAX_SHEETS)
@@ -1601,6 +1602,7 @@ class Applier:
             hidden_cols=data.hidden_cols,
             merges=data.merges,
             page_setup=data.page_setup,
+            validations=validations or [],
         )
         self.db.add(sheet)
         self.db.flush()

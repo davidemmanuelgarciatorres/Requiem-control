@@ -33,6 +33,10 @@ class SheetData:
     # Filas que el archivo marca como ocultas por un filtro (ODS: `table:visibility="filter"`), aparte de las ocultas a
     # mano; al terminar de leer pasan al filtro de la hoja o, si no tiene, a las ocultas a mano.
     filter_rows: list[list[int]] = field(default_factory=list)
+    # Validación de datos (app.sheets.files.validations.Neutral): las reglas tal como vienen del archivo.
+    validations: list[dict[str, Any]] = field(default_factory=list)
+    # ODS: celdas marcadas con cada regla (`table:content-validation-name`), hasta leer todas las definiciones.
+    validation_marks: dict[str, list[list[int]]] = field(default_factory=dict)
 
 
 @dataclass

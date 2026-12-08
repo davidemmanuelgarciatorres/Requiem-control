@@ -2,14 +2,16 @@
 
 openpyxl lee el archivo sin ejecutar macros ni seguir vínculos externos. Antes se valida el paquete por su contenido
 (OOXML real, sin cifrar, sin compresión desproporcionada). Se conservan valores, fórmulas, formatos, combinadas,
-anchos y altos, filas y columnas ocultas, inmovilizado, color de pestaña y hojas ocultas; lo demás se cuenta en el
-informe para que la persona sepa qué no se importó.
+anchos y altos, filas y columnas ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro (`autofilter.py`)
+y la validación de datos (`validations.py`); lo demás se cuenta en el informe para que la persona sepa qué no se
+importó.
 """
 
 import colorsys
 import io
 import math
 import re
+import warnings
 import zipfile
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -33,7 +35,7 @@ from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import parse_ref
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import autofilter
+from app.sheets.files import autofilter, validations
 from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -45,6 +47,8 @@ MAX_COMPRESSION_RATIO = 200
 DEFAULT_COL_PX = 100  # ancho de columna predeterminado de REQUIEM (frontend/src/features/spreadsheet/layout.ts)
 MIN_PX, MAX_PX = 4, 2000
 MAX_ROW_HEIGHTS = 20_000  # altos propios por hoja (viajan al navegador cada vez que se abre el libro)
+# openpyxl descarta (y avisa) la extensión x14 de la validación de datos; `validations.py` la lee del XML.
+warnings.filterwarnings("ignore", message="Data Validation extension is not supported", module="openpyxl")
 _EXTERNAL = re.compile(r"\[\d+\]")  # [1]Hoja!A1: vínculo a otro libro (las referencias de tabla son Tabla[Col])
 _HEX = re.compile(r"^[0-9A-Fa-f]{6}$")
 _BORDERS = {
@@ -132,6 +136,7 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     reader = _Reader(wb, report)
     sheets = [reader.sheet(ws) for ws in wb.worksheets]
     reader.workbook_warnings()
+    validations.read_xlsx(content, sheets, report, date1904=wb.epoch == CALENDAR_MAC_1904)
     _attach_cached(content, sheets, reader.from_cache)
     return BookData(sheets, report, names=reader.names())
 
@@ -308,7 +313,6 @@ class _Reader:
         warn("images", name, len(getattr(ws, "_images", [])))
         warn("pivots", name, len(getattr(ws, "_pivots", [])))
         warn("tables", name, len(ws.tables))
-        warn("validations", name, len(ws.data_validations.dataValidation))
         warn("conditional_formats", name, sum(1 for _ in ws.conditional_formatting))
         warn("comments", name, comments)
         warn("hyperlinks", name, links)

@@ -18,15 +18,17 @@ from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
-from app.sheets import filtering, values
+from app.sheets import filtering, validation, values
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
-from app.sheets.files import odf_filter
+from app.sheets.files import odf_filter, odf_validations
 from app.sheets.files.autofilter import merge_spans
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
+from app.sheets.files.validations import Unsupported
 from app.sheets.files.xlsx_write import SheetRows
+from app.sheets.refs import a1
 
 DEFAULT_COL_PX = 100
 DEFAULT_ROW_PX = 24
@@ -298,7 +300,10 @@ def build_ods(
         "sheets": {s.sheet.name for s in sheets},
     }
     named = _named_expressions(sheets, defined or [], ctx)
-    tables = [_table(rows, ctx, named.get(str(rows.sheet.id), "")) for rows in sheets]
+    checks, marks = _content_validations(sheets, ctx)
+    tables = [
+        _table(rows, ctx, named.get(str(rows.sheet.id), ""), marks.get(str(rows.sheet.id), [])) for rows in sheets
+    ]
     filters = [
         odf_filter.write_range(rows.sheet.name, i, state, settings)
         for i, rows in enumerate(sheets)
@@ -308,7 +313,7 @@ def build_ods(
     content = (
         f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NAMESPACES} office:version="1.3">'
         f"<office:automatic-styles>{''.join(styles.xml)}</office:automatic-styles>"
-        f"<office:body><office:spreadsheet>{_CALCULATION}{''.join(tables)}{named.get('', '')}{ranges}"
+        f"<office:body><office:spreadsheet>{_CALCULATION}{checks}{''.join(tables)}{named.get('', '')}{ranges}"
         "</office:spreadsheet></office:body></office:document-content>"
     )
     buf = io.BytesIO()
@@ -347,7 +352,79 @@ def _named_expressions(sheets: list[SheetRows], defined: list[dict[str, Any]], c
     return {k: f"<table:named-expressions>{''.join(v)}</table:named-expressions>" for k, v in groups.items()}
 
 
-def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
+Mark = tuple[int, int, int, int, str]  # celdas [fila, columna, fila final, columna final] con la regla de ese nombre
+
+
+def _content_validations(sheets: list[SheetRows], ctx: dict[str, Any]) -> tuple[str, dict[str, list[Mark]]]:
+    """`table:content-validations` (una por regla, como las guarda LibreOffice) y, por hoja, las celdas que nombran
+    cada una. Las reglas con una fórmula que no se puede escribir en el archivo se omiten."""
+    decimal = str(ctx["decimal"])
+    dmy = bool(ctx["settings"].get("dmy", True))
+    items: list[str] = []
+    marks: dict[str, list[Mark]] = {}
+    for rows in sheets:
+        s = rows.sheet
+        for rule in validation.load(getattr(s, "validations", None)):
+            try:
+                condition = odf_validations.write_condition(rule, decimal, dmy, ctx["sheets"])
+            except Unsupported:
+                continue
+            name = f"val{len(items) + 1}"
+            ar, ac = validation.anchor(rule)
+            attrs = [f"table:name={quoteattr(name)}"]
+            if condition is not None:
+                attrs.append(f"table:condition={quoteattr(condition)}")
+            attrs.append(f'table:allow-empty-cell="{_flag(rule.allow_blank)}"')
+            if rule.kind == "list":
+                attrs.append(f'table:display-list="{"unsorted" if rule.dropdown else "no"}"')
+            attrs.append(f"table:base-cell-address={quoteattr(f'{odf_sheet(s.name)}.{a1(ar, ac)}')}")
+            body = ""
+            if rule.show_input or rule.input_title or rule.input_message:
+                title = f" table:title={quoteattr(rule.input_title)}" if rule.input_title else ""
+                text = paragraphs(rule.input_message) if rule.input_message else ""
+                body += (
+                    f'<table:help-message{title} table:display="{_flag(rule.show_input)}">{text}</table:help-message>'
+                )
+            title = f" table:title={quoteattr(rule.error_title)}" if rule.error_title else ""
+            text = paragraphs(rule.error_message) if rule.error_message else ""
+            body += (
+                f'<table:error-message{title} table:message-type="{rule.error_style}"'
+                f' table:display="{_flag(rule.show_error)}">{text}</table:error-message>'
+            )
+            items.append(f"<table:content-validation {' '.join(attrs)}>{body}</table:content-validation>")
+            for box in validation.rects(rule):
+                marks.setdefault(str(s.id), []).append((box.r0, box.c0, box.r1, box.c1, name))
+    xml = f"<table:content-validations>{''.join(items)}</table:content-validations>" if items else ""
+    return xml, marks
+
+
+def _flag(on: bool) -> str:
+    return "true" if on else "false"
+
+
+class _Marks:
+    """Las reglas de validación de cada fila de una hoja: tramos de columnas con su nombre. Se consulta fila por fila,
+    en orden, como se escribe la hoja."""
+
+    def __init__(self, marks: list[Mark]) -> None:
+        self.items = sorted(marks)
+        self.bounds = sorted({m[0] for m in marks} | {m[2] + 1 for m in marks})
+        self.i = 0
+        self.active: list[Mark] = []
+
+    def at(self, r: int) -> list[tuple[int, int, str]]:
+        while self.i < len(self.items) and self.items[self.i][0] <= r:
+            self.active.append(self.items[self.i])
+            self.i += 1
+        self.active = [m for m in self.active if m[2] >= r]
+        return sorted((m[1], m[3], m[4]) for m in self.active if m[0] <= r)
+
+    def cuts(self, start: int, end: int) -> list[int]:
+        """Filas entre `start` y `end` (sin incluirlas) donde empieza o termina alguna regla."""
+        return self.bounds[bisect.bisect_right(self.bounds, start) : bisect.bisect_left(self.bounds, end)]
+
+
+def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Mark] | None = None) -> str:
     s = rows.sheet
     styles: _Styles = ctx["styles"]
     cells: dict[int, list[tuple[int, str | None, dict[str, Any] | None, dict[str, Any] | None]]] = {}
@@ -358,7 +435,17 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
     widths = {int(k): int(v) for k, v in (s.col_widths or {}).items()}
     hidden_cols = [list(x) for x in s.hidden_cols or []]
     merges = [list(m) for m in s.merges or []]
-    ncols = max([max_c + 1, *[c + 1 for c in widths], *[b + 1 for _, b in hidden_cols], *[m[3] + 1 for m in merges], 1])
+    marks = marks or []
+    ncols = max(
+        [
+            max_c + 1,
+            *[c + 1 for c in widths],
+            *[b + 1 for _, b in hidden_cols],
+            *[m[3] + 1 for m in merges],
+            *[m[3] + 1 for m in marks],
+            1,
+        ]
+    )
     ncols = min(ncols, 16384)
     out = [f'<table:table table:name={quoteattr(s.name)} table:style-name="{styles.table(s.hidden, s.color)}">']
     # columnas: corridas de igual ancho y visibilidad
@@ -406,30 +493,38 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "") -> str:
             return ' table:visibility="filter"'
         return ""
 
+    checks = _Marks(marks)
+    tops_by_row: dict[int, list[int]] = {}
+    for r0, c0 in sorted(tops):
+        tops_by_row.setdefault(r0, []).append(c0)
+
     def gap(start: int, end: int) -> None:
-        """Filas vacías [start, end): repetidas, partidas donde cambia si están ocultas."""
+        """Filas vacías [start, end): repetidas, partidas donde cambia si están ocultas o qué reglas tienen."""
         points = sorted(
             {
                 start,
                 end,
                 *[a for a, _ in [*by_hand, *by_filter] if start < a < end],
                 *[b + 1 for _, b in [*by_hand, *by_filter] if start < b + 1 < end],
+                *checks.cuts(start, end),
             }
         )
         for a, b in itertools.pairwise(points):
             vis = visibility(a)
             rep = f' table:number-rows-repeated="{b - a}"' if b - a > 1 else ""
-            empty = f'<table:table-cell table:number-columns-repeated="{ncols}"/>'
-            out.append(f'<table:table-row table:style-name="{default_row}"{rep}{vis}>{empty}</table:table-row>')
+            body = _row_cells(a, [], [], {}, ncols, ctx, checks.at(a), [])
+            out.append(f'<table:table-row table:style-name="{default_row}"{rep}{vis}>{body}</table:table-row>')
 
     cur = 0
-    last = max([*special, *[b for _, b in hidden_rows if b < 1_048_576]], default=-1)
+    last = max([*special, *[b for _, b in hidden_rows if b < 1_048_576], *[m[2] for m in marks]], default=-1)
     for r in special:
         if r > cur:
             gap(cur, r)
         style = styles.row(heights[r], True) if r in heights else default_row
         vis = visibility(r)
-        body = _row_cells(r, cells.get(r, []), covered.get(r, []), tops, ncols, ctx)
+        body = _row_cells(
+            r, cells.get(r, []), covered.get(r, []), tops, ncols, ctx, checks.at(r), tops_by_row.get(r, [])
+        )
         out.append(f'<table:table-row table:style-name="{style}"{vis}>{body}</table:table-row>')
         cur = r + 1
     if last + 1 > cur:
@@ -447,20 +542,36 @@ def _row_cells(
     tops: dict[tuple[int, int], tuple[int, int]],
     ncols: int,
     ctx: dict[str, Any],
+    checks: list[tuple[int, int, str]] | None = None,
+    row_tops: list[int] | None = None,
 ) -> str:
+    """Las celdas de una fila. `checks`: tramos de columnas con regla de validación (se nombra en cada celda);
+    `row_tops`: columnas donde empieza una combinada en esta fila."""
     by_col = {c: (raw, value, style) for c, raw, value, style in row}
     cover: set[int] = set()
     for a, b in covered:
         cover.update(range(a, b + 1))
+    checks = checks or []
+    starts = [m[0] for m in checks]
+    # Columnas donde algo cambia: ahí termina una corrida de celdas vacías iguales.
+    events = sorted({*by_col, *cover, *(row_tops or []), *[m[0] for m in checks], *[m[1] + 1 for m in checks], ncols})
+
+    def check(c: int) -> str:
+        i = bisect.bisect_right(starts, c) - 1
+        if i >= 0 and checks[i][1] >= c:
+            return f" table:content-validation-name={quoteattr(checks[i][2])}"
+        return ""
+
     out: list[str] = []
     c = 0
     while c < ncols:
+        name = check(c)
         if c in cover:
             end = c
-            while end + 1 < ncols and end + 1 in cover and end + 1 not in by_col:
+            while end + 1 < ncols and end + 1 in cover and end + 1 not in by_col and check(end + 1) == name:
                 end += 1
             rep = f' table:number-columns-repeated="{end - c + 1}"' if end > c else ""
-            out.append(f"<table:covered-table-cell{rep}/>")
+            out.append(f"<table:covered-table-cell{rep}{name}/>")
             c = end + 1
             continue
         span = ""
@@ -469,14 +580,12 @@ def _row_cells(
             span = f'table:number-columns-spanned="{cols_n}" table:number-rows-spanned="{rows_n}"'
         if c in by_col or span:
             raw, value, style = by_col.get(c, (None, None, None))
-            out.append(_cell_xml(raw, value, style, ctx, span))
+            out.append(_cell_xml(raw, value, style, ctx, (span + name).strip()))
             c += 1
             continue
-        end = c
-        while end + 1 < ncols and end + 1 not in by_col and end + 1 not in cover and (r, end + 1) not in tops:
-            end += 1
+        end = min(events[bisect.bisect_right(events, c)], ncols) - 1  # hasta antes del siguiente cambio
         rep = f' table:number-columns-repeated="{end - c + 1}"' if end > c else ""
-        out.append(f"<table:table-cell{rep}/>")
+        out.append(f"<table:table-cell{rep}{name}/>")
         c = end + 1
     return "".join(out)
 

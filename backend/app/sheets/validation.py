@@ -10,7 +10,7 @@ como Excel: desde A1, «la celda de arriba» es la de la última fila). Sin «=�
 escribieron: números, fechas u horas, o, en una lista, sus elementos separados por el separador de argumentos del
 libro («,» o, con coma decimal, «;»).
 
-Como en Excel, solo se revisa lo que se escribe en una celda (`set_cells` con `validate`): pegar, rellenar,
+Como en Excel, solo se revisa lo que se escribe en una celda (`set_cells` con `check`): pegar, rellenar,
 reemplazar, ordenar o importar no revisan, y «Rodear con un círculo datos no válidos» busca después las celdas con
 datos que no cumplen su regla.
 """

@@ -3,8 +3,8 @@
 El contenido se lee en streaming (fila por fila, liberando lo ya leído): un ODS puede declarar millones de filas o
 columnas repetidas vacías, que no se expanden. Se conservan valores, fechas, fórmulas (OpenFormula → REQUIEM),
 formatos (fuente, colores, relleno, alineación, ajuste, bordes, formatos numéricos), combinadas, anchos y altos,
-ocultas, inmovilizado (settings.xml), color de pestaña, hojas ocultas y el filtro automático (`odf_filter.py`). Las
-macros nunca se ejecutan.
+ocultas, inmovilizado (settings.xml), color de pestaña, hojas ocultas, el filtro automático (`odf_filter.py`) y la
+validación de datos (`odf_validations.py`). Las macros nunca se ejecutan.
 """
 
 import bisect
@@ -22,10 +22,12 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import odf_filter
+from app.sheets.files import odf_filter, odf_validations
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
-from app.sheets.files.odf_numfmt import Unsupported, excel_code
+from app.sheets.files.odf_numfmt import Unsupported as UnsupportedFormat
+from app.sheets.files.odf_numfmt import excel_code
+from app.sheets.files.validations import Unsupported
 from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, _overlaps, _px, _valid, input_for
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
 from app.sheets.refs import MAX_COLS, MAX_ROWS, a1
@@ -40,6 +42,7 @@ MAX_COMPRESSION_RATIO = 200
 DEFAULT_COL_PX = 100
 LO_DEFAULT_COL_PX = 85  # 2.258 cm, ancho predeterminado de LibreOffice
 MAX_STYLE_ONLY_SPAN = 100  # celdas solo con formato repetidas más que esto (áreas enteras con formato) se omiten
+MAX_VALIDATION_MARKS = 20_000  # tramos de celdas con una misma regla de validación, por hoja (un archivo normal: pocos)
 _NS = {
     "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
     "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
@@ -114,6 +117,7 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
                 reader.read_content(stream)
             for sheet in reader.sheets:
                 odf_filter.settle(sheet)
+                odf_validations.settle(sheet, reader.validation_defs, report)
     except ElementTree.ParseError as e:
         raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo ODS.") from e
     if not reader.sheets:
@@ -153,6 +157,8 @@ class _Reader:
         self.cell_cache: dict[str | None, dict[str, Any] | None] = {}
         self.sheet: SheetData | None = None
         self.names: list[NameData] = []
+        # Reglas de validación de datos por nombre (None: una que REQUIEM no puede leer).
+        self.validation_defs: dict[str, dict[str, Any] | None] = {}
 
     # ---- estilos
 
@@ -273,7 +279,7 @@ class _Reader:
         if ds := p.get("data-style"):
             try:
                 code = excel_code(ds, self.number_styles)
-            except Unsupported:
+            except UnsupportedFormat:
                 code = None
                 self.report.warn("number_formats", self.sheet.name if self.sheet else None)
             if code and code != "General":
@@ -327,7 +333,9 @@ class _Reader:
                     self._named(named, scope)
                 el.clear()
             elif tag == q("table:content-validations"):
-                self.report.warn("validations", n=len(list(el)))
+                for item in el:
+                    if item.tag == q("table:content-validation"):
+                        self._content_validation(item)
                 el.clear()
             elif tag == q("table:data-pilot-tables"):
                 self.report.warn("pivots", n=len(list(el)))
@@ -359,6 +367,57 @@ class _Reader:
             return
         self.names.append(NameData(name, formula, scope))
 
+    def _content_validation(self, el: ElementTree.Element) -> None:
+        """Una regla de validación de datos (`table:content-validation`) en la forma neutra, sin sus celdas."""
+        name = el.get(q("table:name")) or ""
+        try:
+            rule = odf_validations.read_condition(el.get(q("table:condition")))
+            base = odf_validations.base_cell(el.get(q("table:base-cell-address")))
+        except (Unsupported, ValueError):
+            self.validation_defs[name] = None
+            return
+        help_el, error_el = el.find(q("table:help-message")), el.find(q("table:error-message"))
+
+        def message(part: ElementTree.Element | None) -> tuple[bool, str | None, str | None]:
+            if part is None:
+                return False, None, None  # como LibreOffice: sin el elemento, el mensaje no se muestra
+            text = "\n".join(_paragraph_text(p) for p in part.iter(q("text:p")))
+            return part.get(q("table:display")) == "true", part.get(q("table:title")), text or None
+
+        show_input, input_title, input_message = message(help_el)
+        show_error, error_title, error_message = message(error_el)
+        style = error_el.get(q("table:message-type")) if error_el is not None else None
+        self.validation_defs[name] = {
+            **rule,
+            "allow_blank": el.get(q("table:allow-empty-cell"), "true") == "true",
+            "dropdown": el.get(q("table:display-list"), "unsorted") not in ("no", "none"),
+            "show_input": show_input,
+            "input_title": input_title,
+            "input_message": input_message,
+            "show_error": show_error,
+            "error_style": style if style in ("warning", "information") else "stop",
+            "error_title": error_title,
+            "error_message": error_message,
+            "base": base,
+        }
+
+    def _mark(self, state: dict[str, Any], name: str, r0: int, c0: int, r1: int, c1: int) -> None:
+        """Celdas con la regla `name`. Las de una columna (o tramo de columnas) en filas seguidas se juntan."""
+        sheet = self.sheet
+        assert sheet is not None
+        key = (name, c0, c1)
+        last = state["vlast"].get(key)
+        if last is not None and last[2] + 1 == r0:
+            last[2] = r1
+            return
+        marks = sheet.validation_marks.setdefault(name, [])
+        if len(marks) >= MAX_VALIDATION_MARKS:
+            state["vtoo_many"] = True
+            return
+        box = [r0, c0, r1, c1]
+        marks.append(box)
+        state["vlast"][key] = box
+
     def _start_sheet(self, el: ElementTree.Element, state: dict[str, Any]) -> None:
         name = el.get(q("table:name")) or f"Hoja {len(self.sheets) + 1}"
         props = self._resolve(el.get(q("table:style-name")))
@@ -373,7 +432,7 @@ class _Reader:
         if el.get(q("table:print-ranges")):
             self.report.warn("print_settings", name)
         state.clear()
-        state.update(r=0, max_r=0, max_c=0, widths={}, hidden_cols=[], hidden_rows=[], filter_rows=[], col=0)
+        state.update(r=0, max_r=0, max_c=0, widths={}, hidden_cols=[], hidden_rows=[], filter_rows=[], col=0, vlast={})
 
     def _column(self, el: ElementTree.Element, state: dict[str, Any], cols: list[Any], starts: list[int]) -> None:
         repeat = int(el.get(q("table:number-columns-repeated")) or 1)
@@ -428,6 +487,8 @@ class _Reader:
         c = 0
         for cell in el:
             crep = int(cell.get(q("table:number-columns-repeated")) or 1)
+            if c < MAX_COLS and (vname := cell.get(q("table:content-validation-name"))):
+                self._mark(state, vname, r0, c, r0 + repeat - 1, min(c + crep, MAX_COLS) - 1)
             if cell.tag != q("table:table-cell") or c >= MAX_COLS:
                 c += crep
                 continue
@@ -508,6 +569,8 @@ class _Reader:
         for c, px in state["widths"].items():
             if c > max_c and px not in (LO_DEFAULT_COL_PX, DEFAULT_COL_PX):
                 sheet.col_widths[str(c)] = px  # columnas con ancho propio aunque estén vacías
+        if state.get("vtoo_many"):
+            self.report.warn("validations", sheet.name)  # demasiado repartida: el resto de sus celdas no se trae
         sheet.hidden_cols = _merge_ranges(state["hidden_cols"], MAX_COLS)
         sheet.hidden_rows = _merge_ranges(state["hidden_rows"], MAX_ROWS)
         sheet.filter_rows = _merge_ranges(state["filter_rows"], MAX_ROWS)

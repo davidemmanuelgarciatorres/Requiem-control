@@ -120,11 +120,11 @@ def sample_book() -> bytes:
     ws.row_dimensions[10].hidden = True
     ws.freeze_panes = "A2"
     ws.sheet_properties.tabColor = "00B050"
-    # Lo que REQUIEM todavía no importa: se cuenta en el informe.
-    ws["A2"].comment = Comment("Revisar precio", "Ana")
-    dv = DataValidation(type="list", formula1='"Sí,No"')
+    dv = DataValidation(type="list", formula1='"Sí,No"')  # validación de datos: se importa (fase 4)
     ws.add_data_validation(dv)
     dv.add("F2")
+    # Lo que REQUIEM todavía no importa: se cuenta en el informe.
+    ws["A2"].comment = Comment("Revisar precio", "Ana")
     ws.conditional_formatting.add("B2:B4", CellIsRule(operator="greaterThan", formula=["10"], font=Font(bold=True)))
     chart = BarChart()
     chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=4), titles_from_data=True)
@@ -184,8 +184,10 @@ def test_import_xlsx_keeps_values_formulas_formats_and_layout(client):
     assert cells(client, wb, otra)[(0, 1)]["v"] == {"t": "n", "v": pytest.approx(21 + 185 + 1249.9 + 389.5)}
     assert c[(5, 3)]["v"] == {"t": "e", "v": "#VALUE!"}  # =Precios_IVA*2: un rango donde va un valor, como Excel
 
+    assert [(v["kind"], v["f1"], v["ranges"]) for v in ventas["validations"]] == [("list", "Sí, No", [[1, 5, 1, 5]])]
     codes = {w["code"] for w in report["warnings"]}
-    assert {"charts", "comments", "validations", "conditional_formats", "defined_names", "unknown_functions"} <= codes
+    assert {"charts", "comments", "conditional_formats", "defined_names", "unknown_functions"} <= codes
+    assert "validations" not in codes
     assert warning(report, "unknown_functions")["items"] == ["FOOBAR"]
     assert warning(report, "fonts")["items"] == ["Aptos"]
     assert warning(report, "defined_names")["items"] == ["Oculto"]

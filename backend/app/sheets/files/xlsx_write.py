@@ -25,7 +25,7 @@ from openpyxl.xml.functions import Element, SubElement
 
 from app.sheets import filtering, page
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter
+from app.sheets.files import autofilter, validations
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 
 DEFAULT_COL_PX = 100
@@ -156,6 +156,7 @@ def build_xlsx(
             _page_setup(ws, page.load(s.page_setup))
         if (state := filtering.load(s.auto_filter)) is not None:
             autofilter.write_xlsx(ws, book, state, settings)
+        validations.write_xlsx(ws, s, settings, names)
     _defined_names(book, sheets, names, decimal, defined or [])
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")

@@ -57,3 +57,5 @@ disallow_incomplete_defs = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+# openpyxl avisa que descarta la extensión x14 de la validación de datos: REQUIEM la lee aparte (sheets/files/validations.py).
+filterwarnings = ["ignore:Data Validation extension is not supported:UserWarning"]
