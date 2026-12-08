@@ -43,10 +43,10 @@ def rejected(client, wb, *ops):
     return error
 
 
-def choices(client, wb, sheet, r, c):
+def choices(client, wb, sheet, r, c, inputs=False):
     res = client.get(f"/api/workbooks/{wb['id']}/sheets/{sheet}/validation/list?r={r}&c={c}")
     assert res.status_code == 200, res.text
-    return res.json()["items"]
+    return [(x["text"], x["input"]) if inputs else x["text"] for x in res.json()["items"]]
 
 
 def invalid(client, wb, sheet):
@@ -147,6 +147,39 @@ def test_lists_written_by_hand_or_read_from_cells_with_the_dropdown(client):
     bad = apply(client, wb, rule(s1, [(0, 3, 0, 3)], "list", f1="=$E$1:$F$2"), status=422)
     assert bad["error"]["code"] == "validation.list_source"
     assert choices(client, wb, s1, 20, 20) == []  # sin regla de lista no hay lista
+
+
+def test_picking_from_the_dropdown_always_writes_a_value_that_is_in_the_list(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(
+        client,
+        wb,
+        put(s1, (0, 4, "'001"), (1, 4, "3.14159"), (2, 4, "1500"), (3, 4, "'=no es fórmula"), (4, 4, "Sí")),
+        {"type": "style", "sheet": s1, "ranges": [[1, 4, 1, 4]], "patch": {"nf": "0.00"}},
+        {"type": "style", "sheet": s1, "ranges": [[2, 4, 2, 4]], "patch": {"nf": "#,##0"}},
+        rule(s1, [(0, 0, 9, 0)], "list", f1="=$E$1:$E$5"),
+    )
+    items = choices(client, wb, s1, 0, 0, inputs=True)
+    # Lo que se ve; y lo que se escribe: lo que se ve si da el mismo valor y, si no, el valor exacto.
+    assert items == [
+        ("001", "'001"),
+        ("3.14", "3.14159"),
+        ("1,500", "1,500"),
+        ("=no es fórmula", "'=no es fórmula"),
+        ("Sí", "Sí"),
+    ]
+    for i, (_, value) in enumerate(items):
+        apply(client, wb, typed(s1, (i, 0, value)))
+    cells = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/cells?r0=0&c0=0&r1=4&c1=0").json()["cells"]
+    assert [x["v"] for x in cells] == [
+        {"t": "s", "v": "001"},
+        {"t": "n", "v": 3.14159},
+        {"t": "n", "v": 1500},
+        {"t": "s", "v": "=no es fórmula"},
+        {"t": "s", "v": "Sí"},
+    ]
+    assert invalid(client, wb, s1)["cells"] == []
 
 
 def test_dates_times_text_length_bounds_from_cells_and_custom_formulas(client):

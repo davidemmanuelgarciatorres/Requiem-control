@@ -454,7 +454,7 @@ def validation_choices(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c
     if rule is None or rule.kind != "list":
         return {"revision": wb.revision, "items": [], "truncated": False}
     items, truncated = validation.Checker(Applier(db, wb).recalc, sheet).choices(rule, r, c)
-    return {"revision": wb.revision, "items": items, "truncated": truncated}
+    return {"revision": wb.revision, "items": [x._asdict() for x in items], "truncated": truncated}
 
 
 def validation_invalid(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> dict[str, Any]:

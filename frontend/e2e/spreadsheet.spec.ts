@@ -848,6 +848,124 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('data validation: a list with its dropdown and input message, the stop alert, circles, clear, undo and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const dataMenu = async (item: string | RegExp) => {
+      await menu(page, 'Datos').click();
+      await page.getByRole('menuitem', { name: item, exact: typeof item === 'string' }).click();
+    };
+    const toast = (text: string) => page.getByRole('status').filter({ hasText: text });
+    const circles = page.locator('.rc-grid-circle');
+    // Un dato que ya estaba antes de la regla: la validación solo revisa lo que se escribe después (como Excel).
+    await typeIn(page, 'B1', 'Estado');
+    await typeIn(page, 'B4', 'Perdido');
+    await expect(cell(page, 'B4')).toHaveText('Perdido');
+
+    // Datos → Validación de datos sobre B2:B6: una lista con mensaje de entrada.
+    await goTo(page, 'B2:B6');
+    await dataMenu('Validación de datos');
+    const dialog = page.getByRole('dialog', { name: 'Validación de datos' });
+    await dialog.getByRole('combobox', { name: 'Permitir' }).selectOption({ label: 'Lista' });
+    await dialog.getByRole('textbox', { name: 'Origen' }).fill('Pendiente, Enviado, Entregado');
+    await expect(dialog.getByRole('checkbox', { name: 'Celda con lista desplegable' })).toBeChecked();
+    await dialog.getByRole('tab', { name: 'Mensaje de entrada' }).click();
+    await dialog.getByRole('textbox', { name: 'Título' }).fill('Estado del pedido');
+    await dialog.getByRole('textbox', { name: 'Mensaje de entrada' }).fill('Elige de la lista.');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(toast('Validación de datos aplicada a B2:B6.')).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+
+    // La celda activa muestra su mensaje de entrada y la flecha de la lista; elegir escribe el valor.
+    await expect(page.getByRole('tooltip')).toContainText('Estado del pedido');
+    await expect(page.getByRole('tooltip')).toContainText('Elige de la lista.');
+    await page.getByRole('button', { name: 'Mostrar la lista de B2 (Alt+↓)' }).click();
+    let list = page.getByRole('listbox', { name: 'Lista de B2' });
+    await expect(list.getByRole('option')).toHaveText(['Pendiente', 'Enviado', 'Entregado']);
+    await list.getByRole('option', { name: 'Enviado' }).click();
+    await expect(list).toHaveCount(0);
+    await expect(cell(page, 'B2')).toHaveText('Enviado');
+    // Con el teclado: Alt+↓ abre la lista, Fin va al último y Enter lo elige.
+    await goTo(page, 'B3');
+    await page.keyboard.press('Alt+ArrowDown');
+    list = page.getByRole('listbox', { name: 'Lista de B3' });
+    await expect(list).toBeFocused();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(cell(page, 'B3')).toHaveText('Entregado');
+
+    // Escribir algo fuera de la lista: «Detener» no lo guarda; Reintentar vuelve a la celda con lo escrito.
+    await typeIn(page, 'B5', 'Cancelado');
+    const alert = page.getByRole('dialog', { name: 'Valor no válido' });
+    await expect(alert).toContainText('Este valor no coincide con las restricciones de validación de datos');
+    await expect(alert).toContainText('En B5');
+    await expect(cell(page, 'B5')).toHaveText('');
+    await alert.getByRole('button', { name: 'Reintentar' }).click();
+    const editor = page.getByRole('textbox', { name: 'B5' });
+    await expect(editor).toHaveValue('Cancelado');
+    await editor.fill('pendiente'); // la lista no distingue mayúsculas
+    await editor.press('Enter');
+    await expect(alert).toHaveCount(0);
+    await expect(cell(page, 'B5')).toHaveText('pendiente');
+
+    // Rodear con un círculo: B4 tenía un dato que la regla no permite. Borrar círculos los quita.
+    await dataMenu('Rodear con un círculo datos no válidos');
+    await expect(toast('1 celda con datos no válidos marcada con un círculo.')).toBeVisible();
+    await expect(circles).toHaveCount(1);
+    await expect(cell(page, 'B4')).toHaveAttribute('aria-invalid', 'true');
+    await dataMenu('Borrar círculos de validación');
+    await expect(toast('Se borraron los círculos de validación.')).toBeVisible();
+    await expect(circles).toHaveCount(0);
+    // Corregido desde la lista, el círculo se va solo.
+    await dataMenu('Rodear con un círculo datos no válidos');
+    await expect(circles).toHaveCount(1);
+    await goTo(page, 'B4');
+    await page.keyboard.press('Alt+ArrowDown');
+    await page.getByRole('listbox', { name: 'Lista de B4' }).getByRole('option', { name: 'Pendiente' }).click();
+    await expect(cell(page, 'B4')).toHaveText('Pendiente');
+    await expect(circles).toHaveCount(0);
+    await expect(cell(page, 'B4')).not.toHaveAttribute('aria-invalid', 'true');
+
+    // Borrar todos en B6 quita la regla solo de esa celda; deshacer la devuelve.
+    await goTo(page, 'B6');
+    await expect(page.getByRole('button', { name: 'Mostrar la lista de B6 (Alt+↓)' })).toBeVisible();
+    await dataMenu('Validación de datos');
+    await expect(dialog.getByRole('combobox', { name: 'Permitir' })).toHaveValue('list');
+    await expect(dialog.getByRole('textbox', { name: 'Origen' })).toHaveValue('Pendiente, Enviado, Entregado');
+    await dialog.getByRole('button', { name: 'Borrar todos' }).click();
+    await expect(dialog.getByRole('combobox', { name: 'Permitir' })).toHaveValue('any');
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(toast('Se quitó la validación de datos de B6.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Mostrar la lista de B6 (Alt+↓)' })).toHaveCount(0);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await typeIn(page, 'B6', 'Libre');
+    await expect(cell(page, 'B6')).toHaveText('Libre');
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'B6')).toHaveText('');
+    await page.keyboard.press('Control+z');
+    await goTo(page, 'B6');
+    await expect(page.getByRole('button', { name: 'Mostrar la lista de B6 (Alt+↓)' })).toBeVisible();
+
+    // La regla se guarda con el libro.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'B2')).toHaveText('Enviado');
+    await goTo(page, 'B3');
+    await expect(page.getByRole('tooltip')).toContainText('Estado del pedido');
+    await expect(page.getByRole('button', { name: 'Mostrar la lista de B3 (Alt+↓)' })).toBeVisible();
+    await typeIn(page, 'B3', 'Otro');
+    await expect(page.getByRole('dialog', { name: 'Valor no válido' })).toBeVisible();
+    await page.getByRole('dialog', { name: 'Valor no válido' }).getByRole('button', { name: 'Cancelar' }).click();
+    await expect(cell(page, 'B3')).toHaveText('Entregado');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

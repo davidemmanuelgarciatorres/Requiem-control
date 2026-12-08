@@ -50,6 +50,9 @@ export type CommandContext = {
   sort: (mode: 'asc' | 'desc' | 'dialog') => void;
   /** Datos → Filtrar (activar o quitar), Borrar (los criterios) y Volver a aplicar. */
   filter: (action: 'toggle' | 'clear' | 'reapply') => void;
+  /** Datos → Validación de datos (el diálogo, o empezando con una lista), Rodear con un círculo datos no válidos y Borrar
+   * círculos de validación. */
+  validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
@@ -200,6 +203,10 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     filter: () => ctx.filter('toggle'),
     clearFilter: () => ctx.filter('clear'),
     reapplyFilter: () => ctx.filter('reapply'),
+    validation: () => ctx.validation('dialog'),
+    dropdown: () => ctx.validation('list'),
+    circleInvalid: () => ctx.validation('circle'),
+    clearCircles: () => ctx.validation('clearCircles'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

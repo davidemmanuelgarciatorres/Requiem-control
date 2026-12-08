@@ -3,6 +3,7 @@ import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
 import type { FilterValues } from './model/filter';
 import type { SortRegion } from './model/sort';
+import type { ListChoice, ValidationRule } from './model/validation';
 import type {
   Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
   WorkbookSummary,
@@ -35,6 +36,15 @@ export const sheetsApi = {
     api<SortRegion>(`${base}/${id}/sheets/${sheet}/region?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}&expand=${expand}`),
   /** La lista del botón de una columna del filtro (valores, vacías, tipo de dato y colores). */
   filterValues: (id: string, sheet: string, col: number) => api<FilterValues>(`${base}/${id}/sheets/${sheet}/filter/values?col=${col}`),
+  /** Validación de datos: la regla de una celda, con sus fórmulas escritas desde esa celda (como las muestra el diálogo). */
+  validationRule: (id: string, sheet: string, r: number, c: number) =>
+    api<{ revision: number; rule: ValidationRule | null }>(`${base}/${id}/sheets/${sheet}/validation?r=${r}&c=${c}`),
+  /** Los elementos de la lista desplegable de una celda (como se ven en su origen y lo que se escribe al elegirlos). */
+  validationList: (id: string, sheet: string, r: number, c: number) =>
+    api<{ revision: number; items: ListChoice[]; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/validation/list?r=${r}&c=${c}`),
+  /** «Rodear con un círculo datos no válidos»: las celdas con datos que no cumplen su regla. */
+  validationInvalid: (id: string, sheet: string) =>
+    api<{ revision: number; cells: [number, number][]; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/validation/invalid`),
   importFile: (file: File) => uploadFile<ImportResult>(`${base}/import`, file),
   importInto: (id: string, file: File, place: ImportPlace, baseRevision: number) =>
     uploadFile<ImportIntoResult>(`${base}/${id}/import`, file, {

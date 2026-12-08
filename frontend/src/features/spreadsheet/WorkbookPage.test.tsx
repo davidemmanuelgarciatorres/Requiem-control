@@ -40,7 +40,7 @@ describe('workbook page', () => {
     grid.focus();
     await user.keyboard('$1,200.50{Enter}');
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toEqual({ base_revision: 0, kind: 'edit', ops: [{ type: 'set_cells', sheet: 's-1', cells: [{ r: 0, c: 0, input: '$1,200.50' }] }] });
+    expect(bodies[0]).toEqual({ base_revision: 0, kind: 'edit', ops: [{ type: 'set_cells', sheet: 's-1', cells: [{ r: 0, c: 0, input: '$1,200.50' }], check: 'all' }] });
     expect(await screen.findByText('$1,200.50')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Deshacer' })).toBeEnabled();
     // Enter bajó a la siguiente fila: el cuadro de nombre lo muestra y la hoja sigue lista para escribir.
@@ -49,6 +49,46 @@ describe('workbook page', () => {
     // Texto que llega sin tecla (dictado, teclado en pantalla): empieza a editar la celda, no va a otro cuadro.
     fireEvent(grid, new InputEvent('beforeinput', { data: 'Ñ', inputType: 'insertText', bubbles: true, cancelable: true }));
     expect(await screen.findByRole('textbox', { name: 'A2' })).toHaveValue('Ñ');
+  });
+
+  it('Ctrl+Z right after typing waits for the answer and undoes that change, not the one before', async () => {
+    const bodies: { ops: unknown[]; kind?: string }[] = [];
+    const answers: ((r: { status: number; body: OpsResult }) => void)[] = [];
+    const res = (n: number, r: number, input: string | null): { status: number; body: OpsResult } => ({
+      status: 200,
+      body: {
+        revision: n, op_id: n, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r, c: 0, input: null, style: null }] }],
+        stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [],
+        cells: [{ sheet: 's-1', r, c: 0, i: input, v: input === null ? null : { t: 's', v: input }, s: null }],
+      },
+    });
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }),
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        bodies.push(body as { ops: unknown[]; kind?: string });
+        return new Promise((resolve) => answers.push(resolve));
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    const grid = await screen.findByRole('grid', { name: 'Cuadrícula de la hoja' });
+    grid.focus();
+    await user.keyboard('uno{Enter}');
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    answers.shift()!(res(1, 0, 'uno'));
+    expect(await screen.findByRole('gridcell', { name: 'uno' })).toBeInTheDocument();
+    // «dos» sigue en camino cuando se pide deshacer: no se deshace «uno».
+    await user.keyboard('dos{Enter}');
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    await user.keyboard('{Control>}z{/Control}');
+    expect(bodies).toHaveLength(2);
+    answers.shift()!(res(2, 1, 'dos'));
+    await waitFor(() => expect(bodies).toHaveLength(3));
+    expect(bodies[2]!.ops).toEqual([{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 1, c: 0, input: null, style: null }] }]);
+    answers.shift()!(res(3, 1, null));
+    await waitFor(() => expect(screen.queryByRole('gridcell', { name: 'dos' })).not.toBeInTheDocument());
+    expect(screen.getByRole('gridcell', { name: 'uno' })).toBeInTheDocument();
   });
 
   it('AutoSum with numbers selected writes one SUM per column in the first empty row, never over data', async () => {

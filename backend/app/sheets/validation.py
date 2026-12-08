@@ -16,7 +16,7 @@ datos que no cumplen su regla.
 """
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import text
@@ -49,6 +49,15 @@ MAX_CHOICES = 10_000  # elementos que muestra la lista desplegable
 MAX_SCAN = 50_000  # celdas con datos que revisa «Rodear con un círculo datos no válidos»
 MAX_INVALID = 1_000  # celdas que marca (Excel marca 255)
 DEFAULT_ERROR = "Este valor no coincide con las restricciones de validación de datos definidas para esta celda."
+
+
+class Choice(NamedTuple):
+    """Un elemento de la lista desplegable: lo que se ve y lo que se escribe en la celda al elegirlo."""
+
+    text: str
+    input: str
+
+
 _BOUNDED = {"whole", "decimal", "date", "time", "length"}
 _TWO = {"between", "not_between"}
 
@@ -498,27 +507,35 @@ class Checker:
             return False
         return _compare(rule.op, n, lo, hi if rule.op in _TWO else None)
 
-    def choices(self, rule: Rule, r: int, c: int) -> tuple[list[str], bool]:
+    def choices(self, rule: Rule, r: int, c: int) -> tuple[list[Choice], bool]:
         """Lo que muestra la lista desplegable, tal como se ve en las celdas de origen (con su formato). Como en Excel,
-        las celdas vacías del origen también aparecen (salvo las del final)."""
+        las celdas vacías del origen también aparecen (salvo las del final). Cada elemento trae lo que se escribe en
+        la celda al elegirlo: lo que se ve si al escribirlo da el mismo valor y, si no (un texto como «001», un número
+        con menos decimales a la vista), el valor exacto, para que lo elegido siempre esté en la lista."""
         source = rule.f1 or ""
         if not fx.is_formula(source):
-            return split_list(source, self.decimal), False
+            return [Choice(x, x) for x in split_list(source, self.decimal)], False
         ev, res = self._result(rule, source, r, c)
         if isinstance(res, RefValue):
             return self._ref_choices(res)
         if isinstance(res, Area):
-            texts = [display.display(xl.to_typed(v), None, self.settings) for v in res.values()]
-            return texts[:MAX_CHOICES], len(texts) > MAX_CHOICES
+            out = [self._choice(xl.to_typed(v), None) for v in res.values()]
+            return out[:MAX_CHOICES], len(out) > MAX_CHOICES
         if isinstance(res, xl.XlError) or res is BLANK:
             return [], False
         try:
             v = ev.scalar(res)
         except xl.XlError:
             return [], False
-        return ([display.display(xl.to_typed(v), None, self.settings)] if v is not BLANK else []), False
+        return ([self._choice(xl.to_typed(v), None)] if v is not BLANK else []), False
 
-    def _ref_choices(self, ref: RefValue) -> tuple[list[str], bool]:
+    def _choice(self, value: dict[str, Any] | None, nf: str | None) -> Choice:
+        shown = display.display(value, nf, self.settings)
+        if value is None or values.parse_input(shown, decimal=self.decimal, dmy=self.dmy).value == value:
+            return Choice(shown, shown)
+        return Choice(shown, values.value_to_input(value, decimal=self.decimal, dmy=self.dmy) or "")
+
+    def _ref_choices(self, ref: RefValue) -> tuple[list[Choice], bool]:
         sheet = self.rc.sheet_named(ref.sheet)
         if sheet is None:
             return [], False
@@ -529,15 +546,16 @@ class Checker:
             ),
             {"s": sheet.id, "r0": ref.r0, "r1": ref.r1, "c0": ref.c0, "c1": ref.c1, "lim": MAX_CHOICES + 1},
         ).all()
-        shown = {(x.row, x.col): display.display(x.value, (x.style or {}).get("nf"), self.settings) for x in rows}
+        shown = {(x.row, x.col): self._choice(x.value, (x.style or {}).get("nf")) for x in rows}
         if not shown:
             return [], False
         last_r = max(r for r, _ in shown)
         last_c = max(c for _, c in shown)
-        out: list[str] = []
+        empty = Choice("", "")
+        out: list[Choice] = []
         for i in range(ref.r0, last_r + 1):
             for j in range(ref.c0, (last_c if i == last_r else ref.c1) + 1):
-                out.append(shown.get((i, j), ""))
+                out.append(shown.get((i, j), empty))
                 if len(out) > MAX_CHOICES:
                     return out[:MAX_CHOICES], True
         return out, len(rows) > MAX_CHOICES

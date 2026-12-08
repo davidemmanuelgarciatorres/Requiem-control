@@ -1,5 +1,6 @@
 import type { AutoFilter } from './filter';
 import type { PageSetup } from './print';
+import type { ValidationRule } from './validation';
 
 /** Tipos de REQUIEM Spreadsheet (coinciden con la API /api/workbooks). Filas y columnas empiezan en 0. */
 
@@ -26,6 +27,8 @@ export type SheetMeta = {
   page_setup?: Partial<PageSetup>;
   /** Filtro de la hoja (Datos → Filtrar); vacío si no tiene. Ver model/filter.ts. */
   auto_filter?: Partial<AutoFilter>;
+  /** Reglas de validación de datos (Datos → Validación de datos). Ver model/validation.ts. */
+  validations?: ValidationRule[];
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */

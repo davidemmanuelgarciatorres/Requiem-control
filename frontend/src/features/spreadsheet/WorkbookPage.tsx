@@ -19,19 +19,24 @@ import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './Form
 import { NameManagerDialog } from './NameDialogs';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { SortDialog, SortWarningDialog } from './SortDialog';
+import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
-import { a1, area, colLetters, contains, key, parseRange, rectLabel, toList } from './model/a1';
+import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, rectLabel, toList } from './model/a1';
 import {
   filterApplyOp, filterColumnOp, filterCounts, filterOf, filteredOut, filterRect, filterToggleOp, isFiltering, type AutoFilter, type FilterValues,
 } from './model/filter';
 import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
-import { findName, isValidName, nameTarget, selectionRef, visibleNames } from './model/names';
+import { findName, isValidName, nameTarget, quoteSheet, selectionRef, visibleNames } from './model/names';
 import { fullSetup, paginate, printRange, sizesOf } from './model/print';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import type { Cell, CellStyle, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
+import {
+  BLANK_RULE, covers, firstCellIn, hasList, inputTip, ruleAt, ruleRects, rulesIn, rulesOf, specOf, type ErrorStyle, type ListChoice, type RuleSpec,
+  type ValidationRule,
+} from './model/validation';
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
 import { blockCount, useWorkbook } from './useWorkbook';
@@ -46,7 +51,14 @@ type DialogState =
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
   | { kind: 'filter'; sheet: string; col: number; name: string; values: FilterValues; anchor: { x: number; y: number } | null }
+  | ValidationEdit
+  | { kind: 'validationConfirm'; text: string; okLabel: string; onOk: () => void }
+  | { kind: 'validationAlert'; sheet: string; r: number; c: number; value: string; style: ErrorStyle; title: string | null; text: string | null }
+  | { kind: 'validationList'; sheet: string; r: number; c: number; items: ListChoice[]; truncated: boolean; current: string; anchor: ListAnchor | null }
   | null;
+/** Datos → Validación de datos: dónde se aplica, desde qué celda se escriben las fórmulas, lo que muestra al abrir y, si
+ * la regla ya cubría la selección, todas sus celdas (para «Aplicar estos cambios a otras celdas con la misma configuración»). */
+type ValidationEdit = { kind: 'validation'; sheet: string; ranges: Rect[]; at: Pos; initial: RuleSpec; same: Rect[] | null };
 type SortMode = 'asc' | 'desc' | 'dialog';
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
 
@@ -111,6 +123,8 @@ function WorkbookPage({ id }: { id: string }) {
   // Buscar y reemplazar: panel abierto (y `key` cambia al volver a pedirlo) y lo último que se buscó.
   const [find, setFind] = useState<{ mode: FindMode; key: number } | null>(null);
   const [lastFind, setLastFind] = useState<FindMemory>(EMPTY_FIND);
+  // «Rodear con un círculo datos no válidos»: las celdas marcadas de una hoja (y su tamaño al marcarlas).
+  const [circles, setCircles] = useState<{ sheet: string; cells: [number, number][]; dims: string; revision: number } | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -222,6 +236,23 @@ function WorkbookPage({ id }: { id: string }) {
     [sheet, mergeAt, setSelection],
   );
 
+  /** Escribir en una celda como al teclear: se ve al instante y el servidor revisa la validación de datos de la celda
+   * (`check`). Si lo escrito no la cumple, no se guarda y aparece el mensaje de error de la regla (como en Excel). */
+  const typeIn = useCallback(
+    (sh: string, at: Pos, value: string, check: 'all' | 'stop') => {
+      const prev = cellOf(sh, at.r, at.c);
+      const cell: Cell = { r: at.r, c: at.c, i: value === '' ? null : value, v: null, s: prev?.s ?? null };
+      const op: Op = { type: 'set_cells', sheet: sh, cells: [{ r: at.r, c: at.c, input: value }], check };
+      void send([op], 'edit', { sheet: sh, cells: [cell] }, (e) => {
+        if (!(e instanceof ApiError) || e.code !== 'validation.rejected') return false;
+        const x = e.extra as { style?: ErrorStyle; title?: string | null; text?: string | null };
+        setDialog({ kind: 'validationAlert', sheet: sh, r: at.r, c: at.c, value, style: x.style ?? 'stop', title: x.title ?? null, text: x.text ?? null });
+        return true;
+      });
+    },
+    [cellOf, send],
+  );
+
   const commit = useCallback(
     (move: Move) => {
       const ed = editing;
@@ -231,13 +262,10 @@ function WorkbookPage({ id }: { id: string }) {
       const at = m ? { r: m.r0, c: m.c0 } : sel.active;
       const prev = cellOf(sheet.id, at.r, at.c);
       setEditing(null);
-      if ((prev?.i ?? '') !== ed.value) {
-        const cell: Cell = { r: at.r, c: at.c, i: ed.value === '' ? null : ed.value, v: null, s: prev?.s ?? null };
-        void send([{ type: 'set_cells', sheet: sheet.id, cells: [{ r: at.r, c: at.c, input: ed.value }] }], 'edit', { sheet: sheet.id, cells: [cell] });
-      }
+      if ((prev?.i ?? '') !== ed.value) typeIn(sheet.id, at, ed.value, 'all');
       moveAfter(sel, move);
     },
-    [editing, sheet, selection, mergeAt, cellOf, send, moveAfter],
+    [editing, sheet, selection, mergeAt, cellOf, typeIn, moveAfter],
   );
 
   const applyStyle = useCallback(
@@ -631,6 +659,141 @@ function WorkbookPage({ id }: { id: string }) {
     notify(sortedText(res, spec));
   };
 
+  // ---- validación de datos (Datos → Validación de datos; como Excel, una regla por celda y el servidor revisa lo escrito)
+
+  const vt = s.validation;
+  const activeRule = sheet ? ruleAt(rulesOf(sheet), target.r, target.c) : undefined;
+  /** Una selección de columnas (o filas) completas vale para la columna entera, también para las filas que se agreguen. */
+  const wholeRect = (r: Rect): Rect => ({
+    ...r,
+    r1: r.r0 === 0 && r.r1 >= rows - 1 ? MAX_ROWS - 1 : r.r1,
+    c1: r.c0 === 0 && r.c1 >= cols - 1 ? MAX_COLS - 1 : r.c1,
+  });
+  const showValidation = async (sh: string, sel: Rect, at: Pos, rule: ValidationRule | undefined, preset?: 'list') => {
+    let initial: RuleSpec = rule || preset !== 'list' ? BLANK_RULE : { ...BLANK_RULE, kind: 'list' };
+    if (rule) {
+      // Las fórmulas de la regla, escritas desde la celda donde se abre el diálogo.
+      const res = await sheetsApi.validationRule(id, sh, at.r, at.c);
+      if (res.rule) initial = specOf(res.rule);
+    }
+    setDialog({ kind: 'validation', sheet: sh, ranges: [wholeRect(sel)], at, initial, same: rule && covers(rule, sel) ? ruleRects(rule) : null });
+  };
+  /** Abre el diálogo para la selección. Como Excel, pregunta antes si la selección tiene varias reglas (se empieza de
+   * cero) o celdas con y sin la regla (se amplía a todas). `preset`: «Lista desplegable» empieza con una lista. */
+  const openValidation = (preset?: 'list') => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    const sel = rect;
+    const found = rulesIn(rulesOf(sheet), sel);
+    const run = (rule: ValidationRule | undefined, at: Pos) => void showValidation(sh, sel, at, rule, preset).catch(fail);
+    const first = found[0];
+    if (found.length > 1) setDialog({ kind: 'validationConfirm', text: vt.multiText, okLabel: vt.multiOk, onOk: () => run(undefined, target) });
+    else if (first && !covers(first, sel)) {
+      // Las fórmulas se escriben desde una celda que tenga la regla (la activa, si la tiene).
+      const at = ruleAt([first], target.r, target.c) ? target : firstCellIn(first, sel) ?? target;
+      setDialog({ kind: 'validationConfirm', text: vt.extendText, okLabel: vt.extendOk, onOk: () => run(first, at) });
+    } else run(first, target);
+  };
+  const saveValidation = async (d: ValidationEdit, spec: RuleSpec | null, all: boolean) => {
+    const ranges = (all && d.same ? [...d.same, ...d.ranges] : d.ranges).map(toList);
+    // Cada operación lleva hasta 100 rangos; todas van en el mismo cambio (se deshacen juntas).
+    const ops: Op[] = [];
+    for (let i = 0; i < ranges.length; i += 100) {
+      ops.push({ type: 'validation', sheet: d.sheet, ranges: ranges.slice(i, i + 100), at: [d.at.r, d.at.c], rule: spec });
+    }
+    await wbs.sendChecked(ops);
+    notify(interpolate(spec ? vt.applied : vt.removed, { ref: rectLabel(d.ranges[0]!, rows, cols) }));
+  };
+
+  /** La lista desplegable de la celda activa (la flecha junto a la celda o Alt+↓). */
+  const listAvailable = !!sheet && !readOnly && !wbs.busy && hasList(activeRule);
+  const openList = async () => {
+    if (!sheet || !listAvailable) return;
+    if (editing) commit('none');
+    const sh = sheet.id;
+    const at = target;
+    const el = document.getElementById(`cell-${sh}-${key(at.r, at.c)}`);
+    const box = el?.getBoundingClientRect();
+    try {
+      const res = await sheetsApi.validationList(id, sh, at.r, at.c);
+      const cell = cellOf(sh, at.r, at.c);
+      const current = cell?.v && wb ? formatValue(cell.v, cell.s?.nf, wb.settings) : cell?.i ?? '';
+      setDialog({
+        kind: 'validationList', sheet: sh, r: at.r, c: at.c, items: res.items, truncated: res.truncated, current,
+        anchor: box ? { left: box.left, top: box.top, bottom: box.bottom, width: box.width } : null,
+      });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  /** «Rodear con un círculo datos no válidos» y «Borrar círculos de validación». */
+  const dims = `${rows}x${cols}`;
+  const circleInvalid = async () => {
+    if (!sheet) return;
+    if (!rulesOf(sheet).length) return notify(vt.noRules);
+    const sh = sheet.id;
+    try {
+      const res = await sheetsApi.validationInvalid(id, sh);
+      setCircles(res.cells.length ? { sheet: sh, cells: res.cells, dims, revision: res.revision } : null);
+      const n = res.cells.length;
+      notify(!n ? vt.noneInvalid : res.truncated ? interpolate(vt.circledMore, { n }) : interpolate(vt.circled, { n }));
+    } catch (e) {
+      fail(e);
+    }
+  };
+  // Después de cada cambio, el círculo de una celda que ya cumple su regla desaparece (como en Excel, no aparecen círculos
+  // nuevos hasta volver a pedirlos). Si cambió el tamaño de la hoja (se insertaron o eliminaron filas o columnas), las
+  // celdas se movieron: se vuelven a marcar las que no cumplen.
+  const circleSheet = circles?.sheet;
+  const circleRevision = circles?.revision;
+  const circleHome = sheets.find((x) => x.id === circleSheet);
+  const circleDims = circleHome ? `${circleHome.row_count}x${circleHome.col_count}` : null;
+  useEffect(() => {
+    if (!circleSheet || !circleDims || revisionNow === undefined || circleRevision === revisionNow) return;
+    let alive = true;
+    const h = setTimeout(() => {
+      sheetsApi.validationInvalid(id, circleSheet).then((res) => {
+        if (!alive) return;
+        setCircles((prev) => {
+          if (!prev || prev.sheet !== circleSheet) return prev;
+          if (prev.dims !== circleDims) return res.cells.length ? { sheet: circleSheet, cells: res.cells, dims: circleDims, revision: res.revision } : null;
+          if (res.truncated) return { ...prev, revision: res.revision }; // de las celdas que no se revisaron no se sabe
+          const still = new Set(res.cells.map(([r, c]) => key(r, c)));
+          const kept = prev.cells.filter(([r, c]) => still.has(key(r, c)));
+          return kept.length ? { ...prev, cells: kept, revision: res.revision } : null;
+        });
+      }, () => undefined);
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(h);
+    };
+  }, [id, circleSheet, circleRevision, circleDims, revisionNow]);
+
+  /** La celda de un aviso de validación; con el nombre de la hoja si no es la que se está viendo. */
+  const alertCell = (sheetId: string, r: number, c: number) => {
+    const home = sheets.find((x) => x.id === sheetId);
+    return home && home.id !== sheet?.id ? `${quoteSheet(home.name)}!${a1(r, c)}` : a1(r, c);
+  };
+
+  /** Reintentar (o «No» en una advertencia): vuelve a la celda con lo que se había escrito. */
+  const retryTyping = (d: { sheet: string; r: number; c: number; value: string }) => {
+    setDialog(null); // sin devolver el foco a la cuadrícula: lo toma el editor
+    revealCell(d.sheet, d.r, d.c);
+    setEditing({ value: d.value, mode: 'edit', source: 'cell' });
+  };
+
+  const validationCommand = (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => {
+    if (action === 'dialog') openValidation();
+    else if (action === 'list') openValidation('list');
+    else if (action === 'circle') void circleInvalid();
+    else {
+      setCircles(null);
+      notify(vt.circlesCleared);
+    }
+  };
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -668,6 +831,7 @@ function WorkbookPage({ id }: { id: string }) {
     findReplace: openFind,
     sort: (mode) => void sort(mode),
     filter: filterCommand,
+    validation: validationCommand,
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -697,6 +861,11 @@ function WorkbookPage({ id }: { id: string }) {
     if (!sheet) return false;
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (e.altKey && e.key === 'ArrowDown') {
+      // Como Excel: Alt+↓ abre la lista desplegable de la celda (el filtro de un título lo atiende la cuadrícula antes).
+      if (listAvailable) void openList();
+      return listAvailable;
+    }
     if (e.key === 'Escape') {
       if (painter) setPainter(null);
       else if (clipboard.clip) clipboard.clearClip();
@@ -922,7 +1091,12 @@ function WorkbookPage({ id }: { id: string }) {
             rect: filterRect(filter), active: new Set(Object.keys(filter.columns).map(Number)), filtering: isFiltering(filter), readOnly,
             label: (c, on) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(filter, c) }),
           } : null}
-          onFilterMenu={(c, box) => void openFilterMenu(c, box)} />
+          onFilterMenu={(c, box) => void openFilterMenu(c, box)}
+          validation={activeRule ? {
+            list: listAvailable ? interpolate(vt.listButton, { cell: a1(target.r, target.c) }) : null,
+            tip: dialog ? null : inputTip(activeRule),
+          } : null}
+          onValidationList={() => void openList()} circles={circles && circles.sheet === sheet.id ? circles.cells : null} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
@@ -1009,6 +1183,27 @@ function WorkbookPage({ id }: { id: string }) {
           sort={async (spec) => {
             const res = await wbs.sendChecked([sortOp(dialog.sheet, spec)]);
             notify(sortedText(res, spec));
+          }} />
+      )}
+      {dialog?.kind === 'validation' && (
+        <ValidationDialog initial={dialog.initial} cell={a1(dialog.at.r, dialog.at.c)} decimal={wb.settings.decimal} dmy={wb.settings.dmy}
+          canApplyAll={!!dialog.same} describeError={errorText} onClose={closeDialog} save={(spec, all) => saveValidation(dialog, spec, all)} />
+      )}
+      {dialog?.kind === 'validationConfirm' && <ValidationConfirm text={dialog.text} okLabel={dialog.okLabel} onOk={dialog.onOk} onClose={closeDialog} />}
+      {dialog?.kind === 'validationAlert' && (
+        <ValidationAlert style={dialog.style} title={dialog.title} text={dialog.text} cell={alertCell(dialog.sheet, dialog.r, dialog.c)}
+          onCancel={closeDialog} onRetry={() => retryTyping(dialog)}
+          onAccept={() => {
+            closeDialog();
+            typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, dialog.value, 'stop');
+          }} />
+      )}
+      {dialog?.kind === 'validationList' && dialog.sheet === sheet.id && (
+        <ValidationList label={interpolate(vt.listLabel, { cell: a1(dialog.r, dialog.c) })} items={dialog.items} truncated={dialog.truncated}
+          current={dialog.current} anchor={dialog.anchor} onClose={closeDialog}
+          onPick={(item) => {
+            closeDialog();
+            typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, item.input, 'all');
           }} />
       )}
       {dialog?.kind === 'numberFormat' && (

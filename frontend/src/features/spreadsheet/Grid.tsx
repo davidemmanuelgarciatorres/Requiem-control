@@ -52,6 +52,12 @@ type Props = {
    * fila en color mientras filtra. Quien solo puede ver, ve cuáles columnas filtran pero no las cambia. */
   filter?: { rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string } | null;
   onFilterMenu?: (col: number, anchor: DOMRect) => void;
+  /** Validación de datos de la celda activa: la flecha de su lista desplegable (`list` es su nombre accesible; null, sin
+   * flecha) y su mensaje de entrada. */
+  validation?: { list: string | null; tip: { title: string | null; text: string | null } | null } | null;
+  onValidationList?: () => void;
+  /** «Rodear con un círculo datos no válidos»: las celdas marcadas ([fila, columna]). */
+  circles?: readonly (readonly [number, number])[] | null;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -189,6 +195,22 @@ export function Grid(p: Props) {
     );
   };
 
+  const circled = useMemo(() => new Set((p.circles ?? []).map(([r, c]) => key(r, c))), [p.circles]);
+  /** Los círculos de «Rodear con un círculo datos no válidos» que caen en una zona de la hoja. */
+  function circleMarks(rr0: number, rr1: number, cc0: number, cc1: number, ox: number, oy: number): ReactNode {
+    if (!p.circles?.length) return null;
+    const out: ReactNode[] = [];
+    for (const [r, c] of p.circles) {
+      if (r < rr0 || r > rr1 || c < cc0 || c > cc1) continue;
+      const m = mergeAt({ r, c }) ?? { r0: r, c0: c, r1: r, c1: c };
+      const w = cols.start(m.c1 + 1) - cols.start(m.c0);
+      const h = rows.start(m.r1 + 1) - rows.start(m.r0);
+      if (!w || !h) continue;
+      out.push(<div key={key(r, c)} className="rc-grid-circle" aria-hidden="true" style={{ left: cols.start(m.c0) - ox - 4, top: rows.start(m.r0) - oy - 3, width: w + 8, height: h + 6 }} />);
+    }
+    return out;
+  }
+
   function renderCell(r: number, c: number, ox: number, oy: number, withId = true): ReactNode {
     const k = key(r, c);
     if (merges.covered.has(k)) return null;
@@ -223,7 +245,7 @@ export function Grid(p: Props) {
     };
     return (
       <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
-        aria-selected={contains(sel, r, c)} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}`}
+        aria-selected={contains(sel, r, c)} aria-invalid={circled.has(k) || undefined} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}`}
         style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
         {text && <span className="rc-cell__text" style={spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined}>{text}</span>}
         {filterHead && filterButton(c)}
@@ -619,6 +641,13 @@ export function Grid(p: Props) {
   const ac = am ? { r: am.r0, c: am.c0 } : active;
   // aria-activedescendant solo apunta a una celda que está dibujada.
   const activeShown = rows.size(ac.r) > 0 && cols.size(ac.c) > 0 && (ac.r < fr || (ac.r >= r0 && ac.r <= r1)) && (ac.c < fc || (ac.c >= c0 && ac.c <= c1));
+  // Lo que acompaña a la celda activa va fuera de la cuadrícula (nada lo tapa), solo si la celda se ve: no bajo los
+  // títulos ni bajo las filas o columnas inmovilizadas (más allá del borde, el contenedor lo recorta).
+  const boxSeen = activeShown && editorBox.left >= hw + (ac.c >= fc ? frozenW : 0) && editorBox.top >= hh + (ac.r >= fr ? frozenH : 0);
+  const listLabel = !p.editing && boxSeen ? p.validation?.list ?? null : null;
+  const tip = boxSeen && !(p.editing && assist.panel) ? p.validation?.tip ?? null : null;
+  const tipId = `rc-input-tip-${sheet.id}`;
+  const dropH = Math.min(editorBox.minHeight, Math.round(22 * zoom));
 
   return (
     <div ref={wrapRef} className={wrapClass} style={{ ['--rc-zoom' as string]: String(zoom), ['--hw' as string]: `${hw}px`, ['--hh' as string]: `${hh}px` }}
@@ -644,11 +673,13 @@ export function Grid(p: Props) {
       )}
       <div ref={bodyRef} className="rc-grid-body" role="grid" tabIndex={0} aria-label={p.labels.grid} aria-rowcount={sheet.row_count} aria-colcount={sheet.col_count}
         aria-multiselectable="true" aria-readonly={p.readOnly} aria-activedescendant={activeShown ? `cell-${sheet.id}-${key(ac.r, ac.c)}` : undefined}
+        aria-describedby={tip ? tipId : undefined}
         onKeyDown={onKeyDown} onScroll={(e) => setScroll({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}
         onPointerDown={onBodyPointerDown} onPointerMove={onBodyPointerMove} onPointerUp={onBodyPointerUp} onDoubleClick={onDoubleClick}>
         <div className="rc-grid-canvas" style={{ width: cols.total, height: rows.total }}>
           {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
           {renderBlock(r0, r1, c0, c1, 0, 0)}
+          {circleMarks(r0, r1, c0, c1, 0, 0)}
           {selectionBox(0, 0)}
           {p.pageLines && (() => {
             const { area, rows: pr, cols: pc, manualRows, manualCols } = p.pageLines;
@@ -676,18 +707,21 @@ export function Grid(p: Props) {
               {fr > 0 && (
                 <div className="rc-grid-frozen rc-grid-frozen--top" style={{ height: frozenH, width: view.w }}>
                   {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
+                  {circleMarks(0, fr - 1, c0, c1, scroll.x, 0)}
                   {selectionBox(scroll.x, 0)}
                 </div>
               )}
               {fc > 0 && (
                 <div className="rc-grid-frozen rc-grid-frozen--left" style={{ width: frozenW, height: view.h }}>
                   {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
+                  {circleMarks(r0, r1, 0, fc - 1, 0, scroll.y)}
                   {selectionBox(0, scroll.y)}
                 </div>
               )}
               {fr > 0 && fc > 0 && (
                 <div className="rc-grid-frozen rc-grid-frozen--corner" style={{ width: frozenW, height: frozenH }}>
                   {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
+                  {circleMarks(0, fr - 1, 0, fc - 1, 0, 0)}
                   {selectionBox(0, 0)}
                 </div>
               )}
@@ -707,6 +741,24 @@ export function Grid(p: Props) {
           onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey} onSelect={assist.sync} onClick={assist.sync}
           onFocus={assist.onFocus} onBlur={assist.onBlur} {...(fromBar ? {} : assist.a11y)}
           style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(activeCell?.s ?? null, false, false) }} />
+      )}
+      {listLabel && (
+        <button type="button" className="rc-grid-dropdown" tabIndex={-1} aria-haspopup="listbox" aria-label={listLabel} title={listLabel}
+          style={{ left: editorBox.left + editorBox.minWidth + 1, top: editorBox.top + editorBox.minHeight - dropH, width: Math.round(18 * Math.max(1, zoom)), height: dropH }}
+          onPointerDown={(e) => e.stopPropagation()} onClick={() => p.onValidationList?.()}>
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
+      )}
+      {tip && (
+        <div id={tipId} className="rc-grid-tip" role="tooltip" style={{
+          left: Math.max(4, Math.min(editorBox.left + 6, hw + view.w - 270)),
+          ...(editorBox.top + editorBox.minHeight + 96 > view.h + hh
+            ? { bottom: `calc(100% - ${editorBox.top}px + 4px)` }
+            : { top: editorBox.top + editorBox.minHeight + 4 }),
+        }}>
+          {tip.title && <b>{tip.title}</b>}
+          {tip.text && <span>{tip.text}</span>}
+        </div>
       )}
       {p.editing && !fromBar && assist.panel && (
         <div className="rc-grid-assist" style={{

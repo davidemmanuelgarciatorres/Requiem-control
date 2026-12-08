@@ -63,7 +63,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(3, 'getData', 'importData'), ...at(5, 'transform', 'refresh'), sep,
     ...at(4, 'sortAsc', 'sortDesc', 'sort'), { id: 'filter', phase: 4, shortcut: 'Ctrl+Shift+L' },
     // Las vistas de filtro son personales mientras otras personas trabajan en la hoja: llegan con la colaboración.
-    ...at(4, 'clearFilter', 'reapplyFilter', 'advancedFilter'), ...at(11, 'filterViews'), ...at(4, 'slicers', 'validation', 'dropdown'), sep,
+    ...at(4, 'clearFilter', 'reapplyFilter', 'advancedFilter'), ...at(11, 'filterViews'), ...at(4, 'slicers', 'validation', 'circleInvalid', 'clearCircles', 'dropdown'), sep,
     ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), ...at(4, 'group', 'ungroup', 'subtotals'), sep,
     ...at(8, 'relations', 'connections', 'queries', 'dataModel'), sep,
     ...at(9, 'whatIf', 'goalSeek', 'scenarios', 'dataTables', 'forecast'), ...at(5, 'columnStats', 'autoClean'),
@@ -105,7 +105,9 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 };
 
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
-export const READY_EARLY: ReadonlySet<string> = new Set<string>(['find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter']);
+export const READY_EARLY: ReadonlySet<string> = new Set<string>([
+  'find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter', 'validation', 'dropdown', 'circleInvalid', 'clearCircles',
+]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);
 

@@ -17,8 +17,16 @@ export type SaveState = 'saved' | 'saving' | 'offline' | 'error';
 type Optimistic = { sheet: string; cells: Cell[] };
 type Pending = {
   ops: Op[]; kind: 'edit' | 'undo' | 'redo'; resolve: (r: OpsResult | null) => void; optimistic?: Optimistic; shifting: boolean;
+  /** Lo que mostraban las celdas antes del cambio optimista (para volver a mostrarlo si el servidor lo rechaza). */
+  before?: (Cell | undefined)[];
   /** Para los diálogos: el error se entrega a quien envió el cambio (que lo muestra ahí) y no como aviso general. */
   fail?: (e: unknown) => void;
+  /** Rechazos que explica quien hizo el cambio (p. ej. la validación de datos): si devuelve true, no es un error general
+   * y las celdas vuelven a mostrar lo que tenían, sin volver a leer la hoja. */
+  intercept?: (e: unknown) => boolean;
+  /** Deshacer o rehacer pedido mientras viajaban otros cambios: las operaciones se toman de su pila cuando le toca el
+   * turno (así se deshace lo último que se escribió y no lo anterior). */
+  pick?: () => Op[] | undefined;
 };
 
 /** Operaciones que mueven celdas de lugar: mientras viajan no se aceptan otras ediciones (caerían en otra celda). */
@@ -200,6 +208,17 @@ export function useWorkbook(id: string) {
     if (busy.current) return;
     busy.current = true;
     for (let job = queue.current[0]; job; job = queue.current[0]) {
+      if (job.pick) {
+        const ops = job.pick();
+        job.pick = undefined;
+        if (!ops?.length) {
+          queue.current.shift();
+          if (job.shifting) setShifting((n) => n - 1);
+          job.resolve(null);
+          continue;
+        }
+        job.ops = ops;
+      }
       setSave('saving');
       try {
         const res = await sheetsApi.ops(id, job.ops, revision.current, job.kind);
@@ -230,6 +249,25 @@ export function useWorkbook(id: string) {
         markPending(job.optimistic, -1);
         if (job.shifting) setShifting((n) => n - 1);
         job.resolve(null);
+        if (job.intercept?.(e)) {
+          // El servidor no guardó nada: lo que se mostró al instante vuelve a como estaba (salvo las celdas que otro
+          // cambio pendiente vuelve a escribir).
+          const o = job.optimistic;
+          if (o) {
+            const m = sheetCells(o.sheet);
+            const busyKeys = pendingKeys.current.get(o.sheet);
+            o.cells.forEach((c, i) => {
+              const k = key(c.r, c.c);
+              if (busyKeys?.has(k)) return;
+              const prev = job.before?.[i];
+              if (prev) m.set(k, prev);
+              else m.delete(k);
+            });
+            bump();
+          }
+          setSave('saved');
+          continue;
+        }
         if (job.fail) {
           job.fail(e);
           setSave('saved'); // no se perdió nada: el cambio no era válido y quien lo pidió lo explica
@@ -265,12 +303,15 @@ export function useWorkbook(id: string) {
     busy.current = false;
   }, [apply, forget, id, takeFresh]);
 
-  /** Envía un lote de operaciones; las celdas escritas se muestran al instante y se confirman con la respuesta. */
+  /** Envía un lote de operaciones; las celdas escritas se muestran al instante y se confirman con la respuesta. Con
+   * `intercept`, quien envía puede explicar un rechazo (la validación de datos) en lugar del aviso general. */
   const send = useCallback(
-    (ops: Op[], kind: Pending['kind'] = 'edit', optimistic?: Optimistic) =>
+    (ops: Op[], kind: Pending['kind'] = 'edit', optimistic?: Optimistic, intercept?: (e: unknown) => boolean) =>
       new Promise<OpsResult | null>((resolve) => {
+        let before: (Cell | undefined)[] | undefined;
         if (optimistic) {
           const m = sheetCells(optimistic.sheet);
+          before = optimistic.cells.map((c) => m.get(key(c.r, c.c)));
           for (const c of optimistic.cells) {
             if (c.i === null && c.s === null) m.delete(key(c.r, c.c));
             else m.set(key(c.r, c.c), c);
@@ -280,7 +321,7 @@ export function useWorkbook(id: string) {
         }
         const shiftingOps = isShifting(ops);
         if (shiftingOps) setShifting((n) => n + 1);
-        queue.current.push({ ops, kind, resolve, optimistic, shifting: shiftingOps });
+        queue.current.push({ ops, kind, resolve, optimistic, before, shifting: shiftingOps, intercept });
         void pump();
       }),
     [pump],
@@ -296,17 +337,29 @@ export function useWorkbook(id: string) {
     [pump],
   );
 
-  const undo = useCallback(() => {
-    const inv = undoStack.current.pop();
-    syncStacks();
-    if (inv && inv.length) void send(inv, 'undo');
-  }, [send]);
-
-  const redo = useCallback(() => {
-    const ops = redoStack.current.pop();
-    syncStacks();
-    if (ops && ops.length) void send(ops, 'redo');
-  }, [send]);
+  /** Deshacer o rehacer. Si todavía viajan cambios, espera su turno en la cola: la inversa de lo último que se escribió
+   * llega con su respuesta. Mientras tanto no se aceptan ediciones (podría mover celdas de lugar). */
+  const step = useCallback(
+    (kind: 'undo' | 'redo') => {
+      const from = kind === 'undo' ? undoStack : redoStack;
+      const take = () => {
+        const ops = from.current.pop();
+        syncStacks();
+        return ops;
+      };
+      if (queue.current.length === 0) {
+        const ops = take();
+        if (ops && ops.length) void send(ops, kind);
+        return;
+      }
+      setShifting((n) => n + 1);
+      queue.current.push({ ops: [], kind, resolve: () => undefined, shifting: true, pick: take });
+      void pump();
+    },
+    [pump, send],
+  );
+  const undo = useCallback(() => step('undo'), [step]);
+  const redo = useCallback(() => step('redo'), [step]);
 
   /** Importar un archivo a este libro: espera a que se guarde lo pendiente, bloquea la edición mientras llega y
    * queda en «Deshacer» como cualquier cambio. El error vuelve a quien llama (el diálogo lo explica). */
