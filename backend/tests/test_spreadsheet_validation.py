@@ -9,7 +9,7 @@ ajustan como las de las celdas.
 
 import pytest
 
-from app.sheets import validation
+from app.sheets import ranged, validation
 from app.sheets.refs import MAX_ROWS, Rect
 from tests.test_billing import org_id
 from tests.test_spreadsheet import apply, cells, new_book, put
@@ -453,15 +453,15 @@ def test_viewers_read_rules_but_cannot_change_them_and_other_orgs_see_nothing(cl
 
 def test_geometry_subtract_and_coalesce():
     hole = Rect(1, 1, 1, 1)
-    assert validation.subtract(Rect(0, 0, 2, 2), hole) == [
+    assert ranged.subtract(Rect(0, 0, 2, 2), hole) == [
         Rect(0, 0, 0, 2),
         Rect(2, 0, 2, 2),
         Rect(1, 0, 1, 0),
         Rect(1, 2, 1, 2),
     ]
-    assert validation.subtract(Rect(5, 5, 6, 6), hole) == [Rect(5, 5, 6, 6)]
-    assert validation.coalesce([Rect(3, 0, 5, 0), Rect(0, 0, 2, 0), Rect(0, 1, 5, 1)]) == [Rect(0, 0, 5, 1)]
-    assert validation.coalesce([Rect(0, 0, 0, 0), Rect(2, 0, 2, 0)]) == [Rect(0, 0, 0, 0), Rect(2, 0, 2, 0)]
-    assert validation.rebase("=A1+$B$1", -1, 0, ".") == f"=A{MAX_ROWS}+$B$1"
-    assert validation.rebase(f"=A{MAX_ROWS}+$B$1", 1, 0, ".") == "=A1+$B$1"
-    assert validation.rebase("10", 5, 5, ".") == "10"
+    assert ranged.subtract(Rect(5, 5, 6, 6), hole) == [Rect(5, 5, 6, 6)]
+    assert ranged.coalesce([Rect(3, 0, 5, 0), Rect(0, 0, 2, 0), Rect(0, 1, 5, 1)]) == [Rect(0, 0, 5, 1)]
+    assert ranged.coalesce([Rect(0, 0, 0, 0), Rect(2, 0, 2, 0)]) == [Rect(0, 0, 0, 0), Rect(2, 0, 2, 0)]
+    assert ranged.rebase("=A1+$B$1", -1, 0, ".") == f"=A{MAX_ROWS}+$B$1"
+    assert ranged.rebase(f"=A{MAX_ROWS}+$B$1", 1, 0, ".") == "=A1+$B$1"
+    assert ranged.rebase("10", 5, 5, ".") == "10"

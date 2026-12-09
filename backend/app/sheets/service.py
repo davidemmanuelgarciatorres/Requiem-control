@@ -11,15 +11,16 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
-from app.sheets import validation
+from app.sheets import condformat, ranged, validation
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.lexer import Ref, is_formula, ref_text
 from app.sheets.calc.parser import Node, names_in, refs_in
-from app.sheets.ops import FILTER_OPS, VALIDATION_OPS, Applier, OpsIn, batch_kind
+from app.sheets.ops import CONDFORMAT_OPS, FILTER_OPS, VALIDATION_OPS, Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
 MAX_WORKBOOKS = 500  # por organización (incluye la papelera)
 MAX_READ_CELLS = 50_000  # celdas por lectura de ventana
+MAX_MARK_CELLS = 10_000  # celdas por lectura del formato condicional (un bloque de la cuadrícula son 2600)
 INLINE_CELLS = 10_000  # celdas cambiadas de una hoja que viajan en la respuesta (si son más, se vuelven a leer)
 DEFAULT_SETTINGS = {"locale": "es-MX", "decimal": ".", "dmy": True, "timezone": "America/Mexico_City", "calc": "auto"}
 
@@ -291,7 +292,7 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
     applier.recalculate()
     applier.enforce_validation()
     applier.check_limits()
-    quiet = {"recalc", "replace", "sort", "permute", *FILTER_OPS, *VALIDATION_OPS}
+    quiet = {"recalc", "replace", "sort", "permute", *FILTER_OPS, *VALIDATION_OPS, *CONDFORMAT_OPS}
     if all(op.type in quiet for op in body.ops) and not applier.changed and not applier.inverse:
         # Recalcular sin que cambie ningún valor, reemplazar sin coincidencias, ordenar lo que ya estaba en orden o
         # filtrar sin que cambie el filtro no es una edición: no sube la revisión ni queda en el historial.
@@ -442,8 +443,8 @@ def validation_rule(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: i
         return {"revision": wb.revision, "rule": None}
     decimal = str({**DEFAULT_SETTINGS, **(wb.settings or {})}["decimal"])
     out = rule.model_dump(mode="json")
-    out["f1"] = validation.at_cell(rule, rule.f1, r, c, decimal)
-    out["f2"] = validation.at_cell(rule, rule.f2, r, c, decimal)
+    out["f1"] = ranged.at_cell(rule, rule.f1, r, c, decimal)
+    out["f2"] = ranged.at_cell(rule, rule.f2, r, c, decimal)
     return {"revision": wb.revision, "rule": out}
 
 
@@ -491,6 +492,28 @@ def validation_invalid(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> dict[s
                 break
     truncated = len(rows) > validation.MAX_SCAN or len(cells) >= validation.MAX_INVALID
     return {"revision": wb.revision, "cells": cells, "truncated": truncated}
+
+
+def cond_format_rules(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
+    """Las reglas de formato condicional de la hoja, en orden de prioridad, con sus fórmulas escritas desde la celda
+    (r, c), como las muestra el administrador de reglas de Excel con esa celda activa."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    decimal = str({**DEFAULT_SETTINGS, **(wb.settings or {})}["decimal"])
+    rules = condformat.load(sheet.cond_formats)
+    return {"revision": wb.revision, "rules": [condformat.view(x, r, c, decimal) for x in rules]}
+
+
+def cond_format_marks(db: Session, wb: Workbook, sheet_id: uuid.UUID, rect: Rect) -> dict[str, Any]:
+    """Cómo se ven las celdas de un bloque con el formato condicional: el formato que se suma al de cada celda, la
+    barra de datos y el icono."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    if rect.area > MAX_MARK_CELLS:
+        raise ApiError(422, "sheet.read_too_large", "Pide un rango más pequeño.")
+    rect = Rect(rect.r0, rect.c0, min(rect.r1, sheet.row_count - 1), min(rect.c1, sheet.col_count - 1))
+    if not sheet.cond_formats or rect.r0 > rect.r1 or rect.c0 > rect.c1:
+        return {"revision": wb.revision, "marks": []}
+    marker = condformat.Marker(Applier(db, wb).recalc, sheet, wb.revision)
+    return {"revision": wb.revision, "marks": marker.marks(rect)}
 
 
 def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:

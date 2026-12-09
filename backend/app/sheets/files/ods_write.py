@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
-from app.sheets import filtering, validation, values
+from app.sheets import filtering, ranged, validation, values
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
@@ -370,7 +370,7 @@ def _content_validations(sheets: list[SheetRows], ctx: dict[str, Any]) -> tuple[
             except Unsupported:
                 continue
             name = f"val{len(items) + 1}"
-            ar, ac = validation.anchor(rule)
+            ar, ac = ranged.anchor(rule)
             attrs = [f"table:name={quoteattr(name)}"]
             if condition is not None:
                 attrs.append(f"table:condition={quoteattr(condition)}")
@@ -392,7 +392,7 @@ def _content_validations(sheets: list[SheetRows], ctx: dict[str, Any]) -> tuple[
                 f' table:display="{_flag(rule.show_error)}">{text}</table:error-message>'
             )
             items.append(f"<table:content-validation {' '.join(attrs)}>{body}</table:content-validation>")
-            for box in validation.rects(rule):
+            for box in ranged.rects(rule):
                 marks.setdefault(str(s.id), []).append((box.r0, box.c0, box.r1, box.c1, name))
     xml = f"<table:content-validations>{''.join(items)}</table:content-validations>" if items else ""
     return xml, marks

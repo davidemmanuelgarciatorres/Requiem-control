@@ -312,6 +312,41 @@ def filter_values(
     return {"revision": wb.revision, **filtering.column_values(db, sheet, state, col, settings)}
 
 
+@router.get("/{workbook_id}/sheets/{sheet_id}/cond-formats")
+def cond_format_rules(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r: int = Query(default=0, ge=0, lt=MAX_ROWS),
+    c: int = Query(default=0, ge=0, lt=MAX_COLS),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Las reglas de formato condicional de la hoja (Administrar reglas), con sus fórmulas escritas desde la celda
+    activa."""
+    return service.cond_format_rules(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/cond-formats/marks")
+def cond_format_marks(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r0: int = Query(ge=0),
+    c0: int = Query(ge=0),
+    r1: int = Query(ge=0),
+    c1: int = Query(ge=0),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """El formato condicional de un bloque de celdas, ya calculado: lo que se suma al formato de cada celda, las
+    barras de datos y los iconos."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    try:
+        rect = Rect.of(r0, c0, r1, c1)
+    except ValueError as e:
+        raise ApiError(422, "sheet.invalid_range", str(e)) from e
+    return service.cond_format_marks(db, wb, sheet_id, rect)
+
+
 @router.get("/{workbook_id}/sheets/{sheet_id}/validation")
 def validation_rule(
     workbook_id: UUID,

@@ -60,6 +60,22 @@ def _same_sheet(ref: Ref, home: str, target: str) -> bool:
     return (ref.sheet or home).casefold() == target.casefold()
 
 
+def wrap(dr: int, dc: int) -> Adjust:
+    """Mueve las partes relativas `dr` filas y `dc` columnas dando la vuelta a la hoja, como Excel con las fórmulas de
+    la validación de datos y del formato condicional (desde A1, «la celda de arriba» es la de la última fila)."""
+
+    def fn(ref: Ref) -> Ref | None:
+        return replace(
+            ref,
+            r0=ref.r0 if ref.r0 is None or ref.ar0 else (ref.r0 + dr) % MAX_ROWS,
+            r1=ref.r1 if ref.r1 is None or ref.ar1 else (ref.r1 + dr) % MAX_ROWS,
+            c0=ref.c0 if ref.c0 is None or ref.ac0 else (ref.c0 + dc) % MAX_COLS,
+            c1=ref.c1 if ref.c1 is None or ref.ac1 else (ref.c1 + dc) % MAX_COLS,
+        )
+
+    return fn
+
+
 def shift(dr: int, dc: int) -> Adjust:
     """Copiar o rellenar: las partes relativas se mueven; las absolutas ($) no."""
 

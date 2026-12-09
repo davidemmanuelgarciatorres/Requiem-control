@@ -20,12 +20,13 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import filtering, page, search, sorting, validation, values
+from app.sheets import condformat, filtering, page, ranged, search, sorting, validation, values
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
 from app.sheets.calc.parser import ParseError
 from app.sheets.calc.parser import parse as parse_formula_strict
+from app.sheets.ranged import shift_span as _shift_span
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 from app.sheets.styles import COLOR_PATTERN, StylePatch, merge_style, validate_style
 
@@ -53,6 +54,7 @@ STRUCTURAL = {
 }
 FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore"}
 VALIDATION_OPS = {"validation", "validation_restore"}
+CONDFORMAT_OPS = {"cf_add", "cf_edit", "cf_delete", "cf_move", "cf_clear", "cf_restore"}
 
 
 _PERMUTE_SQL = {
@@ -192,6 +194,7 @@ class SheetMeta(BaseModel):
     page_setup: dict[str, Any] | None = None  # (las inversas guardadas antes de la configuración de página no la traen)
     auto_filter: dict[str, Any] | None = None  # (ni las de antes del filtro)
     validations: list[dict[str, Any]] | None = Field(default=None, max_length=validation.MAX_RULES)  # (ni validación)
+    cond_formats: list[dict[str, Any]] | None = Field(default=None, max_length=condformat.MAX_RULES)  # (ni formato c.)
 
 
 class SheetMetaSet(_SheetOp):
@@ -415,6 +418,55 @@ class ValidationRestore(_SheetOp):
     rules: list[validation.Rule] = Field(max_length=validation.MAX_RULES)
 
 
+class CondFormatAdd(_SheetOp):
+    """Inicio → Formato condicional → una regla nueva (o una de las rápidas: resaltar, superiores, barras…) en las
+    celdas de `ranges`, con la prioridad más alta, como en Excel. Sus fórmulas están escritas desde la celda `at` (la
+    celda activa); sin `at`, desde la primera celda del primer rango."""
+
+    type: Literal["cf_add"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=100)
+    at: list[int] | None = Field(default=None, min_length=2, max_length=2)
+    rule: condformat.RuleSpec
+
+
+class CondFormatEdit(_SheetOp):
+    """Administrar reglas: cambia lo que hace la regla `id` (`rule`, con sus fórmulas escritas desde `at`) o sus
+    celdas («Se aplica a»: `ranges`)."""
+
+    type: Literal["cf_edit"]
+    id: str = Field(min_length=1, max_length=32)
+    ranges: list[list[int]] | None = Field(default=None, min_length=1, max_length=100)
+    at: list[int] | None = Field(default=None, min_length=2, max_length=2)
+    rule: condformat.RuleSpec | None = None
+
+
+class CondFormatDelete(_SheetOp):
+    type: Literal["cf_delete"]
+    ids: list[str] = Field(min_length=1, max_length=condformat.MAX_RULES)
+
+
+class CondFormatMove(_SheetOp):
+    """Sube o baja la prioridad de una regla (`position`: su lugar en la lista; 0 es la de más prioridad)."""
+
+    type: Literal["cf_move"]
+    id: str = Field(min_length=1, max_length=32)
+    position: int = Field(ge=0, le=condformat.MAX_RULES)
+
+
+class CondFormatClear(_SheetOp):
+    """Borrar reglas de las celdas seleccionadas (`ranges`) o de toda la hoja (sin `ranges`)."""
+
+    type: Literal["cf_clear"]
+    ranges: list[list[int]] | None = Field(default=None, min_length=1, max_length=100)
+
+
+class CondFormatRestore(_SheetOp):
+    """Las reglas de formato condicional de la hoja tal como estaban: la inversa de sus cambios."""
+
+    type: Literal["cf_restore"]
+    rules: list[condformat.Rule] = Field(max_length=condformat.MAX_RULES)
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -455,6 +507,12 @@ Op = Annotated[
     | FilterRestore
     | ValidationSet
     | ValidationRestore
+    | CondFormatAdd
+    | CondFormatEdit
+    | CondFormatDelete
+    | CondFormatMove
+    | CondFormatClear
+    | CondFormatRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -556,61 +614,6 @@ def _shift_filter(
     lost = len(columns) < len(state.columns)
     state.range, state.columns = [r0, span[0], r1, span[1]], columns
     return filtering.dump(state), lost
-
-
-def _shift_validations(
-    raw: list[dict[str, Any]] | None, home: str, axis: str, at: int, count: int, insert: bool, decimal: str
-) -> list[dict[str, Any]]:
-    """Insertar o eliminar filas o columnas mueve las reglas de validación con sus celdas (crecen si se inserta
-    dentro, y una columna completa sigue completa) y ajusta sus fórmulas como las de las celdas."""
-    rules = validation.load(raw)
-    if not rules:
-        return []
-    adjust = (rw.insert if insert else rw.delete)(home, home, axis, at, count)
-    top = MAX_ROWS if axis == "row" else MAX_COLS
-
-    def before(i: int) -> int:  # dónde estaba una celda que sigue existiendo
-        if insert:
-            return i - count if i >= at + count else i
-        return i + count if i >= at else i
-
-    out = []
-    for rule in rules:
-        moved = []
-        for r0, c0, r1, c1 in rule.ranges:
-            lo, hi = (r0, r1) if axis == "row" else (c0, c1)
-            if (lo, hi) == (0, top - 1):  # una columna (o fila) completa sigue completa
-                moved.append(Rect(r0, c0, r1, c1))
-                continue
-            span = _shift_span(lo, hi, at, count, insert)
-            if span is None or span[0] >= top:
-                continue
-            a, b = span[0], min(span[1], top - 1)
-            moved.append(Rect(a, c0, b, c1) if axis == "row" else Rect(r0, a, r1, b))
-        if not moved:
-            continue
-        ordered = validation.coalesce(moved)
-        nr, nc = ordered[0].r0, ordered[0].c0
-        dr, dc = (
-            (before(nr) - rule.ranges[0][0], nc - rule.ranges[0][1])
-            if axis == "row"
-            else (
-                nr - rule.ranges[0][0],
-                before(nc) - rule.ranges[0][1],
-            )
-        )
-        f1, f2 = (validation.rebase(f, dr, dc, decimal) for f in (rule.f1, rule.f2))
-        f1, f2 = (rw.rewrite(f, decimal, adjust) if f and fx.is_formula(f) else f for f in (f1, f2))
-        out.append(rule.model_copy(update={"ranges": [x.to_list() for x in ordered], "f1": f1, "f2": f2}))
-    return validation.dump(out)
-
-
-def _shift_span(s: int, e: int, at: int, count: int, insert: bool) -> tuple[int, int] | None:
-    if insert:
-        return (s + count if s >= at else s, e + count if e >= at else e)
-    ns = s if s < at else (s - count if s >= at + count else at)
-    ne = e if e < at else (e - count if e >= at + count else at - 1)
-    return (ns, ne) if ne >= ns else None
 
 
 def check_sheet_name(name: str) -> str:
@@ -810,6 +813,7 @@ class Applier:
             "page_setup": dict(sheet.page_setup or {}),
             "auto_filter": dict(sheet.auto_filter or {}),
             "validations": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.validations or []],
+            "cond_formats": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.cond_formats or []],
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -1050,6 +1054,8 @@ class Applier:
         sheet = self.sheet(op.sheet)
         rect = self._rect(sheet, op.range)
         checks = self._clear_validations(sheet, Rect.from_list(op.range), op.visible) if op.what == "all" else []
+        if op.what in ("all", "formats"):  # como Excel: borrar formatos también quita el formato condicional
+            checks = [*self._clear_cond_formats(sheet, Rect.from_list(op.range), op.visible), *checks]
         existing = self._cells_in(sheet, rect)
         if op.visible and existing:
             skip = filtering.hidden_set(sheet.auto_filter)
@@ -1068,9 +1074,24 @@ class Applier:
 
     def _clear_validations(self, sheet: WorkbookSheet, rect: Rect, visible: bool) -> list[dict[str, Any]]:
         """«Borrar todo» también quita la validación de datos, como Excel (con el filtro, solo en las filas que se
-        ven). Toda la altura o el ancho de la cuadrícula vale por la columna o la fila completa, como en el cuadro."""
+        ven)."""
         if not sheet.validations:
             return []
+        holes = self._holes(sheet, rect, visible)
+        decimal = str(self.settings.get("decimal", "."))
+        return self._save_validations(sheet, ranged.clear(validation.load(sheet.validations), holes, decimal))
+
+    def _clear_cond_formats(self, sheet: WorkbookSheet, rect: Rect, visible: bool) -> list[dict[str, Any]]:
+        """«Borrar todo» y «Borrar formatos» también quitan el formato condicional de esas celdas, como Excel."""
+        if not sheet.cond_formats:
+            return []
+        holes = self._holes(sheet, rect, visible)
+        decimal = str(self.settings.get("decimal", "."))
+        return self._save_cond_formats(sheet, ranged.clear(condformat.load(sheet.cond_formats), holes, decimal))
+
+    def _holes(self, sheet: WorkbookSheet, rect: Rect, visible: bool) -> list[Rect]:
+        """Las celdas que se borran (con el filtro, solo las filas que se ven). Toda la altura o el ancho de la
+        cuadrícula vale por la columna o la fila completa, como en los cuadros de Excel."""
         r1 = MAX_ROWS - 1 if rect.r0 == 0 and rect.r1 >= sheet.row_count - 1 else rect.r1
         c1 = MAX_COLS - 1 if rect.c0 == 0 and rect.c1 >= sheet.col_count - 1 else rect.c1
         holes, start = [], rect.r0
@@ -1083,8 +1104,7 @@ class Applier:
             start = max(start, b + 1)
         if start <= r1:
             holes.append(Rect(start, rect.c0, r1, c1))
-        decimal = str(self.settings.get("decimal", "."))
-        return self._save_validations(sheet, validation.clear(validation.load(sheet.validations), holes, decimal))
+        return holes
 
     def _op_style(self, op: StyleRanges) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -1188,6 +1208,8 @@ class Applier:
             )
             inverse += self._copy_validations(op, src_sheet, dst_sheet, src, dst, h, w, original)
             inverse += following
+        if op.what in ("all", "formats"):  # pegar formatos también pega el formato condicional, como Excel
+            inverse = [*self._copy_cond_formats(op, src_sheet, dst_sheet, src, dst, h, w), *inverse]
         if op.cut:
             # Las fórmulas que leían el bloque lo siguen a su nuevo lugar (salvo las que se mueven o se pisan).
             def in_blocks(s: uuid.UUID, r: int, c: int) -> bool:
@@ -1316,9 +1338,15 @@ class Applier:
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
             sheet.auto_filter = filtering.dump(state)
         decimal = str(self.settings.get("decimal", "."))
-        sheet.validations = _shift_validations(sheet.validations, sheet.name, axis, op.at, count, insert, decimal)
+        sheet.validations = validation.dump(
+            ranged.shift(validation.load(sheet.validations), sheet.name, axis, op.at, count, insert, decimal)
+        )
+        sheet.cond_formats = condformat.dump(
+            ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, op.at, count, insert, decimal)
+        )
         make = rw.insert if insert else rw.delete
         readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, op.at, count), sheet.id)
+        readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name, axis, op.at, count), sheet.id)
         frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
         frozen = getattr(sheet, frozen_attr)
         if op.at < frozen:
@@ -1434,7 +1462,7 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            if key in ("page_setup", "auto_filter", "validations") and value is None:
+            if key in ("page_setup", "auto_filter", "validations", "cond_formats") and value is None:
                 continue
             if key == "page_setup":
                 value = page.dump(page.load(value))
@@ -1442,6 +1470,8 @@ class Applier:
                 value = filtering.dump(filtering.load(value))
             elif key == "validations":
                 value = validation.dump(validation.load(value))
+            elif key == "cond_formats":
+                value = condformat.dump(condformat.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
@@ -1514,6 +1544,7 @@ class Applier:
         lost = self._rewrite_formulas(readers, lambda home: rw.drop_sheet(home.name, sheet.name))  # como Excel: #REF!
         self._rewrite_names(lambda home: rw.drop_sheet(home, sheet.name), drop_scope=sheet.id)
         rules = self._rewrite_validations(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
+        rules += self._rewrite_cond_formats(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
         return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost), *rules]
 
     def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
@@ -1538,6 +1569,7 @@ class Applier:
         self._rewrite_formulas(readers, lambda home: rw.rename_sheet(old, name))
         self._rewrite_names(lambda home: rw.rename_sheet(old, name))
         rules = self._rewrite_validations(lambda home: rw.rename_sheet(old, name))
+        rules += self._rewrite_cond_formats(lambda home: rw.rename_sheet(old, name))
         return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}, *rules]
 
     def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
@@ -1598,7 +1630,13 @@ class Applier:
         self._copy_sheet_names(source, copy)
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
 
-    def import_sheet(self, data: Any, position: int, validations: list[dict[str, Any]] | None = None) -> WorkbookSheet:
+    def import_sheet(
+        self,
+        data: Any,
+        position: int,
+        validations: list[dict[str, Any]] | None = None,
+        cond_formats: list[dict[str, Any]] | None = None,
+    ) -> WorkbookSheet:
         """Una hoja leída de un archivo (`files.model.SheetData`, ya con las entradas del libro) como hoja nueva, con su
         formato, tamaños, ocultas, combinadas, inmovilizado y sus reglas de validación de datos (ya escritas como en
         este libro). Deshacer la elimina (y rehacer la recupera completa)."""
@@ -1624,6 +1662,7 @@ class Applier:
             merges=data.merges,
             page_setup=data.page_setup,
             validations=validations or [],
+            cond_formats=cond_formats or [],
         )
         self.db.add(sheet)
         self.db.flush()
@@ -1894,7 +1933,7 @@ class Applier:
         inverse: list[dict[str, Any]] = []
         for sheet in self.live():
             if sheet.id != skip and sheet.validations:
-                rules = validation.rewrite(validation.load(sheet.validations), adjust(sheet), decimal)
+                rules = ranged.rewrite(validation.load(sheet.validations), adjust(sheet), decimal)
                 inverse += self._save_validations(sheet, rules)
         return inverse
 
@@ -1931,20 +1970,20 @@ class Applier:
         pieces = [
             (rule, Rect(max(x.r0, src.r0), max(x.c0, src.c0), min(x.r1, src.r1), min(x.c1, src.c1)))
             for rule in source
-            for x in validation.rects(rule)
+            for x in ranged.rects(rule)
             if x.intersects(src)
         ]
         target = validation.load(dst_sheet.validations)
-        if not pieces and not any(x.intersects(dst) for rule in target for x in validation.rects(rule)):
+        if not pieces and not any(x.intersects(dst) for rule in target for x in ranged.rects(rule)):
             return []
         inverse: list[dict[str, Any]] = []
         if op.cut:
-            left = validation.clear(validation.load(src_sheet.validations), [src], decimal)
+            left = ranged.clear(validation.load(src_sheet.validations), [src], decimal)
             if src_sheet.id == dst_sheet.id:
                 target = left
             else:
                 inverse += self._save_validations(src_sheet, left)
-        target = validation.clear(target, [dst], decimal)
+        target = ranged.clear(target, [dst], decimal)
         dr, dc = dst.r0 - src.r0, dst.c0 - src.c0
         follow = rw.relocate(src_sheet.name, dst_sheet.name, src, dr, dc)
         for tr in range(0, dst.rows, h):
@@ -1958,16 +1997,118 @@ class Applier:
                         continue
                     cells = Rect(r0, c0, min(dst.r0 + tr + a1, dst.r1), min(dst.c0 + tc + b1, dst.c1))
                     if op.cut:  # la regla vista desde su celda de origen, con las referencias de una fórmula movida
-                        here = validation.with_ranges(rule, [x], decimal)
+                        here = ranged.with_ranges(rule, [x], decimal)
                         assert here is not None
-                        placed = validation.rewrite([here], follow, decimal)[0]
+                        placed = ranged.rewrite([here], follow, decimal)[0]
                         placed = placed.model_copy(update={"ranges": [cells.to_list()]})
                     else:  # copiar: la regla se extiende a las celdas pegadas
-                        copied = validation.with_ranges(rule, [cells], decimal)
+                        copied = ranged.with_ranges(rule, [cells], decimal)
                         assert copied is not None
                         placed = copied
                     target = validation.add(target, placed, decimal)
         return inverse + self._save_validations(dst_sheet, target)
+
+    # ---- formato condicional (Inicio → Formato condicional)
+
+    def _save_cond_formats(self, sheet: WorkbookSheet, rules: list[condformat.Rule]) -> list[dict[str, Any]]:
+        """Guarda las reglas de la hoja; la inversa son las que había (nada, si no cambiaron)."""
+        new = condformat.dump(rules)
+        before = [dict(x) for x in sheet.cond_formats or []]
+        if new == before:
+            return []
+        condformat.check_limits(rules)
+        sheet.cond_formats = new
+        return [{"type": "cf_restore", "sheet": str(sheet.id), "rules": before}]
+
+    def _rewrite_cond_formats(
+        self, adjust: Callable[[WorkbookSheet], rw.Adjust], skip: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
+        """Ajusta las fórmulas de las reglas de formato condicional de las hojas, como las de las celdas (hojas
+        renombradas o eliminadas, filas insertadas en otra hoja, bloques movidos…). Devuelve cómo deshacerlo."""
+        decimal = str(self.settings.get("decimal", "."))
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            if sheet.id != skip and sheet.cond_formats:
+                rules = ranged.rewrite(condformat.load(sheet.cond_formats), adjust(sheet), decimal)
+                inverse += self._save_cond_formats(sheet, rules)
+        return inverse
+
+    def _cf_cells(self, ranges: list[list[int]]) -> list[Rect]:
+        try:
+            return [Rect.from_list(x) for x in ranges]  # sin recortar: una columna completa vale completa
+        except ValueError as e:
+            raise _limit("sheet.invalid_range", str(e)) from e
+
+    def _cf_spec(self, spec: condformat.RuleSpec) -> condformat.RuleSpec:
+        decimal, dmy = str(self.settings.get("decimal", ".")), bool(self.settings.get("dmy", True))
+        return condformat.clean(spec, decimal, dmy)
+
+    def _op_cf_add(self, op: CondFormatAdd) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        cells = self._cf_cells(op.ranges)
+        at = (op.at[0], op.at[1]) if op.at else (cells[0].r0, cells[0].c0)
+        decimal = str(self.settings.get("decimal", "."))
+        rules = condformat.add(condformat.load(sheet.cond_formats), self._cf_spec(op.rule), cells, at, decimal)
+        self.info["cf_id"] = rules[0].id
+        return self._save_cond_formats(sheet, rules)
+
+    def _op_cf_edit(self, op: CondFormatEdit) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        cells = self._cf_cells(op.ranges) if op.ranges else None
+        at = (op.at[0], op.at[1]) if op.at else None
+        spec = self._cf_spec(op.rule) if op.rule is not None else None
+        decimal = str(self.settings.get("decimal", "."))
+        rules = condformat.edit(condformat.load(sheet.cond_formats), op.id, spec, cells, at, decimal)
+        return self._save_cond_formats(sheet, rules)
+
+    def _op_cf_delete(self, op: CondFormatDelete) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        return self._save_cond_formats(sheet, condformat.delete(condformat.load(sheet.cond_formats), op.ids))
+
+    def _op_cf_move(self, op: CondFormatMove) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        return self._save_cond_formats(sheet, condformat.move(condformat.load(sheet.cond_formats), op.id, op.position))
+
+    def _op_cf_clear(self, op: CondFormatClear) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        if op.ranges is None:
+            return self._save_cond_formats(sheet, [])
+        decimal = str(self.settings.get("decimal", "."))
+        holes = self._cf_cells(op.ranges)
+        return self._save_cond_formats(sheet, ranged.clear(condformat.load(sheet.cond_formats), holes, decimal))
+
+    def _op_cf_restore(self, op: CondFormatRestore) -> list[dict[str, Any]]:
+        return self._save_cond_formats(self.sheet(op.sheet), list(op.rules))
+
+    def _copy_cond_formats(
+        self, op: CopyRange, src_sheet: WorkbookSheet, dst_sheet: WorkbookSheet, src: Rect, dst: Rect, h: int, w: int
+    ) -> list[dict[str, Any]]:
+        """Como Excel, pegar todo o pegar formatos (y el pincel y rellenar) pegan también el formato condicional de
+        las celdas copiadas, y las celdas pegadas pierden el que tenían. Al mover, cada regla sigue a sus celdas y
+        las fórmulas de las reglas que leían el bloque lo siguen."""
+        decimal = str(self.settings.get("decimal", "."))
+        original = condformat.load(src_sheet.cond_formats)
+        dr, dc = dst.r0 - src.r0, dst.c0 - src.c0
+        following = (
+            self._rewrite_cond_formats(lambda home: rw.move(home.name, src_sheet.name, src, dst_sheet.name, dr, dc))
+            if op.cut
+            else []
+        )
+        touched = any(x.intersects(src) for rule in original for x in ranged.rects(rule))
+        target = condformat.load(dst_sheet.cond_formats)
+        if not touched and not any(x.intersects(dst) for rule in target for x in ranged.rects(rule)):
+            return following
+        if not op.cut:
+            rules = condformat.paste_copy(target, original, src, dst, h, w, op.transpose, decimal)
+            return [*self._save_cond_formats(dst_sheet, rules), *following]
+        follow = rw.relocate(src_sheet.name, dst_sheet.name, src, dr, dc)
+        if src_sheet.id == dst_sheet.id:
+            rules = condformat.cut_within(target, original, src, dst, follow, decimal)
+            return [*self._save_cond_formats(dst_sheet, rules), *following]
+        left = ranged.clear(condformat.load(src_sheet.cond_formats), [src], decimal)
+        inverse = self._save_cond_formats(src_sheet, left)
+        rules = condformat.paste_moved(condformat.load(dst_sheet.cond_formats), original, src, dst, follow, decimal)
+        return [*self._save_cond_formats(dst_sheet, rules), *inverse, *following]
 
     def enforce_validation(self) -> None:
         """Después de calcular el lote: lo escrito con `check` debe cumplir la regla de su celda (con su fórmula ya
@@ -2175,6 +2316,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "filter"
     if types <= VALIDATION_OPS:
         return "validation"
+    if types <= CONDFORMAT_OPS:
+        return "cond_format"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):

@@ -26,7 +26,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from pydantic import ValidationError
 
 from app.errors import ApiError
-from app.sheets import validation, values
+from app.sheets import ranged, validation, values
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.lexer import is_formula
 from app.sheets.files.formulas import convert_decimal, from_excel, to_excel
@@ -124,7 +124,7 @@ def _rule(item: Neutral, decimal: str, dmy: bool) -> validation.Rule | None:
     assert cleaned is not None
     br, bc = item.get("base") or item["ranges"][0][:2]
     rule = validation.Rule(**cleaned.model_dump(), ranges=[[br, bc, br, bc]])
-    return validation.with_ranges(rule, [Rect(*x) for x in item["ranges"]], decimal)
+    return ranged.with_ranges(rule, [Rect(*x) for x in item["ranges"]], decimal)
 
 
 def rules_for(data: SheetData, settings: dict[str, Any], report: Report) -> list[dict[str, Any]]:
@@ -140,7 +140,7 @@ def rules_for(data: SheetData, settings: dict[str, Any], report: Report) -> list
             continue
         if rule is None:
             continue
-        candidate = validation.add(validation.clear(rules, validation.rects(rule), decimal), rule, decimal)
+        candidate = validation.add(ranged.clear(rules, ranged.rects(rule), decimal), rule, decimal)
         try:
             validation.check_limits(candidate)
         except ApiError:
@@ -377,17 +377,17 @@ def write_xlsx(ws: Any, sheet: Any, settings: dict[str, Any], sheets: dict[str, 
     """Las reglas de la hoja en `ws` (las que Excel no puede representar se omiten)."""
     decimal, dmy = str(settings.get("decimal", ".")), bool(settings.get("dmy", True))
     for rule in validation.load(getattr(sheet, "validations", None)):
-        boxes = sorted(validation.rects(rule), key=lambda x: (x.c0, x.r0, x.c1, x.r1))  # así escribe openpyxl sqref
-        ar, ac = validation.anchor(rule)
+        boxes = sorted(ranged.rects(rule), key=lambda x: (x.c0, x.r0, x.c1, x.r1))  # así escribe openpyxl sqref
+        ar, ac = ranged.anchor(rule)
         dr, dc = boxes[0].r0 - ar, boxes[0].c0 - ac
         kind = rule.kind
         f1 = f2 = None
         if kind != "any":
-            f1 = _excel_bound(validation.rebase(rule.f1, dr, dc, decimal), kind, decimal, dmy, sheets)
+            f1 = _excel_bound(ranged.rebase(rule.f1, dr, dc, decimal), kind, decimal, dmy, sheets)
             if f1 is None:
                 continue
             if kind in _BOUNDED and rule.op in _TWO:
-                f2 = _excel_bound(validation.rebase(rule.f2, dr, dc, decimal), kind, decimal, dmy, sheets)
+                f2 = _excel_bound(ranged.rebase(rule.f2, dr, dc, decimal), kind, decimal, dmy, sheets)
                 if f2 is None:
                     continue
 

@@ -7,10 +7,11 @@ operación necesita sus valores; así ROW(), COLUMNS() o INDEX() no leen celdas 
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
 
+from app.sheets.calc import rewrite as rw
 from app.sheets.calc import xl
 from app.sheets.calc.lexer import Ref
 from app.sheets.calc.parser import Binary, Bool, Call, Err, Missing, Name, Node, Num, Percent, RefN, Str, Unary
@@ -112,6 +113,10 @@ class Evaluator:
         self.lookup = lookup
         self.depth = 0
         self.naming: set[str] = set()  # nombres definidos en evaluación (para detectar ciclos)
+        # Fórmula escrita para otra celda (la validación de datos y el formato condicional guardan las de sus reglas
+        # escritas desde su primera celda): sus referencias relativas se mueven estas filas y columnas, dando la
+        # vuelta a la hoja como Excel. Las de los nombres definidos no se mueven.
+        self.offset: tuple[int, int] | None = None
 
     # ---- referencias
 
@@ -186,6 +191,8 @@ class Evaluator:
         if isinstance(node, Err):
             return XlError(node.code)
         if isinstance(node, RefN):
+            if self.offset is not None and not self.naming:
+                return self.resolve(_moved(node.ref, *self.offset))
             return self.resolve(node.ref)
         if isinstance(node, Name):
             return self.name(node.name)
@@ -271,3 +278,15 @@ class Evaluator:
             return xl.NUM
         finally:
             self.depth -= 1
+
+
+def _moved(ref: Ref, dr: int, dc: int) -> Ref:
+    """La referencia vista desde `dr` filas y `dc` columnas más allá (como `rewrite.wrap`, y con los extremos en orden,
+    como queda al volver a leer el texto: A1048576:A1 es A1:A1048576)."""
+    moved = rw.wrap(dr, dc)(ref)
+    assert moved is not None
+    if moved.r0 is not None and moved.r1 is not None and moved.r0 > moved.r1:
+        moved = replace(moved, r0=moved.r1, r1=moved.r0, ar0=moved.ar1, ar1=moved.ar0)
+    if moved.c0 is not None and moved.c1 is not None and moved.c0 > moved.c1:
+        moved = replace(moved, c0=moved.c1, c1=moved.c0, ac0=moved.ac1, ac1=moved.ac0)
+    return moved

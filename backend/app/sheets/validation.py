@@ -3,35 +3,32 @@
 Cada hoja guarda sus reglas en `workbook_sheets.validations`: una lista de reglas, cada una con los rangos donde vale.
 Una celda tiene a lo sumo una regla: poner otra en una celda le quita la que tenía, como en Excel.
 
-Las fórmulas de una regla (`f1` y `f2` cuando empiezan con «=») están escritas como si estuvieran en la primera celda
-de la regla (el «ancla»: la esquina superior izquierda de su primer rango, igual que en los archivos de Excel). En otra
-celda de la regla, sus referencias relativas se mueven lo mismo que al copiar una fórmula (dando la vuelta a la hoja,
-como Excel: desde A1, «la celda de arriba» es la de la última fila). Sin «=», `f1` y `f2` son valores tal como se
-escribieron: números, fechas u horas, o, en una lista, sus elementos separados por el separador de argumentos del
-libro («,» o, con coma decimal, «;»).
+Las fórmulas de una regla (`f1` y `f2` cuando empiezan con «=») están escritas desde su ancla, como en `ranged`. Sin
+«=», `f1` y `f2` son valores tal como se escribieron: números, fechas u horas, o, en una lista, sus elementos separados
+por el separador de argumentos del libro («,» o, con coma decimal, «;»).
 
 Como en Excel, solo se revisa lo que se escribe en una celda (`set_cells` con `check`): pegar, rellenar,
 reemplazar, ordenar o importar no revisan, y «Rodear con un círculo datos no válidos» busca después las celdas con
 datos que no cumplen su regla.
 """
 
-from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 
 from app.errors import ApiError
 from app.sheets import display, filtering, values
 from app.sheets.calc import lexer as fx
-from app.sheets.calc import rewrite as rw
 from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator, RefValue, Result
 from app.sheets.calc.lexer import Ref
 from app.sheets.calc.parser import ParseError
 from app.sheets.calc.parser import parse as parse_strict
 from app.sheets.calc.xl import BLANK, Area, Value
-from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
+from app.sheets.ranged import MAX_RANGES, RangedRule, at_cell, clear, formula_or_value, rects, same, with_ranges
+from app.sheets.refs import Rect
 
 if TYPE_CHECKING:
     from app.models import WorkbookSheet
@@ -42,7 +39,6 @@ Operator = Literal["between", "not_between", "eq", "ne", "gt", "lt", "ge", "le"]
 Style = Literal["stop", "warning", "information"]
 
 MAX_RULES = 500  # reglas por hoja
-MAX_RANGES = 2_000  # rangos por hoja, sumando los de todas sus reglas (viajan con la hoja en cada respuesta)
 MAX_FORMULA = 8_192
 MAX_LIST_TEXT = 255  # lista escrita a mano: el mismo máximo que Excel (más larga, Excel no abre el archivo)
 MAX_CHOICES = 10_000  # elementos que muestra la lista desplegable
@@ -81,21 +77,12 @@ class RuleSpec(BaseModel):
     error_message: str | None = Field(default=None, max_length=225)
 
 
-class Rule(RuleSpec):
+class Rule(RuleSpec, RangedRule):
     """Una regla con las celdas donde vale (rangos [fila, columna, fila final, columna final])."""
 
-    ranges: list[list[int]] = Field(min_length=1, max_length=MAX_RANGES)
-
-    @field_validator("ranges")
-    @classmethod
-    def _ranges(cls, v: list[list[int]]) -> list[list[int]]:
-        for x in v:
-            if len(x) != 4:
-                raise ValueError("un rango son 4 números")
-            r0, c0, r1, c1 = x
-            if not (0 <= r0 <= r1 < MAX_ROWS and 0 <= c0 <= c1 < MAX_COLS):
-                raise ValueError("rango inválido")
-        return v
+    def map_formulas(self, fn: Callable[[str], str]) -> Self:
+        f1, f2 = formula_or_value(self.f1, fn), formula_or_value(self.f2, fn)
+        return self if (f1, f2) == (self.f1, self.f2) else self.model_copy(update={"f1": f1, "f2": f2})
 
 
 SPEC_FIELDS = tuple(RuleSpec.model_fields)
@@ -132,115 +119,6 @@ def list_separator(decimal: str) -> str:
     return ";" if decimal == "," else ","
 
 
-# --------------------------------------------------------------------------- rangos
-
-
-def rects(rule: Rule) -> list[Rect]:
-    return [Rect(*x) for x in rule.ranges]
-
-
-def anchor(rule: Rule) -> tuple[int, int]:
-    return rule.ranges[0][0], rule.ranges[0][1]
-
-
-def subtract(a: Rect, hole: Rect) -> list[Rect]:
-    """Lo que queda de `a` sin `hole` (hasta cuatro rectángulos)."""
-    if not a.intersects(hole):
-        return [a]
-    out = []
-    if a.r0 < hole.r0:
-        out.append(Rect(a.r0, a.c0, hole.r0 - 1, a.c1))
-    if a.r1 > hole.r1:
-        out.append(Rect(hole.r1 + 1, a.c0, a.r1, a.c1))
-    r0, r1 = max(a.r0, hole.r0), min(a.r1, hole.r1)
-    if a.c0 < hole.c0:
-        out.append(Rect(r0, a.c0, r1, hole.c0 - 1))
-    if a.c1 > hole.c1:
-        out.append(Rect(r0, hole.c1 + 1, r1, a.c1))
-    return out
-
-
-def coalesce(items: list[Rect]) -> list[Rect]:
-    """Une los rangos que se tocan formando un rectángulo (A1:A5 + A6:A9 → A1:A9) y los ordena por su primera celda.
-    Así la regla de una celda que se rellena hacia abajo sigue siendo un solo rango, como en Excel."""
-    current = sorted(set(items), key=lambda x: (x.r0, x.c0, x.r1, x.c1))
-    while True:
-        down: list[Rect] = []
-        for x in sorted(current, key=lambda x: (x.c0, x.c1, x.r0)):
-            last = down[-1] if down else None
-            if last is not None and (last.c0, last.c1) == (x.c0, x.c1) and x.r0 <= last.r1 + 1:
-                down[-1] = Rect(last.r0, last.c0, max(last.r1, x.r1), last.c1)
-            else:
-                down.append(x)
-        across: list[Rect] = []
-        for x in sorted(down, key=lambda x: (x.r0, x.r1, x.c0)):
-            last = across[-1] if across else None
-            if last is not None and (last.r0, last.r1) == (x.r0, x.r1) and x.c0 <= last.c1 + 1:
-                across[-1] = Rect(last.r0, last.c0, last.r1, max(last.c1, x.c1))
-            else:
-                across.append(x)
-        if len(across) == len(current):
-            return sorted(across, key=lambda x: (x.r0, x.c0))
-        current = across
-
-
-# --------------------------------------------------------------------------- fórmulas de la regla
-
-
-def _wrap(dr: int, dc: int) -> rw.Adjust:
-    """Mueve las partes relativas dando la vuelta a la hoja (lo que hace Excel con las fórmulas de la validación)."""
-
-    def fn(ref: Ref) -> Ref | None:
-        return replace(
-            ref,
-            r0=ref.r0 if ref.r0 is None or ref.ar0 else (ref.r0 + dr) % MAX_ROWS,
-            r1=ref.r1 if ref.r1 is None or ref.ar1 else (ref.r1 + dr) % MAX_ROWS,
-            c0=ref.c0 if ref.c0 is None or ref.ac0 else (ref.c0 + dc) % MAX_COLS,
-            c1=ref.c1 if ref.c1 is None or ref.ac1 else (ref.c1 + dc) % MAX_COLS,
-        )
-
-    return fn
-
-
-def rebase(formula: str | None, dr: int, dc: int, decimal: str) -> str | None:
-    """La fórmula escrita `dr` filas y `dc` columnas más allá (los valores sin «=» no cambian)."""
-    if formula is None or (dr == 0 and dc == 0) or not fx.is_formula(formula):
-        return formula
-    return rw.rewrite(formula, decimal, _wrap(dr, dc))
-
-
-def at_cell(rule: Rule, formula: str | None, r: int, c: int, decimal: str) -> str | None:
-    """Una fórmula de la regla escrita desde la celda (r, c), como la muestra Excel con esa celda activa."""
-    ar, ac = anchor(rule)
-    return rebase(formula, r - ar, c - ac, decimal)
-
-
-def with_ranges(rule: Rule, items: list[Rect], decimal: str) -> Rule | None:
-    """La misma regla en otras celdas (None si no le queda ninguna): sus fórmulas se reescriben desde su nueva ancla
-    para que cada celda siga validándose igual."""
-    if not items:
-        return None
-    ordered = coalesce(items)
-    (ar, ac), (nr, nc) = anchor(rule), (ordered[0].r0, ordered[0].c0)
-    return rule.model_copy(
-        update={
-            "ranges": [x.to_list() for x in ordered],
-            "f1": rebase(rule.f1, nr - ar, nc - ac, decimal),
-            "f2": rebase(rule.f2, nr - ar, nc - ac, decimal),
-        }
-    )
-
-
-def rewrite(rules: list[Rule], adjust: rw.Adjust, decimal: str) -> list[Rule]:
-    """Ajusta las referencias de las fórmulas de las reglas (hojas renombradas o eliminadas, filas insertadas…)."""
-    out = []
-    for rule in rules:
-        f1 = rw.rewrite(rule.f1, decimal, adjust) if rule.f1 and fx.is_formula(rule.f1) else rule.f1
-        f2 = rw.rewrite(rule.f2, decimal, adjust) if rule.f2 and fx.is_formula(rule.f2) else rule.f2
-        out.append(rule if (f1, f2) == (rule.f1, rule.f2) else rule.model_copy(update={"f1": f1, "f2": f2}))
-    return out
-
-
 # --------------------------------------------------------------------------- reglas de una hoja
 
 
@@ -249,30 +127,6 @@ def rule_at(rules: list[Rule], r: int, c: int) -> Rule | None:
         if any(x[0] <= r <= x[2] and x[1] <= c <= x[3] for x in rule.ranges):
             return rule
     return None
-
-
-def same(a: Rule, b: Rule, decimal: str) -> bool:
-    """Si dos reglas validan igual (mismas opciones y mismas fórmulas, vistas desde la misma celda)."""
-    if any(getattr(a, k) != getattr(b, k) for k in SPEC_FIELDS if k not in ("f1", "f2")):
-        return False
-    (ar, ac), (br, bc) = anchor(a), anchor(b)
-    return rebase(b.f1, ar - br, ac - bc, decimal) == a.f1 and rebase(b.f2, ar - br, ac - bc, decimal) == a.f2
-
-
-def clear(rules: list[Rule], holes: list[Rect], decimal: str) -> list[Rule]:
-    """Quita esas celdas de las reglas (las que se quedan sin celdas desaparecen)."""
-    out = []
-    for rule in rules:
-        pieces = rects(rule)
-        if not any(p.intersects(h) for p in pieces for h in holes):
-            out.append(rule)
-            continue
-        for hole in holes:
-            pieces = [part for p in pieces for part in subtract(p, hole)]
-        kept = with_ranges(rule, pieces, decimal)
-        if kept is not None:
-            out.append(kept)
-    return out
 
 
 def add(rules: list[Rule], rule: Rule, decimal: str) -> list[Rule]:
