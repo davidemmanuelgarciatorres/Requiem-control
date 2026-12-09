@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, Funnel } from 'lucide-react';
+import { CfIcon } from './CondIcons';
 import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
 import { autoTextColor } from './model/color';
+import { markedStyle, type CfBarMark, type CfMark } from './model/condformat';
 import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
@@ -58,6 +60,9 @@ type Props = {
   onValidationList?: () => void;
   /** «Rodear con un círculo datos no válidos»: las celdas marcadas ([fila, columna]). */
   circles?: readonly (readonly [number, number])[] | null;
+  /** Formato condicional de una celda (lo calcula el servidor) y aviso de lo que se ve (para pedirlo). */
+  getMark?: (r: number, c: number) => CfMark | undefined;
+  onVisible?: (areas: Rect[]) => void;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -88,6 +93,23 @@ function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean): CSS
     if (b) css[prop] = `${BORDER_W[b.s] ?? '1px solid'} ${b.c}`;
   }
   return css;
+}
+
+/** Barra de datos del formato condicional: desde el eje (o el borde) hasta el valor; degradada o sólida. */
+function DataBar({ bar }: { bar: CfBarMark }) {
+  const negative = bar.ax !== undefined && bar.x1 <= bar.ax && bar.x0 < bar.ax;
+  const style: CSSProperties = {
+    left: `${bar.x0 * 100}%`,
+    width: `${Math.max(0, bar.x1 - bar.x0) * 100}%`,
+    background: bar.g ? `linear-gradient(to ${negative ? 'left' : 'right'}, ${bar.c}, color-mix(in srgb, ${bar.c} 22%, transparent))` : bar.c,
+    borderColor: bar.g ? bar.c : 'transparent',
+  };
+  return (
+    <>
+      <span className="rc-cell__bar" style={style} aria-hidden="true" />
+      {bar.ax !== undefined && <span className="rc-cell__axis" style={{ left: `${bar.ax * 100}%` }} aria-hidden="true" />}
+    </>
+  );
 }
 
 /** Cuadrícula virtualizada: solo se dibujan las celdas visibles (y unas pocas alrededor). */
@@ -132,6 +154,16 @@ export function Grid(p: Props) {
     onViewport({ r0: 0, c0: 0, r1: Math.max(r1, fr), c1: Math.max(c1, fc) });
     if (r0 > 0 || c0 > 0) onViewport({ r0, c0, r1, c1 });
   }, [onViewport, r0, r1, c0, c1, fr, fc, sheet.id]);
+  // Lo que se ve exactamente: la zona principal y las filas o columnas inmovilizadas (el formato condicional se pide así).
+  const { onVisible } = p;
+  useEffect(() => {
+    if (!onVisible) return;
+    const out: Rect[] = [{ r0, c0, r1, c1 }];
+    if (fr > 0) out.push({ r0: 0, c0, r1: fr - 1, c1 });
+    if (fc > 0) out.push({ r0, c0: 0, r1, c1: fc - 1 });
+    if (fr > 0 && fc > 0) out.push({ r0: 0, c0: 0, r1: fr - 1, c1: fc - 1 });
+    onVisible(out.filter((a) => a.r0 <= a.r1 && a.c0 <= a.c1));
+  }, [onVisible, r0, r1, c0, c1, fr, fc, sheet.id]);
 
   // Mantiene la celda activa a la vista.
   const { active } = p.selection;
@@ -221,17 +253,24 @@ export function Grid(p: Props) {
     const width = merge ? cols.start(merge.c1 + 1) - cols.start(c) : w;
     const height = merge ? rows.start(merge.r1 + 1) - rows.start(r) : h;
     const cell = p.getCell(r, c);
+    // El formato condicional se suma al de la celda (lo de la regla gana) y puede cambiar el formato de número.
+    const mark = p.getMark?.(r, c);
+    const st = markedStyle(cell?.s ?? null, mark?.s);
     const formula = !!cell?.i && cell.i.startsWith('=');
     const pending = formula && cell?.v === null;
     const asFormula = formula && !!p.showFormulas;
     const error = cell?.v?.t === 'e' && !asFormula ? cell.v.v : null;
-    const text = asFormula || pending ? (cell?.i ?? '') : cell?.v ? formatValue(cell.v, cell.s?.nf, settings) : cell?.i ?? '';
+    const full = asFormula || pending ? (cell?.i ?? '') : cell?.v ? formatValue(cell.v, st?.nf, settings) : cell?.i ?? '';
+    // «Mostrar solo la barra» o «Mostrar icono únicamente».
+    const text = mark?.hide && !asFormula && !pending ? '' : full;
+    const icon = !asFormula ? mark?.icon : undefined;
+    const bar = !asFormula ? mark?.bar : undefined;
     const isNumber = !asFormula && (cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i)));
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
     const f = p.filter;
     const filterHead = !!f && r === f.rect.r0 && c >= f.rect.c0 && c <= f.rect.c1;
     let spill = 0;
-    if (text && !filterHead && !cell?.s?.wr && !isNumber && !merge && (cell?.s?.ha ?? 'left') === 'left') {
+    if (text && !filterHead && !icon && !bar && !st?.wr && !isNumber && !merge && (st?.ha ?? 'left') === 'left') {
       for (let cc = c + 1; cc <= Math.min(sheet.col_count - 1, c + 12); cc++) {
         const n = p.getCell(r, cc);
         if (n?.i || merges.covered.has(key(r, cc)) || merges.anchors.has(key(r, cc))) break;
@@ -240,13 +279,15 @@ export function Grid(p: Props) {
     }
     const style: CSSProperties = {
       left: cols.start(c) - ox, top: rows.start(r) - oy, width, height,
-      ...cellCss(cell?.s ?? null, isNumber, isCenter),
+      ...cellCss(st, isNumber, isCenter),
       ...(spill ? { overflow: 'visible', zIndex: 1 } : null),
     };
     return (
       <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
-        aria-selected={contains(sel, r, c)} aria-invalid={circled.has(k) || undefined} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}`}
+        aria-selected={contains(sel, r, c)} aria-invalid={circled.has(k) || undefined} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}${icon ? ' has-icon' : ''}`}
         style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
+        {bar && <DataBar bar={bar} />}
+        {icon && <CfIcon className="rc-cell__icon" set={icon.set} i={icon.i} />}
         {text && <span className="rc-cell__text" style={spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined}>{text}</span>}
         {filterHead && filterButton(c)}
       </div>
@@ -591,7 +632,8 @@ export function Grid(p: Props) {
   // ---- dibujo
 
   const activeCell = p.getCell(active.r, active.c);
-  const activeText = activeCell?.v ? formatValue(activeCell.v, activeCell.s?.nf, settings) : activeCell?.i ?? '';
+  const activeNf = p.getMark?.(active.r, active.c)?.s?.nf ?? activeCell?.s?.nf;
+  const activeText = activeCell?.v ? formatValue(activeCell.v, activeNf, settings) : activeCell?.i ?? '';
   const editorBox = (() => {
     const m = mergeAt(active) ?? { r0: active.r, c0: active.c, r1: active.r, c1: active.c };
     const left = hw + cols.start(m.c0) - (m.c0 >= fc ? scroll.x : 0);

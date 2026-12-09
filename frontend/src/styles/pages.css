@@ -155,6 +155,9 @@ label.rc-btn.is-disabled { opacity: 0.45; pointer-events: none; }
 .rc-mapping__examples { display: block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rc-input--sm { min-height: 36px; padding: 0 var(--rc-space-3); font-size: var(--rc-fs-sm); min-width: 140px; }
 .rc-check { width: 18px; height: 18px; accent-color: var(--rc-accent); }
+/* Una etiqueta con su casilla: la casilla a la izquierda y el texto completo a su lado. */
+label.rc-check { display: flex; align-items: flex-start; gap: 8px; width: auto; height: auto; line-height: 1.35; font-size: var(--rc-fs-sm); cursor: pointer; }
+label.rc-check > input { width: 16px; height: 16px; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--rc-accent); }
 .rc-table--data td, .rc-table--data th { white-space: nowrap; }
 .rc-table--data th .rc-badge { margin-left: 4px; height: 20px; font-size: 0.625rem; }
 .rc-null { color: var(--rc-text-faint); }

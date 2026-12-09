@@ -53,6 +53,8 @@ export type CommandContext = {
   /** Datos → Validación de datos (el diálogo, o empezando con una lista), Rodear con un círculo datos no válidos y Borrar
    * círculos de validación. */
   validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
+  /** Inicio → Formato condicional (reglas rápidas, galerías, nueva regla, borrar y administrar). */
+  condFormat: () => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
@@ -207,6 +209,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     dropdown: () => ctx.validation('list'),
     circleInvalid: () => ctx.validation('circle'),
     clearCircles: () => ctx.validation('clearCircles'),
+    conditionalFormat: () => ctx.condFormat(),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

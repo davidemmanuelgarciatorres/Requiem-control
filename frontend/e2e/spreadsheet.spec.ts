@@ -966,6 +966,114 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('conditional formatting: a quick rule, bars and icons from the galleries, a formula rule, the manager, undo, reload and clear', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const toast = (text: string) => page.getByRole('status').filter({ hasText: text });
+    const cfMenu = async () => {
+      await menu(page, 'Inicio').click();
+      await page.getByRole('menuitem', { name: 'Formato condicional', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: 'Formato condicional' })).toBeVisible();
+      // El título cambia al entrar a cada parte (Resaltar reglas de celdas, Barras de datos…).
+      return page.getByRole('dialog');
+    };
+    const RED_FILL = 'rgb(255, 199, 206)';
+    const values = [5, 12, 3, 9, -2, 7];
+    for (const [i, v] of values.entries()) await typeIn(page, `A${i + 1}`, String(v));
+    await expect(cell(page, 'A6')).toHaveText('7');
+
+    // Resaltar reglas de celdas → Mayor que… sobre A1:A6: el servidor decide qué celdas llevan el formato.
+    await goTo(page, 'A1:A6');
+    let panel = await cfMenu();
+    await panel.getByRole('button', { name: 'Resaltar reglas de celdas' }).click();
+    await panel.getByRole('button', { name: 'Mayor que…' }).click();
+    const quick = page.getByRole('dialog', { name: 'Mayor que' });
+    await quick.getByRole('textbox', { name: 'Valor' }).fill('6');
+    await expect(quick.getByRole('combobox', { name: 'con', exact: true })).toHaveValue('redFill');
+    const axeQuick = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeQuick.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await quick.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(toast('Formato condicional aplicado a A1:A6.')).toBeVisible();
+    for (const ref of ['A2', 'A4', 'A6']) await expect(cell(page, ref)).toHaveCSS('background-color', RED_FILL);
+    for (const ref of ['A1', 'A3', 'A5']) await expect(cell(page, ref)).not.toHaveCSS('background-color', RED_FILL);
+    // Al cambiar un valor, el formato se vuelve a calcular.
+    await typeIn(page, 'A1', '8');
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', RED_FILL);
+
+    // Galerías: barras de datos (el -2 va hacia el otro lado del eje) y un conjunto de iconos, al momento.
+    await goTo(page, 'A1:A6');
+    panel = await cfMenu();
+    await panel.getByRole('button', { name: 'Barras de datos' }).click();
+    const axeMenu = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeMenu.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await panel.getByRole('button', { name: 'Barra de datos, Relleno degradado: Verde' }).click();
+    await expect(page.locator('.rc-cell__bar')).toHaveCount(6);
+    await expect(page.locator('.rc-cell__axis')).toHaveCount(6);
+    panel = await cfMenu();
+    await panel.getByRole('button', { name: 'Conjuntos de iconos' }).click();
+    await panel.getByRole('button', { name: 'Conjunto de iconos: 3 flechas de color' }).click();
+    await expect(page.locator('.rc-cell__icon')).toHaveCount(6);
+
+    // Nueva regla con una fórmula: tachado para los negativos.
+    panel = await cfMenu();
+    await panel.getByRole('button', { name: 'Nueva regla…' }).click();
+    const rule = page.getByRole('dialog', { name: 'Nueva regla de formato' });
+    await rule.getByRole('combobox', { name: 'Tipo de regla' }).selectOption({ label: 'Usar una fórmula para decidir qué celdas tienen formato' });
+    await rule.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(rule.getByRole('alert')).toHaveText('Escribe el valor que falta.');
+    await rule.getByRole('textbox', { name: 'Dar formato a las celdas donde esta fórmula sea verdadera' }).fill('=A1<0');
+    await rule.getByRole('checkbox', { name: 'Tachado' }).check();
+    const axeRule = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeRule.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await rule.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(rule).toHaveCount(0);
+    await expect(cell(page, 'A5')).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(cell(page, 'A4')).not.toHaveCSS('text-decoration-line', 'line-through');
+
+    // Administrar reglas: las cuatro en orden de prioridad (la última que se agregó va primero); eliminar y deshacer.
+    panel = await cfMenu();
+    await panel.getByRole('button', { name: 'Administrar reglas…' }).click();
+    const manager = page.getByRole('dialog', { name: 'Administrar reglas de formato condicional' });
+    const items = manager.getByRole('listitem');
+    await expect(items).toHaveCount(4);
+    await expect(items.nth(0)).toContainText('Fórmula: =A1<0');
+    await expect(items.nth(1)).toContainText('Conjunto de iconos');
+    await expect(items.nth(2)).toContainText('Barra de datos');
+    await expect(items.nth(3)).toContainText('Valor de la celda mayor que 6');
+    const axeManager = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axeManager.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await manager.getByRole('button', { name: 'Eliminar regla: Conjunto de iconos' }).click();
+    await expect(items).toHaveCount(3);
+    await expect(page.locator('.rc-cell__icon')).toHaveCount(0);
+    await manager.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
+    await expect(manager).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.rc-cell__icon')).toHaveCount(6);
+
+    // Las reglas se guardan con el libro.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A2')).toHaveCSS('background-color', RED_FILL);
+    await expect(page.locator('.rc-cell__bar')).toHaveCount(6);
+    await expect(page.locator('.rc-cell__icon')).toHaveCount(6);
+    await expect(cell(page, 'A5')).toHaveCSS('text-decoration-line', 'line-through');
+
+    // Borrar reglas → de toda la hoja.
+    panel = await cfMenu();
+    await panel.getByRole('button', { name: 'Borrar reglas' }).click();
+    await panel.getByRole('button', { name: 'Borrar reglas de toda la hoja' }).click();
+    await expect(toast('Se borraron las reglas de formato condicional de la hoja.')).toBeVisible();
+    await expect(page.locator('.rc-cell__bar')).toHaveCount(0);
+    await expect(page.locator('.rc-cell__icon')).toHaveCount(0);
+    await expect(cell(page, 'A2')).not.toHaveCSS('background-color', RED_FILL);
+    await expect(cell(page, 'A2')).toHaveText('12');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

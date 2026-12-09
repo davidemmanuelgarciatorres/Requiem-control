@@ -1,3 +1,4 @@
+import type { CfRule } from './condformat';
 import type { AutoFilter } from './filter';
 import type { PageSetup } from './print';
 import type { ValidationRule } from './validation';
@@ -29,6 +30,8 @@ export type SheetMeta = {
   auto_filter?: Partial<AutoFilter>;
   /** Reglas de validación de datos (Datos → Validación de datos). Ver model/validation.ts. */
   validations?: ValidationRule[];
+  /** Reglas de formato condicional, en orden de prioridad (Inicio → Formato condicional). Ver model/condformat.ts. */
+  cond_formats?: CfRule[];
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */

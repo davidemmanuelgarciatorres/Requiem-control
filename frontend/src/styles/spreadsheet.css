@@ -178,7 +178,12 @@
   color: var(--rc-text); line-height: 1.25; white-space: nowrap;
 }
 .no-gridlines .rc-cell { border-right-color: transparent; border-bottom-color: transparent; }
-.rc-cell__text { overflow: hidden; text-overflow: clip; min-width: 0; }
+.rc-cell__text { position: relative; overflow: hidden; text-overflow: clip; min-width: 0; }
+/* Formato condicional: la barra de datos va detrás del valor y el icono a la izquierda (como en Excel). */
+.rc-cell__bar { position: absolute; top: 2px; bottom: 2px; box-sizing: border-box; border: 1px solid transparent; border-radius: 1px; pointer-events: none; }
+.rc-cell__axis { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(244, 246, 250, 0.55); pointer-events: none; }
+.rc-cell__icon { position: absolute; left: calc(3px * var(--rc-zoom)); top: 50%; width: calc(14px * var(--rc-zoom)); height: calc(14px * var(--rc-zoom)); transform: translateY(-50%); pointer-events: none; }
+.rc-cell.has-icon { padding-left: calc(20px * var(--rc-zoom)); }
 .rc-cell.is-pending { color: var(--rc-text-muted); font-family: 'Roboto Mono', ui-monospace, monospace; }
 .rc-cell.is-pending .rc-cell__text { text-decoration: underline dotted rgba(240, 196, 142, 0.7); text-underline-offset: 3px; }
 .rc-cell.is-error { color: var(--rc-danger); }
@@ -496,3 +501,67 @@
 .rc-validation-list li.is-on { background: var(--rc-glass-bg-hover); color: var(--rc-accent); }
 .rc-validation-list__empty { margin: 6px 8px; color: var(--rc-text-muted); font-size: var(--rc-fs-sm); outline: none; }
 .rc-validation-list__note { margin: 4px 6px 2px; color: var(--rc-text-muted); font-size: var(--rc-fs-xs); }
+
+/* Formato condicional: menú por partes, galerías, cuadros de reglas y administrador */
+.rc-cf-menu { display: grid; gap: var(--rc-space-2); }
+.rc-cf-menu__back { justify-self: start; gap: 4px; }
+.rc-cf-menu__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rc-cf-menu__group { display: grid; gap: 6px; }
+.rc-cf-menu__group h3 { margin: 0; }
+.rc-cf-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
+.rc-cf-gallery--icons { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+.rc-cf-gallery__item {
+  display: grid; place-items: center; min-height: 44px; padding: 6px; border-radius: var(--rc-radius-sm);
+  border: 1px solid var(--rc-glass-border); background: var(--rc-glass-bg); cursor: pointer;
+}
+.rc-cf-gallery__item:hover { background: var(--rc-glass-bg-hover); border-color: var(--rc-glass-border-strong); }
+.rc-cf-gallery__item:focus-visible { outline: none; box-shadow: var(--rc-focus-ring); }
+.rc-cf-swatch { display: block; box-sizing: border-box; }
+.rc-cf-swatch--bars { display: grid; gap: 3px; width: 34px; }
+.rc-cf-swatch--bars > span, .rc-cf-swatch--strip > span { display: block; height: 7px; box-sizing: border-box; border: 1px solid transparent; border-radius: 1px; }
+.rc-cf-swatch--scale { width: 30px; height: 30px; border-radius: 4px; border: 1px solid var(--rc-glass-border-strong); }
+.rc-cf-swatch--strip { width: 96px; height: 18px; padding: 3px 0; border-radius: 3px; border: 1px solid var(--rc-glass-border); }
+.rc-cf-swatch--strip > span { height: 100%; }
+.rc-cf-iconrow { display: inline-flex; align-items: center; gap: 3px; }
+.rc-cf-iconrow svg { width: 16px; height: 16px; flex: none; }
+.rc-cf-sample {
+  display: inline-block; min-width: 96px; padding: 3px 10px; border-radius: 3px; border: 1px solid var(--rc-glass-border);
+  font-size: var(--rc-fs-sm); text-align: center; white-space: nowrap;
+}
+.rc-cf-sample.is-empty { color: var(--rc-text-muted); font-style: italic; }
+.rc-cf-preview { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rc-cf-color { display: grid; gap: 4px; align-content: start; }
+.rc-cf-color__input { width: 56px; height: 30px; padding: 2px; border: 1px solid var(--rc-glass-border-strong); border-radius: 6px; background: none; cursor: pointer; }
+.rc-cf-color__input:disabled { opacity: 0.4; cursor: default; }
+.rc-cf-color__input:focus-visible { outline: none; box-shadow: var(--rc-focus-ring); }
+.rc-cf-style, .rc-cf-rule__desc, .rc-cf-point {
+  display: grid; gap: var(--rc-space-2); min-width: 0; margin: 0; padding: 10px 12px;
+  border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md);
+}
+.rc-cf-style > legend, .rc-cf-rule__desc > legend, .rc-cf-point > legend { padding: 0 4px; }
+.rc-cf-points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; outline: none; }
+.rc-cf-points.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rc-cf-thresholds { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rc-cf-threshold { display: grid; grid-template-columns: 18px 64px auto 64px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 6px; }
+.rc-cf-threshold > .rc-list__meta:last-child { grid-column: 3 / -1; }
+.rc-cf-threshold__icon { width: 16px; height: 16px; }
+.rc-cf-threshold__label { font-size: var(--rc-fs-sm); }
+.rc-cf-manager__bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rc-cf-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: min(52dvh, 460px); overflow: auto; }
+.rc-cf-rules__item {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 6px 14px; padding: 10px 12px;
+  border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md);
+}
+.rc-cf-rules__head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rc-cf-rules__name { min-width: 0; overflow-wrap: anywhere; font-size: var(--rc-fs-sm); }
+.rc-cf-rules__applies { grid-row: span 2; }
+.rc-cf-rules__actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rc-cf-rules__buttons { display: flex; gap: 2px; margin-left: auto; }
+@media (max-width: 560px) {
+  .rc-cf-points, .rc-cf-points.is-three { grid-template-columns: minmax(0, 1fr); }
+  .rc-cf-threshold { grid-template-columns: 18px auto 64px minmax(0, 1fr); }
+  .rc-cf-threshold > .rc-list__meta:not(:last-child) { display: none; }
+  .rc-cf-threshold > select:last-child { grid-column: 2 / -1; }
+  .rc-cf-rules__item { grid-template-columns: minmax(0, 1fr); }
+  .rc-cf-rules__applies { grid-row: auto; }
+}

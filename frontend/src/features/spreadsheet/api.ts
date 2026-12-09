@@ -1,4 +1,5 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
+import type { CfMark, CfRule } from './model/condformat';
 import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
 import type { FilterValues } from './model/filter';
@@ -45,6 +46,12 @@ export const sheetsApi = {
   /** «Rodear con un círculo datos no válidos»: las celdas con datos que no cumplen su regla. */
   validationInvalid: (id: string, sheet: string) =>
     api<{ revision: number; cells: [number, number][]; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/validation/invalid`),
+  /** Formato condicional: las reglas de la hoja con sus fórmulas escritas desde la celda (r, c) (Administrar reglas). */
+  condRules: (id: string, sheet: string, r: number, c: number) =>
+    api<{ revision: number; rules: CfRule[] }>(`${base}/${id}/sheets/${sheet}/cond-formats?r=${r}&c=${c}`),
+  /** Cómo se ven las celdas de un bloque con el formato condicional (lo calcula el servidor). */
+  condMarks: (id: string, sheet: string, r: Rect) =>
+    api<{ revision: number; marks: CfMark[] }>(`${base}/${id}/sheets/${sheet}/cond-formats/marks?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}`),
   importFile: (file: File) => uploadFile<ImportResult>(`${base}/import`, file),
   importInto: (id: string, file: File, place: ImportPlace, baseRevision: number) =>
     uploadFile<ImportIntoResult>(`${base}/${id}/import`, file, {

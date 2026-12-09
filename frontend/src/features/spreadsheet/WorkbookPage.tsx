@@ -11,6 +11,9 @@ import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
 import { availableHandlers, type CommandContext } from './commands';
+import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
+import { CondManager } from './CondManager';
+import { CondRuleDialog } from './CondRuleDialog';
 import { ConfirmDialog, ContextMenu, HistoryDialog, InfoDialog, NumberFormatDialog, SettingsDialog, ShortcutsDialog, type MenuEntry } from './Dialogs';
 import { ExportDialog, ImportDialog } from './FileDialogs';
 import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPanel';
@@ -26,6 +29,7 @@ import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, re
 import {
   filterApplyOp, filterColumnOp, filterCounts, filterOf, filteredOut, filterRect, filterToggleOp, isFiltering, type AutoFilter, type FilterValues,
 } from './model/filter';
+import { blankSpec, rulesIn as cfRulesIn, rulesOf as cfRulesOf, specOf as cfSpecOf, type CfRule, type CfSpec } from './model/condformat';
 import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, quoteSheet, selectionRef, visibleNames } from './model/names';
@@ -39,6 +43,7 @@ import {
 } from './model/validation';
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
+import { useCondMarks } from './useCondMarks';
 import { blockCount, useWorkbook } from './useWorkbook';
 
 type DialogState =
@@ -55,7 +60,13 @@ type DialogState =
   | { kind: 'validationConfirm'; text: string; okLabel: string; onOk: () => void }
   | { kind: 'validationAlert'; sheet: string; r: number; c: number; value: string; style: ErrorStyle; title: string | null; text: string | null }
   | { kind: 'validationList'; sheet: string; r: number; c: number; items: ListChoice[]; truncated: boolean; current: string; anchor: ListAnchor | null }
+  | { kind: 'cfMenu' }
+  | ({ kind: 'cfQuick'; quick: QuickKind } & CfTarget)
+  | ({ kind: 'cfRule'; mode: 'new' | 'edit'; id?: string; initial: CfSpec; back: boolean } & CfTarget)
+  | { kind: 'cfManage' }
   | null;
+/** Formato condicional: la hoja, las celdas donde se aplica la regla y la celda desde la que se escriben sus fórmulas. */
+type CfTarget = { sheet: string; ranges: Rect[]; at: Pos };
 /** Datos → Validación de datos: dónde se aplica, desde qué celda se escriben las fórmulas, lo que muestra al abrir y, si
  * la regla ya cubría la selección, todas sus celdas (para «Aplicar estos cambios a otras celdas con la misma configuración»). */
 type ValidationEdit = { kind: 'validation'; sheet: string; ranges: Rect[]; at: Pos; initial: RuleSpec; same: Rect[] | null };
@@ -162,6 +173,8 @@ function WorkbookPage({ id }: { id: string }) {
   // Vista de saltos de página: el área que se imprime y dónde empieza cada página (como en Excel).
   const [usedRange, setUsedRange] = useState<[number, number] | null>(null);
   const revisionNow = wb?.revision;
+  // Formato condicional de lo que se ve (lo calcula el servidor; solo si la hoja tiene reglas).
+  const condMarks = useCondMarks(id, sheetId, !!sheet?.cond_formats?.length, revisionNow, epoch);
   useEffect(() => {
     if (!view.pageBreaks || !sheetId) return;
     let alive = true;
@@ -794,6 +807,43 @@ function WorkbookPage({ id }: { id: string }) {
     }
   };
 
+  // ---- formato condicional (Inicio → Formato condicional; el servidor guarda las reglas y calcula cómo se ve cada celda)
+
+  const cft = s.condFormat;
+  const cfTarget = (): CfTarget | null => (sheet ? { sheet: sheet.id, ranges: [wholeRect(rect)], at: target } : null);
+  const cfAdd = async (d: CfTarget, spec: CfSpec) => {
+    await wbs.sendChecked([{ type: 'cf_add', sheet: d.sheet, ranges: d.ranges.map(toList), at: [d.at.r, d.at.c], rule: spec }]);
+    notify(interpolate(cft.applied, { ref: rectLabel(d.ranges[0]!, rows, cols) }));
+  };
+  const cfNewRule = (type: CfSpec['type'] = 'scale', back = false, initial?: CfSpec) => {
+    const d = cfTarget();
+    if (d) setDialog({ kind: 'cfRule', mode: 'new', initial: initial ?? blankSpec(type), back, ...d });
+  };
+  const cfClear = (where: 'selection' | 'sheet') => {
+    if (!sheet) return;
+    const found = where === 'sheet' ? cfRulesOf(sheet) : cfRulesIn(cfRulesOf(sheet), rect);
+    closeDialog();
+    if (!found.length) return notify(cft.nothingToClear);
+    const op: Op = where === 'sheet' ? { type: 'cf_clear', sheet: sheet.id } : { type: 'cf_clear', sheet: sheet.id, ranges: [toList(wholeRect(rect))] };
+    wbs.sendChecked([op]).then(() => notify(where === 'sheet' ? cft.clearedSheet : cft.clearedSelection), fail);
+  };
+  // Administrar reglas: las reglas de la hoja con sus fórmulas escritas desde la celda activa (se vuelven a leer
+  // después de cada cambio).
+  const managing = dialog?.kind === 'cfManage' ? sheetId : null;
+  const [cfViews, setCfViews] = useState<{ sheet: string; rules: CfRule[] } | null>(null);
+  useEffect(() => {
+    if (!managing || revisionNow === undefined) return;
+    let alive = true;
+    sheetsApi.condRules(id, managing, target.r, target.c).then(
+      (res) => alive && setCfViews({ sheet: managing, rules: res.rules }),
+      (e: unknown) => alive && notify(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- se vuelven a leer con cada cambio del libro, no con cada aviso
+  }, [id, managing, revisionNow, target.r, target.c]);
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -832,6 +882,7 @@ function WorkbookPage({ id }: { id: string }) {
     sort: (mode) => void sort(mode),
     filter: filterCommand,
     validation: validationCommand,
+    condFormat: () => setDialog({ kind: 'cfMenu' }),
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -1096,7 +1147,8 @@ function WorkbookPage({ id }: { id: string }) {
             list: listAvailable ? interpolate(vt.listButton, { cell: a1(target.r, target.c) }) : null,
             tip: dialog ? null : inputTip(activeRule),
           } : null}
-          onValidationList={() => void openList()} circles={circles && circles.sheet === sheet.id ? circles.cells : null} />
+          onValidationList={() => void openList()} circles={circles && circles.sheet === sheet.id ? circles.cells : null}
+          getMark={condMarks.getMark} onVisible={condMarks.view} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
@@ -1205,6 +1257,38 @@ function WorkbookPage({ id }: { id: string }) {
             closeDialog();
             typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, item.input, 'all');
           }} />
+      )}
+      {dialog?.kind === 'cfMenu' && (
+        <CondFormatMenu onClose={closeDialog} onManage={() => setDialog({ kind: 'cfManage' })} onClear={cfClear}
+          onNewRule={(type) => cfNewRule(type)}
+          onQuick={(quick) => {
+            const d = cfTarget();
+            if (d) setDialog({ kind: 'cfQuick', quick, ...d });
+          }}
+          onApply={(spec) => {
+            const d = cfTarget();
+            closeDialog();
+            if (d) cfAdd(d, spec).catch(fail);
+          }} />
+      )}
+      {dialog?.kind === 'cfQuick' && (
+        <CondQuickDialog kind={dialog.quick} cell={a1(dialog.at.r, dialog.at.c)} describeError={errorText} onClose={closeDialog}
+          save={(spec) => cfAdd(dialog, spec)}
+          onCustom={(spec) => setDialog({ kind: 'cfRule', mode: 'new', initial: spec, back: false, sheet: dialog.sheet, ranges: dialog.ranges, at: dialog.at })} />
+      )}
+      {dialog?.kind === 'cfRule' && (
+        <CondRuleDialog key={`${dialog.mode}-${dialog.id ?? ''}`} mode={dialog.mode} initial={dialog.initial} cell={a1(dialog.at.r, dialog.at.c)} describeError={errorText}
+          onClose={() => (dialog.back ? setDialog({ kind: 'cfManage' }) : closeDialog())}
+          save={async (spec) => {
+            if (dialog.mode === 'new') await cfAdd(dialog, spec);
+            else await wbs.sendChecked([{ type: 'cf_edit', sheet: dialog.sheet, id: dialog.id, at: [dialog.at.r, dialog.at.c], rule: spec }]);
+          }} />
+      )}
+      {dialog?.kind === 'cfManage' && (
+        <CondManager rules={cfViews && cfViews.sheet === sheet.id ? cfViews.rules : null} selection={rect} cell={a1(target.r, target.c)} at={[target.r, target.c]}
+          sheet={sheet.id} describeError={errorText} onClose={closeDialog} send={(ops) => wbs.sendChecked(ops)}
+          onNew={() => cfNewRule('scale', true)}
+          onEdit={(rule) => setDialog({ kind: 'cfRule', mode: 'edit', id: rule.id, initial: cfSpecOf(rule), back: true, sheet: sheet.id, ranges: [], at: target })} />
       )}
       {dialog?.kind === 'numberFormat' && (
         <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />
