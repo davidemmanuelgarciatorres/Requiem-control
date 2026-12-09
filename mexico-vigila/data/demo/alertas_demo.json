@@ -1,0 +1,8 @@
+[
+ {"title": "[DEMOSTRACIÓN] Aviso ficticio de protección civil por lluvias", "issuer": "Institución ficticia de demostración",
+  "kind": "proteccion_civil", "state_code": "30", "issued_on": "2026-11-20", "expires_on": "2026-11-27",
+  "url": "https://example.org/demostracion/aviso-1", "summary": "Ejemplo ficticio para mostrar cómo se ve una alerta. No corresponde a ningún aviso real."},
+ {"title": "[DEMOSTRACIÓN] Aviso ficticio de seguridad", "issuer": "Institución ficticia de demostración",
+  "kind": "seguridad", "state_code": null, "issued_on": "2026-11-28", "expires_on": null,
+  "url": "https://example.org/demostracion/aviso-2", "summary": "Ejemplo ficticio. Las alertas reales se cargan solo desde canales oficiales, con enlace a la fuente."}
+]

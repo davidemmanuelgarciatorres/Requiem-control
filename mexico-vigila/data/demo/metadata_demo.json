@@ -1,0 +1,11 @@
+{
+  "is_demo": true,
+  "updated_at": "2026-01-01",
+  "sources": [
+    {
+      "name": "DATOS FICTICIOS DE DEMOSTRACIÓN",
+      "url": null,
+      "note": "Generado con scripts/generate_demo_data.py (semilla fija). No usar para decisiones."
+    }
+  ]
+}

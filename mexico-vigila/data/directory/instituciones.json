@@ -1,0 +1,1381 @@
+{
+ "version": 1,
+ "updated_at": "2026-12-09",
+ "verification_policy": "Solo se publican contactos con estado 'verificado' o 'referencia_publica'. Los candidatos 'pendiente' se ocultan en la API pública hasta que una persona los compruebe contra el sitio oficial de la institución y registre fecha y método (scripts/verify_directory.py).",
+ "institutions": [
+  {
+   "id": "911",
+   "name": "911 — Número Nacional de Emergencias",
+   "category": "emergencia",
+   "jurisdiction": "nacional",
+   "state_code": null,
+   "competence": "Atención de emergencias médicas, de seguridad, protección civil y servicios públicos.",
+   "contacts": [
+    {
+     "type": "telefono",
+     "value": "911",
+     "note": "Gratuito, 24 horas, desde cualquier teléfono fijo o celular.",
+     "verification": {
+      "status": "referencia_publica",
+      "checked_on": null,
+      "method": "Número nacional ampliamente documentado por el Secretariado Ejecutivo del SNSP. Revalidar contra el sitio oficial antes de cada publicación.",
+      "by": null
+     }
+    }
+   ],
+   "website": null,
+   "procedure": [
+    "Llame si hay peligro inmediato para alguna persona.",
+    "Diga dónde está (calle, referencias) y qué ocurre.",
+    "Indique si hay personas heridas, menores o personas en riesgo.",
+    "No cuelgue hasta que la operadora se lo indique."
+   ],
+   "coverage": "Todo el país",
+   "hours": "24 horas, 365 días",
+   "priority": 1
+  },
+  {
+   "id": "089",
+   "name": "089 — Denuncia Anónima",
+   "category": "denuncia",
+   "jurisdiction": "nacional",
+   "state_code": null,
+   "competence": "Recepción de denuncias anónimas sobre delitos y conductas de riesgo; se canalizan a la autoridad competente.",
+   "contacts": [
+    {
+     "type": "telefono",
+     "value": "089",
+     "note": "Gratuito y anónimo. No es para emergencias en curso: para eso, 911.",
+     "verification": {
+      "status": "referencia_publica",
+      "checked_on": null,
+      "method": "Número nacional ampliamente documentado por el Secretariado Ejecutivo del SNSP. Revalidar contra el sitio oficial antes de cada publicación.",
+      "by": null
+     }
+    }
+   ],
+   "website": null,
+   "procedure": [
+    "No se le pedirá su nombre.",
+    "Describa hechos, lugar aproximado y fechas, sin exponerse a riesgos para obtener datos.",
+    "Pida y guarde el número de folio."
+   ],
+   "coverage": "Todo el país",
+   "hours": "24 horas",
+   "priority": 2
+  },
+  {
+   "id": "fgr",
+   "name": "Fiscalía General de la República (FGR)",
+   "category": "fiscalia",
+   "jurisdiction": "federal",
+   "state_code": null,
+   "competence": "Investigación y persecución de delitos del fuero federal (por ejemplo: delincuencia organizada, secuestro y trata cuando son de competencia federal, armas, delitos contra la salud).",
+   "contacts": [
+    {
+     "type": "telefono",
+     "value": "800 008 5400",
+     "note": "Línea de atención ciudadana (candidato).",
+     "verification": {
+      "status": "pendiente",
+      "checked_on": null,
+      "method": null,
+      "by": null
+     }
+    },
+    {
+     "type": "web",
+     "value": "https://www.gob.mx/fgr",
+     "note": "Sitio oficial (candidato).",
+     "verification": {
+      "status": "pendiente",
+      "checked_on": null,
+      "method": null,
+      "by": null
+     }
+    }
+   ],
+   "website": "https://www.gob.mx/fgr",
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la Federación (presencial o por los medios oficiales que la FGR publique).",
+    "Puede ir acompañada(o) de una persona de confianza o asesoría jurídica.",
+    "Solicite copia de su denuncia y el número de carpeta de investigación."
+   ],
+   "coverage": "Todo el país",
+   "hours": "Consultar sitio oficial",
+   "priority": 3
+  },
+  {
+   "id": "cnb",
+   "name": "Comisión Nacional de Búsqueda de Personas (CNB)",
+   "category": "busqueda",
+   "jurisdiction": "federal",
+   "state_code": null,
+   "competence": "Determina, ejecuta y da seguimiento a las acciones de búsqueda de personas desaparecidas y no localizadas; coordina a las comisiones locales.",
+   "contacts": [
+    {
+     "type": "web",
+     "value": "https://www.gob.mx/cnb",
+     "note": "Sitio oficial (candidato).",
+     "verification": {
+      "status": "pendiente",
+      "checked_on": null,
+      "method": null,
+      "by": null
+     }
+    }
+   ],
+   "website": "https://www.gob.mx/cnb",
+   "procedure": [
+    "El reporte de una persona desaparecida puede hacerse ante cualquier autoridad: la búsqueda debe iniciar de inmediato.",
+    "NO es necesario esperar 72 horas (Ley General en Materia de Desaparición Forzada de Personas, Desaparición Cometida por Particulares y del Sistema Nacional de Búsqueda de Personas).",
+    "Lleve una fotografía reciente, señas particulares y la última ubicación conocida."
+   ],
+   "coverage": "Todo el país",
+   "hours": "Consultar sitio oficial",
+   "priority": 2
+  },
+  {
+   "id": "ceav",
+   "name": "Comisión Ejecutiva de Atención a Víctimas (CEAV)",
+   "category": "victimas",
+   "jurisdiction": "federal",
+   "state_code": null,
+   "competence": "Asesoría jurídica, medidas de ayuda y atención a víctimas de delitos federales y de violaciones a derechos humanos; Registro Nacional de Víctimas.",
+   "contacts": [
+    {
+     "type": "web",
+     "value": "https://www.gob.mx/ceav",
+     "note": "Sitio oficial (candidato).",
+     "verification": {
+      "status": "pendiente",
+      "checked_on": null,
+      "method": null,
+      "by": null
+     }
+    }
+   ],
+   "website": "https://www.gob.mx/ceav",
+   "procedure": [
+    "Solicite asesoría jurídica gratuita.",
+    "Pregunte por las comisiones estatales de atención a víctimas para delitos del fuero común."
+   ],
+   "coverage": "Todo el país",
+   "hours": "Consultar sitio oficial",
+   "priority": 4
+  },
+  {
+   "id": "cnpc",
+   "name": "Coordinación Nacional de Protección Civil",
+   "category": "proteccion_civil",
+   "jurisdiction": "federal",
+   "state_code": null,
+   "competence": "Coordinación del Sistema Nacional de Protección Civil; avisos sobre fenómenos naturales y riesgos.",
+   "contacts": [
+    {
+     "type": "web",
+     "value": "https://www.gob.mx/cnpc",
+     "note": "Sitio oficial (candidato).",
+     "verification": {
+      "status": "pendiente",
+      "checked_on": null,
+      "method": null,
+      "by": null
+     }
+    }
+   ],
+   "website": "https://www.gob.mx/cnpc",
+   "procedure": [
+    "En una emergencia, llame al 911.",
+    "Siga únicamente avisos de canales oficiales."
+   ],
+   "coverage": "Todo el país",
+   "hours": "Consultar sitio oficial",
+   "priority": 5
+  },
+  {
+   "id": "fiscalia-01",
+   "name": "Fiscalía estatal — Aguascalientes",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "01",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Aguascalientes",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-01",
+   "name": "Comisión local de búsqueda — Aguascalientes",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "01",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Aguascalientes",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-02",
+   "name": "Fiscalía estatal — Baja California",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "02",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Baja California",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-02",
+   "name": "Comisión local de búsqueda — Baja California",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "02",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Baja California",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-03",
+   "name": "Fiscalía estatal — Baja California Sur",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "03",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Baja California Sur",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-03",
+   "name": "Comisión local de búsqueda — Baja California Sur",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "03",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Baja California Sur",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-04",
+   "name": "Fiscalía estatal — Campeche",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "04",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Campeche",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-04",
+   "name": "Comisión local de búsqueda — Campeche",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "04",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Campeche",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-05",
+   "name": "Fiscalía estatal — Coahuila de Zaragoza",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "05",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Coahuila de Zaragoza",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-05",
+   "name": "Comisión local de búsqueda — Coahuila de Zaragoza",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "05",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Coahuila de Zaragoza",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-06",
+   "name": "Fiscalía estatal — Colima",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "06",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Colima",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-06",
+   "name": "Comisión local de búsqueda — Colima",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "06",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Colima",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-07",
+   "name": "Fiscalía estatal — Chiapas",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "07",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Chiapas",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-07",
+   "name": "Comisión local de búsqueda — Chiapas",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "07",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Chiapas",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-08",
+   "name": "Fiscalía estatal — Chihuahua",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "08",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Chihuahua",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-08",
+   "name": "Comisión local de búsqueda — Chihuahua",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "08",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Chihuahua",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-09",
+   "name": "Fiscalía estatal — Ciudad de México",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "09",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Ciudad de México",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-09",
+   "name": "Comisión local de búsqueda — Ciudad de México",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "09",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Ciudad de México",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-10",
+   "name": "Fiscalía estatal — Durango",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "10",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Durango",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-10",
+   "name": "Comisión local de búsqueda — Durango",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "10",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Durango",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-11",
+   "name": "Fiscalía estatal — Guanajuato",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "11",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Guanajuato",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-11",
+   "name": "Comisión local de búsqueda — Guanajuato",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "11",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Guanajuato",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-12",
+   "name": "Fiscalía estatal — Guerrero",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "12",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Guerrero",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-12",
+   "name": "Comisión local de búsqueda — Guerrero",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "12",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Guerrero",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-13",
+   "name": "Fiscalía estatal — Hidalgo",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "13",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Hidalgo",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-13",
+   "name": "Comisión local de búsqueda — Hidalgo",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "13",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Hidalgo",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-14",
+   "name": "Fiscalía estatal — Jalisco",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "14",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Jalisco",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-14",
+   "name": "Comisión local de búsqueda — Jalisco",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "14",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Jalisco",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-15",
+   "name": "Fiscalía estatal — México",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "15",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "México",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-15",
+   "name": "Comisión local de búsqueda — México",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "15",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "México",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-16",
+   "name": "Fiscalía estatal — Michoacán de Ocampo",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "16",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Michoacán de Ocampo",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-16",
+   "name": "Comisión local de búsqueda — Michoacán de Ocampo",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "16",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Michoacán de Ocampo",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-17",
+   "name": "Fiscalía estatal — Morelos",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "17",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Morelos",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-17",
+   "name": "Comisión local de búsqueda — Morelos",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "17",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Morelos",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-18",
+   "name": "Fiscalía estatal — Nayarit",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "18",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Nayarit",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-18",
+   "name": "Comisión local de búsqueda — Nayarit",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "18",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Nayarit",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-19",
+   "name": "Fiscalía estatal — Nuevo León",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "19",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Nuevo León",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-19",
+   "name": "Comisión local de búsqueda — Nuevo León",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "19",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Nuevo León",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-20",
+   "name": "Fiscalía estatal — Oaxaca",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "20",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Oaxaca",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-20",
+   "name": "Comisión local de búsqueda — Oaxaca",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "20",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Oaxaca",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-21",
+   "name": "Fiscalía estatal — Puebla",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "21",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Puebla",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-21",
+   "name": "Comisión local de búsqueda — Puebla",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "21",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Puebla",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-22",
+   "name": "Fiscalía estatal — Querétaro",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "22",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Querétaro",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-22",
+   "name": "Comisión local de búsqueda — Querétaro",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "22",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Querétaro",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-23",
+   "name": "Fiscalía estatal — Quintana Roo",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "23",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Quintana Roo",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-23",
+   "name": "Comisión local de búsqueda — Quintana Roo",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "23",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Quintana Roo",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-24",
+   "name": "Fiscalía estatal — San Luis Potosí",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "24",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "San Luis Potosí",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-24",
+   "name": "Comisión local de búsqueda — San Luis Potosí",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "24",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "San Luis Potosí",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-25",
+   "name": "Fiscalía estatal — Sinaloa",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "25",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Sinaloa",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-25",
+   "name": "Comisión local de búsqueda — Sinaloa",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "25",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Sinaloa",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-26",
+   "name": "Fiscalía estatal — Sonora",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "26",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Sonora",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-26",
+   "name": "Comisión local de búsqueda — Sonora",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "26",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Sonora",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-27",
+   "name": "Fiscalía estatal — Tabasco",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "27",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Tabasco",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-27",
+   "name": "Comisión local de búsqueda — Tabasco",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "27",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Tabasco",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-28",
+   "name": "Fiscalía estatal — Tamaulipas",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "28",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Tamaulipas",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-28",
+   "name": "Comisión local de búsqueda — Tamaulipas",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "28",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Tamaulipas",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-29",
+   "name": "Fiscalía estatal — Tlaxcala",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "29",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Tlaxcala",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-29",
+   "name": "Comisión local de búsqueda — Tlaxcala",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "29",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Tlaxcala",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-30",
+   "name": "Fiscalía estatal — Veracruz de Ignacio de la Llave",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "30",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Veracruz de Ignacio de la Llave",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-30",
+   "name": "Comisión local de búsqueda — Veracruz de Ignacio de la Llave",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "30",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Veracruz de Ignacio de la Llave",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-31",
+   "name": "Fiscalía estatal — Yucatán",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "31",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Yucatán",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-31",
+   "name": "Comisión local de búsqueda — Yucatán",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "31",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Yucatán",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  },
+  {
+   "id": "fiscalia-32",
+   "name": "Fiscalía estatal — Zacatecas",
+   "category": "fiscalia_estatal",
+   "jurisdiction": "estatal",
+   "state_code": "32",
+   "competence": "Investigación de delitos del fuero común en la entidad (por ejemplo: homicidio, robo, extorsión, violencia familiar y sexual, desaparición).",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Presente su denuncia ante el Ministerio Público de la entidad.",
+    "Solicite copia de la denuncia y número de carpeta.",
+    "Si hay peligro inmediato, llame primero al 911."
+   ],
+   "coverage": "Zacatecas",
+   "hours": null,
+   "priority": 6,
+   "official_name_verified": false
+  },
+  {
+   "id": "busqueda-32",
+   "name": "Comisión local de búsqueda — Zacatecas",
+   "category": "comision_local_busqueda",
+   "jurisdiction": "estatal",
+   "state_code": "32",
+   "competence": "Búsqueda de personas desaparecidas y no localizadas en la entidad, en coordinación con la Comisión Nacional de Búsqueda.",
+   "contacts": [],
+   "website": null,
+   "procedure": [
+    "Reporte la desaparición de inmediato: no hay que esperar 72 horas.",
+    "También puede reportar ante la Comisión Nacional de Búsqueda o cualquier autoridad."
+   ],
+   "coverage": "Zacatecas",
+   "hours": null,
+   "priority": 7,
+   "official_name_verified": false
+  }
+ ]
+}

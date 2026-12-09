@@ -1,0 +1,59 @@
+# Publica SOLO la información pública como sitio estático en GitHub Pages. Se ejecuta MANUALMENTE:
+# nada se publica sin que una persona lo decida. Nunca incluye reportes, evidencias ni cuentas.
+name: Publicar versión estática
+
+on:
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: "¿Incluir datos de demostración FICTICIOS? (true/false)"
+        required: true
+        default: "true"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: bash scripts/check_secrets.sh
+      - name: Exportar información pública
+        env:
+          MV_DEMO_DATA: ${{ inputs.demo }}
+        run: |
+          pip install -r backend/requirements.txt
+          python scripts/export_static.py
+      - name: Compilar
+        working-directory: frontend
+        env:
+          VITE_STATIC_MODE: "true"
+        run: npm ci && npm run build:static
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

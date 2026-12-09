@@ -1,0 +1,9 @@
+entity,concept,category,period,amount,unit,source_title,source_url,locator,notes
+Dependencia ficticia A,Presupuesto aprobado,presupuesto,2024,1200000000,pesos,[DEMOSTRACIÓN] Presupuesto ficticio 2024,https://example.org/demostracion/presupuesto-2024,Anexo 1,Dato ficticio
+Dependencia ficticia A,Presupuesto aprobado,presupuesto,2025,1350000000,pesos,[DEMOSTRACIÓN] Presupuesto ficticio 2025,https://example.org/demostracion/presupuesto-2025,Anexo 1,Dato ficticio
+Dependencia ficticia A,Presupuesto ejercido,presupuesto,2024,1100000000,pesos,[DEMOSTRACIÓN] Cuenta ficticia 2024,https://example.org/demostracion/cuenta-2024,Cuadro 3,Dato ficticio
+Dependencia ficticia A,Presupuesto ejercido,presupuesto,2025,1290000000,pesos,[DEMOSTRACIÓN] Cuenta ficticia 2025,https://example.org/demostracion/cuenta-2025,Cuadro 3,Dato ficticio
+Dependencia ficticia A,Contratos por adjudicación directa,contrato,2024,42,contratos,[DEMOSTRACIÓN] Registro ficticio de contratos,https://example.org/demostracion/contratos,Tabla 2,Dato ficticio
+Dependencia ficticia A,Contratos por adjudicación directa,contrato,2025,57,contratos,[DEMOSTRACIÓN] Registro ficticio de contratos,https://example.org/demostracion/contratos,Tabla 2,Dato ficticio
+Dependencia ficticia B,Observaciones de auditoría,auditoria,2024,12,observaciones,[DEMOSTRACIÓN] Informe ficticio de auditoría,https://example.org/demostracion/auditoria,p. 14,Dato ficticio
+Dependencia ficticia B,Observaciones de auditoría,auditoria,2025,7,observaciones,[DEMOSTRACIÓN] Informe ficticio de auditoría,https://example.org/demostracion/auditoria-2025,p. 9,Dato ficticio

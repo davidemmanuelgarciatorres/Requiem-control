@@ -1,0 +1,58 @@
+# ── MÉXICO VIGILA ─────────────────────────────────────────────────────────
+# NUNCA versionar: secretos, bases de datos, evidencias ni denuncias reales.
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+secrets/
+credentials*.json
+
+# Datos sensibles en ejecución (base de datos, evidencias cifradas, claves de desarrollo)
+var/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+evidencias/
+uploads/
+backups/
+
+# Datos oficiales descargados y procesados (se regeneran con los scripts; pueden ser grandes)
+data/raw/*
+!data/raw/README.md
+data/processed/*
+!data/processed/README.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / compilaciones
+node_modules/
+frontend/dist/
+frontend/dist-static/
+frontend/public/static-api/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo
+
+# Sistema y editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.log

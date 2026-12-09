@@ -1,0 +1,16 @@
+[
+ {"claim": "En 2025 los homicidios dolosos en la Entidad Ficticia bajaron a 1,100 víctimas.",
+  "speaker": "Persona servidora pública ficticia (DEMOSTRACIÓN)", "speaker_role": "Cargo ficticio",
+  "claim_date": "2026-02-02", "venue_type": "comunicado",
+  "original_source_url": "https://example.org/demostracion/comunicado", "original_source_title": "[DEMOSTRACIÓN] Comunicado ficticio",
+  "claim_kind": "factual",
+  "period_checked": "Enero a diciembre de 2025 en la afirmación y en el informe estadístico ficticio.",
+  "statistics_compared": "Afirmación: 1,100 víctimas. Informe estadístico ficticio (p. 1): 1,250 víctimas en el mismo periodo.",
+  "contradictions": "La cifra citada es 12% menor a la del informe estadístico del mismo periodo y misma entidad.",
+  "rating": "falso",
+  "summary": "EJEMPLO FICTICIO: la cifra citada no coincide con el informe estadístico del mismo periodo.",
+  "analysis": "EJEMPLO FICTICIO PARA MOSTRAR EL FORMATO. Se identificó la afirmación en el comunicado ficticio del 2 de febrero de 2026. Se buscó el informe estadístico ficticio del mismo periodo (enero a diciembre de 2025), que en su página 1 reporta 1,250 víctimas de homicidio doloso. La diferencia (150 víctimas, 12%) no se explica por fechas de corte, porque ambos documentos refieren el año completo. Por ello la afirmación se califica como falsa con la información disponible. Si la institución publica una corrección o una actualización, esta verificación se revisará y el cambio quedará en el historial.",
+  "sources": [{"title": "[DEMOSTRACIÓN] Informe estadístico ficticio 2025", "url": "https://example.org/demostracion/informe-2025",
+               "publisher": "Instituto Ficticio de Estadística de Seguridad", "source_type": "oficial", "locator": "p. 1, párrafo 3",
+               "accessed_on": "2026-02-03", "excerpt": "En el año 2025 se registraron 1,250 víctimas de homicidio doloso…"}]}
+]
