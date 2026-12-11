@@ -174,38 +174,59 @@ def clear[R: RangedRule](rules: list[R], holes: list[Rect], decimal: str) -> lis
 
 
 def shift[R: RangedRule](
-    rules: list[R], home: str, axis: str, at: int, count: int, insert: bool, decimal: str
+    rules: list[R],
+    home: str,
+    axis: str,
+    at: int,
+    count: int,
+    insert: bool,
+    decimal: str,
+    band: rw.Band = None,
 ) -> list[R]:
     """Insertar o eliminar filas o columnas mueve las reglas con sus celdas (crecen si se inserta dentro, y una
     columna completa sigue completa) y ajusta sus fórmulas como las de las celdas. Las reglas que se quedan sin
-    celdas desaparecen."""
-    adjust = (rw.insert if insert else rw.delete)(home, home, axis, at, count)
-    top = MAX_ROWS if axis == "row" else MAX_COLS
+    celdas desaparecen. Con `band` se insertan o eliminan celdas: solo se mueve lo que está en esas columnas (al
+    mover filas) o filas (al mover columnas)."""
+    adjust = (rw.insert if insert else rw.delete)(home, home, axis, at, count, band)
+    top, cross = (MAX_ROWS, MAX_COLS) if axis == "row" else (MAX_COLS, MAX_ROWS)
+    lo_b, hi_b = band if band is not None else (0, cross - 1)
 
-    def before(i: int) -> int:  # dónde estaba una celda que sigue existiendo
+    def before(i: int, j: int) -> int:  # dónde estaba una celda que sigue existiendo (j: su otra coordenada)
+        if not lo_b <= j <= hi_b:
+            return i
         if insert:
             return i - count if i >= at + count else i
         return i + count if i >= at else i
+
+    def make(a: int, b: int, x0: int, x1: int) -> Rect:  # a-b en el eje que se mueve, x0-x1 en el otro
+        return Rect(a, x0, b, x1) if axis == "row" else Rect(x0, a, x1, b)
 
     out = []
     for rule in rules:
         moved = []
         for r0, c0, r1, c1 in rule.ranges:
             lo, hi = (r0, r1) if axis == "row" else (c0, c1)
+            x0, x1 = (c0, c1) if axis == "row" else (r0, r1)
+            if x0 < lo_b:  # lo que queda fuera de las celdas que se mueven no cambia
+                moved.append(make(lo, hi, x0, min(x1, lo_b - 1)))
+            if x1 > hi_b:
+                moved.append(make(lo, hi, max(x0, hi_b + 1), x1))
+            x0, x1 = max(x0, lo_b), min(x1, hi_b)
+            if x0 > x1:
+                continue
             if (lo, hi) == (0, top - 1):  # una columna (o fila) completa sigue completa
-                moved.append(Rect(r0, c0, r1, c1))
+                moved.append(make(lo, hi, x0, x1))
                 continue
             span = shift_span(lo, hi, at, count, insert)
             if span is None or span[0] >= top:
                 continue
-            a, b = span[0], min(span[1], top - 1)
-            moved.append(Rect(a, c0, b, c1) if axis == "row" else Rect(r0, a, r1, b))
+            moved.append(make(span[0], min(span[1], top - 1), x0, x1))
         if not moved:
             continue
         ordered = coalesce(moved)
         nr, nc = ordered[0].r0, ordered[0].c0
         ar, ac = anchor(rule)
-        dr, dc = (before(nr) - ar, nc - ac) if axis == "row" else (nr - ar, before(nc) - ac)
+        dr, dc = (before(nr, nc) - ar, nc - ac) if axis == "row" else (nr - ar, before(nc, nr) - ac)
         placed = rebased(rule, dr, dc, decimal).map_formulas(lambda f: rw.rewrite(f, decimal, adjust))
         out.append(placed.model_copy(update={"ranges": [x.to_list() for x in ordered]}))
     return out

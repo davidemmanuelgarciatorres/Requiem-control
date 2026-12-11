@@ -12,9 +12,9 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -46,6 +46,8 @@ STRUCTURAL = {
     "delete_rows",
     "insert_cols",
     "delete_cols",
+    "insert_cells",
+    "delete_cells",
     "sheet_delete",
     "sheet_restore",
     "sheet_move",
@@ -71,8 +73,14 @@ _AXIS_SQL = {
         "unshift": f"UPDATE sheet_cells SET {axis} = {axis} - {_PARK} WHERE sheet_id = :s AND {axis} >= {_PARK}",  # noqa: S608
         "max": f"SELECT max({axis}) FROM sheet_cells WHERE sheet_id = :s",  # noqa: S608
         "delete": f"DELETE FROM sheet_cells WHERE sheet_id = :s AND {axis} BETWEEN :a AND :b",  # noqa: S608
+        # Insertar o eliminar celdas: lo mismo, solo en las columnas (o filas) :lo a :hi.
+        "shift_band": f"UPDATE sheet_cells SET {axis} = {axis} + :d + {_PARK} WHERE sheet_id = :s "  # noqa: S608
+        f"AND {axis} >= :at AND {axis} < {_PARK} AND {other} BETWEEN :lo AND :hi",
+        "max_band": f"SELECT max({axis}) FROM sheet_cells WHERE sheet_id = :s AND {other} BETWEEN :lo AND :hi",  # noqa: S608
+        "delete_band": f"DELETE FROM sheet_cells WHERE sheet_id = :s AND {axis} BETWEEN :a AND :b "  # noqa: S608
+        f"AND {other} BETWEEN :lo AND :hi",
     }
-    for axis in ("row", "col")  # nombres fijos de columna; ningún dato de la petición entra al SQL
+    for axis, other in (("row", "col"), ("col", "row"))  # nombres fijos de columna; ningún dato de la petición entra
 }
 
 
@@ -144,6 +152,21 @@ class Dims(_SheetOp):
     type: Literal["insert_rows", "delete_rows", "insert_cols", "delete_cols"]
     at: int = Field(ge=0)
     count: int = Field(ge=1, le=100_000)
+
+
+class ShiftCells(_SheetOp):
+    """Insertar celdas en `range` desplazando las demás hacia abajo o a la derecha, o eliminarlas desplazando hacia
+    arriba o a la izquierda, como en Excel. Solo se mueven las celdas de esas columnas (o filas)."""
+
+    type: Literal["insert_cells", "delete_cells"]
+    range: list[int]
+    shift: Literal["down", "right", "up", "left"]
+
+    @model_validator(mode="after")
+    def _direction(self) -> Self:
+        if (self.type == "insert_cells") != (self.shift in ("down", "right")):
+            raise ValueError("al insertar se desplaza abajo o a la derecha; al eliminar, arriba o a la izquierda")
+        return self
 
 
 class Resize(_SheetOp):
@@ -481,6 +504,7 @@ Op = Annotated[
     | Clear
     | StyleRanges
     | Dims
+    | ShiftCells
     | Resize
     | Visibility
     | MergeOp
@@ -560,12 +584,27 @@ def _shift_index(i: int, at: int, count: int, insert: bool) -> int | None:
     return None if i < at + count else i - count
 
 
-def _shift_page_setup(raw: dict[str, Any] | None, axis: str, at: int, count: int, insert: bool) -> dict[str, Any]:
-    """Insertar o eliminar filas o columnas mueve el área de impresión, los títulos y los saltos, como en Excel."""
+def _cross_in_band(rect: list[int], axis: str, band: rw.Band) -> bool:
+    """Si el rango cabe entero en las columnas (al mover filas) o filas (al mover columnas) que se desplazan."""
+    x0, x1 = (rect[1], rect[3]) if axis == "row" else (rect[0], rect[2])
+    return band is None or (band[0] <= x0 and x1 <= band[1])
+
+
+def _cross_outside_band(rect: list[int], axis: str, band: tuple[int, int]) -> bool:
+    x0, x1 = (rect[1], rect[3]) if axis == "row" else (rect[0], rect[2])
+    return x1 < band[0] or x0 > band[1]
+
+
+def _shift_page_setup(
+    raw: dict[str, Any] | None, axis: str, at: int, count: int, insert: bool, band: rw.Band = None
+) -> dict[str, Any]:
+    """Insertar o eliminar filas o columnas mueve el área de impresión, los títulos y los saltos, como en Excel. Al
+    insertar o eliminar celdas (`band`) solo puede moverse el área de impresión: como una referencia, si cabe entera
+    en las celdas que se desplazan."""
     if not raw:
         return {}
     setup = page.load(raw)
-    if setup.print_area:
+    if setup.print_area and _cross_in_band(setup.print_area, axis, band):
         a = setup.print_area
         span = (
             _shift_span(a[0], a[2], at, count, insert) if axis == "row" else _shift_span(a[1], a[3], at, count, insert)
@@ -575,6 +614,8 @@ def _shift_page_setup(raw: dict[str, Any] | None, axis: str, at: int, count: int
             if span is None
             else ([span[0], a[1], span[1], a[3]] if axis == "row" else [a[0], span[0], a[2], span[1]])
         )
+    if band is not None:  # los títulos y los saltos son de filas o columnas enteras: no cambian
+        return page.dump(setup)
     titles = "title_rows" if axis == "row" else "title_cols"
     current = getattr(setup, titles)
     if current:
@@ -1270,101 +1311,190 @@ class Applier:
         self.refetch.add(dst_sheet.id)
         return inverse
 
-    def _shift_cells(self, sheet: WorkbookSheet, axis: str, start: int, delta: int) -> None:
-        """Mueve las celdas con índice ≥ start en `delta` (en dos pasos para no chocar con la clave primaria)."""
+    def _shift_cells(self, sheet: WorkbookSheet, axis: str, start: int, delta: int, band: rw.Band = None) -> None:
+        """Mueve las celdas con índice ≥ start en `delta` (en dos pasos para no chocar con la clave primaria). Con
+        `band`, solo las de esas columnas (al mover filas) o filas (al mover columnas)."""
         sql = _AXIS_SQL[axis]
-        self.db.execute(text(sql["shift"]), {"s": sheet.id, "d": delta, "at": start})
+        if band is None:
+            self.db.execute(text(sql["shift"]), {"s": sheet.id, "d": delta, "at": start})
+        else:
+            self.db.execute(
+                text(sql["shift_band"]), {"s": sheet.id, "d": delta, "at": start, "lo": band[0], "hi": band[1]}
+            )
         self.db.execute(text(sql["unshift"]), {"s": sheet.id})
 
     def _op_insert_dims(self, op: Dims) -> list[dict[str, Any]]:
-        return self._dims(op, insert=True)
+        axis = "row" if op.type.endswith("rows") else "col"
+        return self._dims(self.sheet(op.sheet), axis, op.at, op.count, insert=True)
 
     def _op_delete_dims(self, op: Dims) -> list[dict[str, Any]]:
-        return self._dims(op, insert=False)
-
-    def _dims(self, op: Dims, insert: bool) -> list[dict[str, Any]]:
-        sheet = self.sheet(op.sheet)
         axis = "row" if op.type.endswith("rows") else "col"
-        limit, count_attr = (MAX_ROWS, "row_count") if axis == "row" else (MAX_COLS, "col_count")
-        total = getattr(sheet, count_attr)
-        if op.at > total or (not insert and op.at >= total):
+        return self._dims(self.sheet(op.sheet), axis, op.at, op.count, insert=False)
+
+    def _op_insert_cells(self, op: ShiftCells) -> list[dict[str, Any]]:
+        return self._shift_range(op, insert=True)
+
+    def _op_delete_cells(self, op: ShiftCells) -> list[dict[str, Any]]:
+        return self._shift_range(op, insert=False)
+
+    def _shift_range(self, op: ShiftCells, insert: bool) -> list[dict[str, Any]]:
+        """Insertar o eliminar celdas es insertar o eliminar filas (o columnas) solo en las columnas (o filas) del
+        rango: abajo/arriba mueve filas; derecha/izquierda, columnas."""
+        sheet = self.sheet(op.sheet)
+        try:
+            rect = Rect.from_list(op.range)
+        except ValueError as e:
+            raise _limit("sheet.invalid_range", str(e)) from e
+        if rect.r0 >= sheet.row_count or rect.c0 >= sheet.col_count:
             raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
-        count = op.count if insert else min(op.count, total - op.at)
-        inverse_meta = self._meta_inverse(sheet)
-        captured: list[dict[str, Any]] = []
-        rewritten, moved = self._dims_formulas(sheet, axis, op.at, count, insert)
-        if insert:
-            used = self.db.execute(text(_AXIS_SQL[axis]["max"]), {"s": sheet.id}).scalar()
-            if used is not None and used + count >= limit:  # como Excel: no se pierden datos al insertar
-                raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
-            self._shift_cells(sheet, axis, op.at, count)
-        else:
-            rect = (
-                Rect(op.at, 0, op.at + count - 1, MAX_COLS - 1)
-                if axis == "row"
-                else Rect(0, op.at, MAX_ROWS - 1, op.at + count - 1)
-            )
-            captured = [self._prev(x.row, x.col, x) for x in self._cells_in(sheet, rect)]
-            self.db.execute(text(_AXIS_SQL[axis]["delete"]), {"s": sheet.id, "a": op.at, "b": op.at + count - 1})
-            self._shift_cells(sheet, axis, op.at + count, -count)
-        sizes_attr, hidden_attr = ("row_heights", "hidden_rows") if axis == "row" else ("col_widths", "hidden_cols")
-        sizes: dict[str, int] = {}
-        for k, v in (getattr(sheet, sizes_attr) or {}).items():
-            n = _shift_index(int(k), op.at, count, insert)
-            if n is not None:
-                sizes[str(n)] = v
-        setattr(sheet, sizes_attr, sizes)
-        hidden = [
-            list(x) for x in (_shift_span(s, e, op.at, count, insert) for s, e in getattr(sheet, hidden_attr)) if x
-        ]
-        setattr(sheet, hidden_attr, hidden)
+        r1, c1 = min(rect.r1, sheet.row_count - 1), min(rect.c1, sheet.col_count - 1)
+        if op.shift in ("down", "up"):
+            return self._dims(sheet, "row", rect.r0, r1 - rect.r0 + 1, insert, (rect.c0, c1))
+        return self._dims(sheet, "col", rect.c0, c1 - rect.c0 + 1, insert, (rect.r0, r1))
+
+    def _shifted_merges(
+        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band
+    ) -> list[list[int]]:
+        """Las combinaciones después de insertar o eliminar (crecen si se inserta dentro). Al mover solo unas
+        celdas, una combinación que quedaría partida impide la operación, como en Excel."""
         merges = []
-        for r0, c0, r1, c1 in sheet.merges or []:
-            span = (
-                _shift_span(r0, r1, op.at, count, insert)
-                if axis == "row"
-                else _shift_span(c0, c1, op.at, count, insert)
-            )
+        for m in sheet.merges or []:
+            r0, c0, r1, c1 = m
+            lo, hi = (r0, r1) if axis == "row" else (c0, c1)
+            if band is not None and not _cross_in_band(m, axis, band):
+                if hi >= at and not _cross_outside_band(m, axis, band):
+                    raise _limit(
+                        "sheet.merge_split",
+                        "No se puede mover solo una parte de unas celdas combinadas. Selecciona toda la combinación "
+                        "o sepárala primero.",
+                    )
+                merges.append(list(m))
+                continue
+            span = _shift_span(lo, hi, at, count, insert)
             if span is None:
                 continue
-            m = [span[0], c0, span[1], c1] if axis == "row" else [r0, span[0], r1, span[1]]
-            if (m[2] - m[0] + 1) * (m[3] - m[1] + 1) > 1:
-                merges.append(m)
+            moved = [span[0], c0, span[1], c1] if axis == "row" else [r0, span[0], r1, span[1]]
+            if (moved[2] - moved[0] + 1) * (moved[3] - moved[1] + 1) > 1:
+                merges.append(moved)
+        return merges
+
+    def _shifted_filter(
+        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band
+    ) -> tuple[dict[str, Any], bool]:
+        """El filtro después de insertar o eliminar. Al mover solo unas celdas, el filtro se mueve si está entero en
+        ellas; si solo una parte se movería, la operación no se hace (descuadraría sus columnas)."""
+        if band is not None:
+            state = filtering.load(sheet.auto_filter)
+            if state is None or _cross_outside_band(state.range, axis, band):
+                return dict(sheet.auto_filter or {}), False
+            if not _cross_in_band(state.range, axis, band):
+                hi = state.range[2] if axis == "row" else state.range[3]
+                if hi >= at:
+                    raise _limit(
+                        "sheet.filter_split",
+                        "No se puede mover solo una parte del rango con filtro. Selecciona todas sus columnas (o "
+                        "quita el filtro).",
+                    )
+                return dict(sheet.auto_filter or {}), False
+        return _shift_filter(sheet.auto_filter, axis, at, count, insert)
+
+    def _dims(
+        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band = None
+    ) -> list[dict[str, Any]]:
+        """Insertar o eliminar `count` filas o columnas en `at`, con todo lo que va con ellas (fórmulas, tamaños,
+        combinaciones, filtro, reglas…). Con `band` se insertan o eliminan celdas: solo se mueven las de esas
+        columnas (al mover filas) o filas (al mover columnas); los tamaños, lo oculto, lo inmovilizado, los títulos
+        de impresión y los saltos de página no cambian."""
+        limit, count_attr = (MAX_ROWS, "row_count") if axis == "row" else (MAX_COLS, "col_count")
+        total = getattr(sheet, count_attr)
+        if at > total or (not insert and at >= total):
+            raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
+        count = count if insert else min(count, total - at)
+        # Primero lo que puede impedir la operación, antes de cambiar nada.
+        merges = self._shifted_merges(sheet, axis, at, count, insert, band)
+        auto_filter, lost = self._shifted_filter(sheet, axis, at, count, insert, band)
+        sql = _AXIS_SQL[axis]
+        bounds = {} if band is None else {"lo": band[0], "hi": band[1]}
+        used = None
+        if insert:
+            used = self.db.execute(text(sql["max" if band is None else "max_band"]), {"s": sheet.id, **bounds}).scalar()
+            if used is not None and used + count >= limit:  # como Excel: no se pierden datos al insertar
+                raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
+        inverse_meta = self._meta_inverse(sheet)
+        captured: list[dict[str, Any]] = []
+        rewritten, moved = self._dims_formulas(sheet, axis, at, count, insert, band)
+        if insert:
+            self._shift_cells(sheet, axis, at, count, band)
+        else:
+            lo, hi = band if band is not None else (0, (MAX_COLS if axis == "row" else MAX_ROWS) - 1)
+            end = at + count - 1
+            rect = Rect(at, lo, end, hi) if axis == "row" else Rect(lo, at, hi, end)
+            captured = [self._prev(x.row, x.col, x) for x in self._cells_in(sheet, rect)]
+            self.db.execute(
+                text(sql["delete" if band is None else "delete_band"]), {"s": sheet.id, "a": at, "b": end, **bounds}
+            )
+            self._shift_cells(sheet, axis, at + count, -count, band)
+        if band is None:
+            sizes_attr, hidden_attr = ("row_heights", "hidden_rows") if axis == "row" else ("col_widths", "hidden_cols")
+            sizes: dict[str, int] = {}
+            for k, v in (getattr(sheet, sizes_attr) or {}).items():
+                n = _shift_index(int(k), at, count, insert)
+                if n is not None:
+                    sizes[str(n)] = v
+            setattr(sheet, sizes_attr, sizes)
+            hidden = [
+                list(x) for x in (_shift_span(s, e, at, count, insert) for s, e in getattr(sheet, hidden_attr)) if x
+            ]
+            setattr(sheet, hidden_attr, hidden)
         sheet.merges = merges
-        sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, op.at, count, insert)
-        sheet.auto_filter, lost = _shift_filter(sheet.auto_filter, axis, op.at, count, insert)
+        sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, at, count, insert, band)
+        sheet.auto_filter = auto_filter
         state = filtering.load(sheet.auto_filter) if lost else None
         if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
             sheet.auto_filter = filtering.dump(state)
         decimal = str(self.settings.get("decimal", "."))
         sheet.validations = validation.dump(
-            ranged.shift(validation.load(sheet.validations), sheet.name, axis, op.at, count, insert, decimal)
+            ranged.shift(validation.load(sheet.validations), sheet.name, axis, at, count, insert, decimal, band)
         )
         sheet.cond_formats = condformat.dump(
-            ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, op.at, count, insert, decimal)
+            ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
         )
         make = rw.insert if insert else rw.delete
-        readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, op.at, count), sheet.id)
-        readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name, axis, op.at, count), sheet.id)
-        frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
-        frozen = getattr(sheet, frozen_attr)
-        if op.at < frozen:
-            setattr(sheet, frozen_attr, frozen + count if insert else max(op.at, frozen - count))
-        setattr(sheet, count_attr, min(limit, total + count) if insert else max(1, total - count))
+        readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
+        readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
+        if band is None:
+            frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
+            frozen = getattr(sheet, frozen_attr)
+            if at < frozen:
+                setattr(sheet, frozen_attr, frozen + count if insert else max(at, frozen - count))
+            setattr(sheet, count_attr, min(limit, total + count) if insert else max(1, total - count))
+        elif insert:
+            # Las celdas no se salen de la hoja: si lo que baja (o se corre) pasa del final, la hoja crece lo justo.
+            last = [used + count] if used is not None and used >= at else []
+            last += [m[2] if axis == "row" else m[3] for m in merges]
+            setattr(sheet, count_attr, min(limit, max([total, *(x + 1 for x in last)])))
         self.refetch.add(sheet.id)
         self._remap(sheet.id, moved)
+        here = {"sheet": str(sheet.id)}
+        if band is None:
+            undo = {"type": f"delete_{axis}s" if insert else f"insert_{axis}s", **here, "at": at, "count": count}
+        else:
+            lo, hi = band
+            end = at + count - 1
+            undo = {
+                "type": "delete_cells" if insert else "insert_cells",
+                **here,
+                "range": [at, lo, end, hi] if axis == "row" else [lo, at, hi, end],
+                "shift": {("row", True): "up", ("col", True): "left", ("row", False): "down", ("col", False): "right"}[
+                    (axis, insert)
+                ],
+            }
         if insert:
-            return [
-                {"type": f"delete_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count},
-                *readers,
-                inverse_meta,
-            ]
-        inverse: list[dict[str, Any]] = [
-            {"type": f"insert_{axis}s", "sheet": str(sheet.id), "at": op.at, "count": count}
-        ]
+            return [undo, *readers, inverse_meta]
+        inverse: list[dict[str, Any]] = [undo]
         if captured:
-            inverse.append({"type": "restore_cells", "sheet": str(sheet.id), "cells": captured})
+            inverse.append({"type": "restore_cells", **here, "cells": captured})
         inverse += self._restore_ops(rewritten)  # lo que quedó en #REF! vuelve a ser lo que era
         inverse += readers
         inverse.append(inverse_meta)
@@ -2204,16 +2334,21 @@ class Applier:
         return out
 
     def _dims_formulas(
-        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool
+        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band = None
     ) -> tuple[dict[uuid.UUID, list[dict[str, Any]]], Callable[[int, int], tuple[int, int] | None]]:
-        """Antes de insertar o eliminar filas/columnas: ajusta las fórmulas que leen la hoja (como Excel) y marca
-        para recalcular todo lo que la lee. Devuelve lo anterior (para deshacer) y cómo se mueve cada posición."""
+        """Antes de insertar o eliminar filas/columnas (o celdas, con `band`): ajusta las fórmulas que leen la hoja
+        (como Excel) y marca para recalcular todo lo que la lee. Devuelve lo anterior (para deshacer) y cómo se mueve
+        cada posición."""
         end = at + count - 1
         decimal = self.settings.get("decimal", ".")
-        make = rw.insert if insert else rw.delete
+
+        def make(home: str, target: str, axis: str, at: int, count: int) -> rw.Adjust:
+            return (rw.insert if insert else rw.delete)(home, target, axis, at, count, band)
 
         def moved(r: int, c: int) -> tuple[int, int] | None:
-            i = r if axis == "row" else c
+            i, j = (r, c) if axis == "row" else (c, r)
+            if band is not None and not band[0] <= j <= band[1]:
+                return (r, c)  # fuera de las celdas que se desplazan
             if insert:
                 j = i + count if i >= at else i
             elif at <= i <= end:

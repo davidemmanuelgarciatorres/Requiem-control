@@ -98,12 +98,25 @@ def shift(dr: int, dc: int) -> Adjust:
     return fn
 
 
-def insert(home: str, target: str, axis: str, at: int, n: int) -> Adjust:
-    """Insertar `n` filas o columnas en `at` de la hoja `target` (`home` = hoja de la fórmula)."""
+Band = tuple[int, int] | None  # columnas (o filas) donde se insertan o eliminan celdas; None = filas o columnas enteras
+
+
+def _in_band(ref: Ref, axis: str, band: Band) -> bool:
+    """Si la referencia cabe entera en las columnas (al mover filas) o filas (al mover columnas) que se desplazan.
+    Al insertar o eliminar celdas, como en Excel, lo que queda fuera o a medias no cambia."""
+    if band is None:
+        return True
+    a, b, top = (ref.c0, ref.c1, MAX_COLS) if axis == "row" else (ref.r0, ref.r1, MAX_ROWS)
+    return band[0] <= (0 if a is None else a) and (top - 1 if b is None else b) <= band[1]
+
+
+def insert(home: str, target: str, axis: str, at: int, n: int, band: Band = None) -> Adjust:
+    """Insertar `n` filas o columnas en `at` de la hoja `target` (`home` = hoja de la fórmula). Con `band`, solo se
+    insertan celdas en esas columnas (o filas) y las demás no se mueven."""
     top = MAX_ROWS if axis == "row" else MAX_COLS
 
     def fn(ref: Ref) -> Ref | None:
-        if not _same_sheet(ref, home, target):
+        if not _same_sheet(ref, home, target) or not _in_band(ref, axis, band):
             return ref
         a, b = (ref.r0, ref.r1) if axis == "row" else (ref.c0, ref.c1)
         if a is None or b is None:
@@ -117,12 +130,13 @@ def insert(home: str, target: str, axis: str, at: int, n: int) -> Adjust:
     return fn
 
 
-def delete(home: str, target: str, axis: str, at: int, n: int) -> Adjust:
-    """Eliminar `n` filas o columnas desde `at`: lo que estaba solo ahí se vuelve #REF!; los rangos se encogen."""
+def delete(home: str, target: str, axis: str, at: int, n: int, band: Band = None) -> Adjust:
+    """Eliminar `n` filas o columnas desde `at`: lo que estaba solo ahí se vuelve #REF!; los rangos se encogen. Con
+    `band`, solo se eliminan celdas de esas columnas (o filas)."""
     end = at + n - 1
 
     def fn(ref: Ref) -> Ref | None:
-        if not _same_sheet(ref, home, target):
+        if not _same_sheet(ref, home, target) or not _in_band(ref, axis, band):
             return ref
         a, b = (ref.r0, ref.r1) if axis == "row" else (ref.c0, ref.c1)
         if a is None or b is None:

@@ -118,6 +118,14 @@ def test_insert_and_delete_rows_or_columns():
     assert rw.rewrite("=Datos!B5", ".", rw.delete("Resumen", "datos", "row", 0, 1)) == "=Datos!B4"
 
 
+def test_insert_and_delete_cells_only_move_references_that_fit_in_those_columns_or_rows():
+    down = rw.insert("H", "H", "row", 1, 2, (1, 2))  # Insertar B2:C3 desplazando hacia abajo
+    f = "=B5+SUMA(B1:C6)+SUMA(A1:D6)+A5+B:B+5:5+SUMA(B2:B3)"
+    assert rw.rewrite(f, ".", down) == "=B7+SUMA(B1:C8)+SUMA(A1:D6)+A5+B:B+5:5+SUMA(B4:B5)"
+    left = rw.delete("H", "H", "col", 1, 1, (1, 2))  # Eliminar B2:B3 desplazando a la izquierda
+    assert rw.rewrite("=C2+B2+SUMA(B2:D3)+SUMA(B1:D3)+C9", ".", left) == "=B2+#REF!+SUMA(B2:C3)+SUMA(B1:D3)+C9"
+
+
 def test_move_rename_and_drop_sheet():
     moved = rw.move("H", "H", Rect(0, 0, 1, 1), "H", 10, 2)
     assert rw.rewrite("=A1+SUMA(A1:B2)+B3", ".", moved) == "=C11+SUMA(C11:D12)+B3"
