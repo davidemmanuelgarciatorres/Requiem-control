@@ -30,7 +30,7 @@ type Pending = {
 };
 
 /** Operaciones que mueven celdas de lugar: mientras viajan no se aceptan otras ediciones (caerían en otra celda). */
-export const isShifting = (ops: Op[]) => ops.some((o) => /^(insert|delete)_(rows|cols)$/.test(o.type));
+export const isShifting = (ops: Op[]) => ops.some((o) => /^(insert|delete)_(rows|cols|cells)$/.test(o.type));
 
 function blocksOf(r: Rect): [number, number][] {
   const out: [number, number][] = [];

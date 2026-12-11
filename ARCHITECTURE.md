@@ -274,7 +274,11 @@ recortar). El servidor calcula lo que se ve de cada bloque (`cond-formats/marks`
 icono), con los valores de todas las celdas de una regla guardados en memoria por revisión del libro; en XLSX las
 reglas se leen y escriben con sus formatos diferenciales y la extensión `x14` (`app/sheets/files/condformats.py`) y en
 ODS como LibreOffice (`calcext:conditional-formats`, o `style:map` de ODF 1.2 al leer; `odf_condformats.py`), y toda
-regla importada pasa por la misma revisión que las del cuadro. Detalle, los 14 motores y el registro de funciones:
+regla importada pasa por la misma revisión que las del cuadro. Insertar y eliminar celdas desplazando
+(`insert_cells` / `delete_cells`) reutiliza el motor de insertar y eliminar filas y columnas (`_dims` en
+`app/sheets/ops.py`) limitado a una franja de columnas (o filas): el SQL mueve solo esa franja, y el ajuste de
+fórmulas y nombres (`rw.insert`/`rw.delete`) y de reglas (`ranged.shift`) recibe la misma franja, así que todo lo que
+sigue a las celdas lo hace con una sola implementación. Detalle, los 14 motores y el registro de funciones:
 [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API

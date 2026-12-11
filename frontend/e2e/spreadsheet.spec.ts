@@ -1074,6 +1074,83 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('insert and delete cells: shift down from the menu, shift left with Ctrl+-, whole rows without asking, undo and reload', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    // A1:C3 = 1…9 por filas; E1 suma la columna B y E2 lee B3.
+    for (const [j, values] of [['1', '4', '7'], ['2', '5', '8'], ['3', '6', '9']].entries()) {
+      await goTo(page, `${'ABC'[j]}1`);
+      for (const v of values) {
+        await page.keyboard.type(v);
+        await page.keyboard.press('Enter');
+      }
+    }
+    await typeIn(page, 'E1', '=SUMA(B1:B3)');
+    await typeIn(page, 'E2', '=B3');
+    await expect(cell(page, 'E1')).toHaveText('15');
+    const homeMenu = async (item: string) => {
+      await menu(page, 'Inicio').click();
+      await page.getByRole('menuitem', { name: item, exact: true }).click();
+    };
+
+    // Inicio → Insertar celdas… con B2:C2: Excel propone desplazar hacia abajo; solo bajan las columnas B y C.
+    await goTo(page, 'B2:C2');
+    await homeMenu('Insertar celdas…');
+    const insert = page.getByRole('dialog', { name: 'Insertar celdas' });
+    await expect(insert.getByText('Celdas: B2:C2')).toBeVisible();
+    await expect(insert.getByRole('radio', { name: 'Desplazar las celdas hacia abajo' })).toBeChecked();
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await insert.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(insert).toHaveCount(0);
+    await expect(cell(page, 'B3')).toHaveText('5');
+    await expect(cell(page, 'B2')).toHaveText('');
+    await expect(cell(page, 'C4')).toHaveText('9');
+    await expect(cell(page, 'A2')).toHaveText('4');
+    await expect(cell(page, 'A3')).toHaveText('7');
+    await expect(cell(page, 'E2')).toHaveText('8'); // la fórmula sigue a su celda: ahora lee B4
+    await goTo(page, 'E1');
+    await expect(page.getByRole('textbox', { name: 'Barra de fórmulas' })).toHaveValue('=SUMA(B1:B4)');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'B2')).toHaveText('5');
+    await expect(cell(page, 'B4')).toHaveText('');
+
+    // Una fila completa seleccionada: se inserta la fila sin preguntar, como Excel.
+    await goTo(page, 'A2:Z2');
+    await homeMenu('Insertar celdas…');
+    await expect(cell(page, 'A3')).toHaveText('4');
+    await expect(cell(page, 'A2')).toHaveText('');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A2')).toHaveText('4');
+
+    // Ctrl+- con A1:A3 (más alta que ancha): Excel propone desplazar hacia la izquierda; las filas 1 a 3 se corren.
+    await goTo(page, 'A1:A3');
+    await page.keyboard.press('Control+-');
+    const remove = page.getByRole('dialog', { name: 'Eliminar celdas' });
+    await expect(remove.getByRole('radio', { name: 'Desplazar las celdas hacia la izquierda' })).toBeChecked();
+    await remove.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(cell(page, 'A1')).toHaveText('2');
+    await expect(cell(page, 'B3')).toHaveText('9');
+    await expect(cell(page, 'C1')).toHaveText('');
+    await expect(cell(page, 'D1')).toHaveText('15'); // =SUMA(A1:A3), que se corrió de E1 a D1
+    await expect(cell(page, 'D2')).toHaveText('8');
+
+    // Todo queda guardado en el servidor.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A1')).toHaveText('2');
+    await expect(cell(page, 'D1')).toHaveText('15');
+    await goTo(page, 'D1');
+    await expect(page.getByRole('textbox', { name: 'Barra de fórmulas' })).toHaveValue('=SUMA(A1:A3)');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

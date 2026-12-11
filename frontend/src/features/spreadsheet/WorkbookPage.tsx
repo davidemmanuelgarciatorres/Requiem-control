@@ -10,7 +10,7 @@ import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
-import { availableHandlers, type CommandContext } from './commands';
+import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ShiftChoice, type ShiftMode } from './commands';
 import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
 import { CondManager } from './CondManager';
 import { CondRuleDialog } from './CondRuleDialog';
@@ -21,6 +21,7 @@ import { FilterMenu } from './FilterMenu';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { NameManagerDialog } from './NameDialogs';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
+import { ShiftCellsDialog } from './ShiftCellsDialog';
 import { SortDialog, SortWarningDialog } from './SortDialog';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
@@ -64,6 +65,7 @@ type DialogState =
   | ({ kind: 'cfQuick'; quick: QuickKind } & CfTarget)
   | ({ kind: 'cfRule'; mode: 'new' | 'edit'; id?: string; initial: CfSpec; back: boolean } & CfTarget)
   | { kind: 'cfManage' }
+  | { kind: 'shiftCells'; mode: ShiftMode; sheet: string; rect: Rect; initial: ShiftChoice }
   | null;
 /** Formato condicional: la hoja, las celdas donde se aplica la regla y la celda desde la que se escriben sus fórmulas. */
 type CfTarget = { sheet: string; ranges: Rect[]; at: Pos };
@@ -844,6 +846,25 @@ function WorkbookPage({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- se vuelven a leer con cada cambio del libro, no con cada aviso
   }, [id, managing, revisionNow, target.r, target.c]);
 
+  // ---- Inicio → Insertar celdas / Eliminar celdas
+
+  /** Inserta o elimina con lo elegido; si la hoja cambió mientras el diálogo estaba abierto, no hace nada. */
+  const runShift = (sheetTo: string, r: Rect, mode: ShiftMode, choice: ShiftChoice) => {
+    if (!sheet || sheet.id !== sheetTo) return;
+    const ops = shiftOps(sheet, r, mode, choice);
+    if (!ops) return notify(s.tooManyBands);
+    if (ops.length) void send(ops);
+  };
+
+  /** Como Excel: con filas o columnas completas seleccionadas las inserta o elimina directamente; si no, pregunta hacia
+   * dónde se desplazan las demás celdas. */
+  const shiftCells = (mode: ShiftMode) => {
+    if (!sheet) return;
+    const whole = wholeLines(sheet, rect);
+    if (whole) runShift(sheet.id, rect, mode, whole);
+    else setDialog({ kind: 'shiftCells', mode, sheet: sheet.id, rect, initial: defaultShift(mode, rect) });
+  };
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -883,6 +904,7 @@ function WorkbookPage({ id }: { id: string }) {
     filter: filterCommand,
     validation: validationCommand,
     condFormat: () => setDialog({ kind: 'cfMenu' }),
+    shiftCells,
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -959,6 +981,15 @@ function WorkbookPage({ id }: { id: string }) {
       openFind(k === 'h' ? 'replace' : 'find');
       return true;
     }
+    // Como Excel: Ctrl++ inserta celdas y Ctrl+- las elimina (con filas o columnas completas, esas filas o columnas).
+    if (ctrl && !e.altKey && (e.key === '+' || e.code === 'NumpadAdd')) {
+      handlers.insertCells?.();
+      return true;
+    }
+    if (ctrl && !e.altKey && !e.shiftKey && (e.key === '-' || e.code === 'NumpadSubtract')) {
+      handlers.deleteCells?.();
+      return true;
+    }
     if (ctrl && (e.key === '`' || e.code === 'Backquote')) {
       handlers.showFormulas?.();
       return true;
@@ -992,7 +1023,7 @@ function WorkbookPage({ id }: { id: string }) {
     const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
     if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
     else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
-    else ids.push('insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort', 'filter');
+    else ids.push('insertCells', 'deleteCells', 'insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort', 'filter');
     const labels = s.cmd as Record<string, string>;
     return ids.map((x) => (x === 'sep' ? 'sep' : { id: x, label: labels[x] ?? x, disabled: readOnly && !READ_ONLY_OK.has(x) }));
   };
@@ -1226,6 +1257,13 @@ function WorkbookPage({ id }: { id: string }) {
             await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, null)]);
           }}
           sort={(descending) => filterSort(dialog.sheet, filter, dialog.col, descending)} />
+      )}
+      {dialog?.kind === 'shiftCells' && sheet && (
+        <ShiftCellsDialog mode={dialog.mode} initial={dialog.initial} cells={rectLabel(dialog.rect, sheet.row_count, sheet.col_count)}
+          onClose={closeDialog} onChoose={(choice) => {
+            closeDialog();
+            runShift(dialog.sheet, dialog.rect, dialog.mode, choice);
+          }} />
       )}
       {dialog?.kind === 'sortWarning' && (
         <SortWarningDialog onChoose={(expand) => void chooseSortRange(dialog, expand)} onClose={closeDialog} />

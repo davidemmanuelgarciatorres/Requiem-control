@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../i18n/en';
 import { es } from '../../i18n/es';
-import { availableHandlers, type CommandContext } from './commands';
+import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext } from './commands';
 import { AVAILABLE_COMMANDS, MENUS } from './menus';
 import type { SheetMeta } from './model/types';
 
@@ -27,7 +27,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
-    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'),
+    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'), shiftCells: spy('shiftCells'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',
@@ -100,6 +100,36 @@ describe('spreadsheet commands', () => {
     availableHandlers(ctx).deleteRows!();
     expect(ctx.send).not.toHaveBeenCalled();
     expect(ctx.notify).toHaveBeenCalledWith('bands');
+  });
+
+  it('Insertar y Eliminar celdas: lo que propone Excel, filas o columnas completas sin preguntar y las operaciones exactas', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    h.insertCells!();
+    h.deleteCells!();
+    expect((ctx.shiftCells as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['insert', 'delete']);
+    // Una celda o una fila de celdas: hacia abajo (o arriba); más filas que columnas: hacia un lado.
+    expect(defaultShift('insert', { r0: 1, c0: 1, r1: 1, c1: 1 })).toBe('down');
+    expect(defaultShift('delete', { r0: 1, c0: 1, r1: 1, c1: 4 })).toBe('up');
+    expect(defaultShift('insert', { r0: 1, c0: 1, r1: 5, c1: 2 })).toBe('right');
+    expect(defaultShift('delete', { r0: 1, c0: 1, r1: 5, c1: 2 })).toBe('left');
+    expect(wholeLines(SHEET, { r0: 3, c0: 0, r1: 4, c1: 25 })).toBe('row');
+    expect(wholeLines(SHEET, { r0: 0, c0: 2, r1: 999, c1: 2 })).toBe('col');
+    expect(wholeLines(SHEET, { r0: 0, c0: 0, r1: 998, c1: 24 })).toBeNull();
+    const rect = { r0: 1, c0: 1, r1: 2, c1: 2 };
+    expect(shiftOps(SHEET, rect, 'insert', 'down')).toEqual([{ type: 'insert_cells', sheet: 's-1', range: [1, 1, 2, 2], shift: 'down' }]);
+    expect(shiftOps(SHEET, rect, 'delete', 'left')).toEqual([{ type: 'delete_cells', sheet: 's-1', range: [1, 1, 2, 2], shift: 'left' }]);
+    expect(shiftOps(SHEET, rect, 'insert', 'row')).toEqual([{ type: 'insert_rows', sheet: 's-1', at: 1, count: 2 }]);
+    expect(shiftOps(SHEET, rect, 'insert', 'col')).toEqual([{ type: 'insert_cols', sheet: 's-1', at: 1, count: 2 }]);
+    expect(shiftOps(SHEET, rect, 'delete', 'col')).toEqual([{ type: 'delete_cols', sheet: 's-1', at: 1, count: 2 }]);
+    // «Toda la fila» al eliminar con el filtro ocultando filas: solo las visibles, como «Eliminar filas».
+    const filtered: SheetMeta = { ...SHEET, auto_filter: { range: [0, 0, 9, 2], columns: {}, hidden: [[2, 2]] } };
+    expect(shiftOps(filtered, { r0: 1, c0: 0, r1: 3, c1: 0 }, 'delete', 'row')).toEqual([
+      { type: 'delete_rows', sheet: 's-1', at: 3, count: 1 },
+      { type: 'delete_rows', sheet: 's-1', at: 1, count: 1 },
+    ]);
+    // Con la hoja entera seleccionada, «toda la fila» inserta una, no mil.
+    expect(shiftOps(SHEET, { r0: 0, c0: 0, r1: 999, c1: 25 }, 'insert', 'row')).toEqual([{ type: 'insert_rows', sheet: 's-1', at: 0, count: 1 }]);
   });
 
   it('every menu option has a label in Spanish and English', () => {

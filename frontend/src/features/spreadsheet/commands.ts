@@ -55,6 +55,8 @@ export type CommandContext = {
   validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
   /** Inicio → Formato condicional (reglas rápidas, galerías, nueva regla, borrar y administrar). */
   condFormat: () => void;
+  /** Inicio → Insertar celdas o Eliminar celdas (el diálogo; con filas o columnas completas, directo). */
+  shiftCells: (mode: ShiftMode) => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
@@ -64,6 +66,48 @@ export type CommandContext = {
 
 /** Tramos de filas visibles que se eliminan de una vez (cada uno es una operación del lote). */
 const MAX_BANDS = 150;
+
+export type ShiftMode = 'insert' | 'delete';
+/** Lo que se elige en «Insertar celdas» o «Eliminar celdas»: hacia dónde se desplazan las demás, o filas o columnas
+ * completas. */
+export type ShiftChoice = 'down' | 'right' | 'up' | 'left' | 'row' | 'col';
+
+/** Lo que propone Excel según la forma de la selección: con más filas que columnas, desplazar hacia un lado; si no,
+ * hacia abajo al insertar y hacia arriba al eliminar. */
+export const defaultShift = (mode: ShiftMode, rect: Rect): ShiftChoice =>
+  rect.r1 - rect.r0 > rect.c1 - rect.c0 ? (mode === 'insert' ? 'right' : 'left') : mode === 'insert' ? 'down' : 'up';
+
+/** Con filas (o columnas) completas seleccionadas, Excel inserta o elimina filas (o columnas) sin preguntar. */
+export function wholeLines(sheet: SheetMeta, rect: Rect): 'row' | 'col' | null {
+  if (rect.c0 === 0 && rect.c1 >= sheet.col_count - 1) return 'row';
+  if (rect.r0 === 0 && rect.r1 >= sheet.row_count - 1) return 'col';
+  return null;
+}
+
+/** Eliminar filas: como Excel, con el filtro ocultando filas solo se eliminan las que se ven (de abajo hacia arriba).
+ * null: son demasiados tramos para un solo cambio. */
+function deleteRowsOps(sheet: SheetMeta, rect: Rect): Op[] | null {
+  const bands = visibleBands(rect.r0, rect.r1, filterOf(sheet)).reverse();
+  if (bands.length > MAX_BANDS) return null;
+  return bands.map(([a, b]) => ({ type: 'delete_rows', sheet: sheet.id, at: a, count: b - a + 1 }));
+}
+
+/** Las operaciones de Insertar o Eliminar celdas con lo elegido (null: el filtro deja demasiados tramos de filas). Con
+ * columnas completas, «toda la fila» inserta una (no mil); igual al revés, como los comandos de filas y columnas. */
+export function shiftOps(sheet: SheetMeta, rect: Rect, mode: ShiftMode, choice: ShiftChoice): Op[] | null {
+  const s = sheet.id;
+  if (choice === 'row') {
+    if (mode === 'delete') return deleteRowsOps(sheet, rect);
+    const count = rect.r0 === 0 && rect.r1 >= sheet.row_count - 1 ? 1 : rect.r1 - rect.r0 + 1;
+    return [{ type: 'insert_rows', sheet: s, at: rect.r0, count }];
+  }
+  if (choice === 'col') {
+    if (mode === 'delete') return [{ type: 'delete_cols', sheet: s, at: rect.c0, count: rect.c1 - rect.c0 + 1 }];
+    const count = rect.c0 === 0 && rect.c1 >= sheet.col_count - 1 ? 1 : rect.c1 - rect.c0 + 1;
+    return [{ type: 'insert_cols', sheet: s, at: rect.c0, count }];
+  }
+  return [{ type: mode === 'insert' ? 'insert_cells' : 'delete_cells', sheet: s, range: toList(rect), shift: choice }];
+}
 
 const sizePrompt = (ctx: CommandContext, axis: 'row' | 'col') => {
   const { sheet, rect } = ctx;
@@ -179,12 +223,13 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     insertColLeft: () => send({ type: 'insert_cols', sheet: s, at: rect.c0, count: newCols }),
     insertColRight: () => send({ type: 'insert_cols', sheet: s, at: rect.c1 + 1, count: newCols }),
     deleteRows: () => {
-      // Como Excel: con el filtro ocultando filas solo se eliminan las que se ven (de abajo hacia arriba).
-      const bands = visibleBands(rect.r0, rect.r1, filterOf(sheet)).reverse();
-      if (bands.length > MAX_BANDS) return ctx.notify(ctx.t.tooManyBands);
-      if (bands.length) send(...bands.map(([a, b]) => ({ type: 'delete_rows', sheet: s, at: a, count: b - a + 1 })));
+      const ops = deleteRowsOps(sheet, rect);
+      if (!ops) return ctx.notify(ctx.t.tooManyBands);
+      if (ops.length) send(...ops);
     },
     deleteCols: () => send({ type: 'delete_cols', sheet: s, at: rect.c0, count: cols }),
+    insertCells: () => ctx.shiftCells('insert'),
+    deleteCells: () => ctx.shiftCells('delete'),
     rowHeight: () => sizePrompt(ctx, 'row'),
     colWidth: () => sizePrompt(ctx, 'col'),
     hideRows: () => send({ type: 'hide', sheet: s, axis: 'row', start: rect.r0, end: rect.r1 }),
