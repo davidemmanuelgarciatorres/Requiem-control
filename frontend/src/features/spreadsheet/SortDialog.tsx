@@ -43,15 +43,14 @@ export function SortDialog({ region, active, sort, describeError, onClose }: {
   const [listFor, setListFor] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Después de agregar, mover o quitar un nivel, el foco va a un control que existe (no se pierde).
-  const pendingFocus = useRef<string | null>(null);
+  // Después de agregar, mover o quitar un nivel, el foco va a un control que existe (no se pierde). Es estado y no una
+  // referencia: el pedido llega en el mismo dibujo que el cambio, aunque la página se vuelva a dibujar justo al hacer
+  // clic (con una referencia, los efectos de ese otro dibujo se lo llevaban antes de que existiera el nivel nuevo).
+  // Un objeto nuevo en cada pedido: el mismo control dos veces seguidas también recibe el foco.
+  const [focusTo, setFocusTo] = useState<{ id: string } | null>(null);
   useEffect(() => {
-    const id = pendingFocus.current;
-    if (id) {
-      pendingFocus.current = null;
-      document.getElementById(id)?.focus();
-    }
-  });
+    if (focusTo) document.getElementById(focusTo.id)?.focus();
+  }, [focusTo]);
 
   const rows = orientation === 'rows';
   const spec: SortSpec = { range, header: rows && header, orientation, caseSensitive, levels };
@@ -82,14 +81,14 @@ export function SortDialog({ region, active, sort, describeError, onClose }: {
       const used = new Set(levels.map((l) => l.index));
       row.index = lines.find((i) => !used.has(i)) ?? row.index;
     }
-    pendingFocus.current = ids(row).line;
+    setFocusTo({ id: ids(row).line });
     setError(null);
     setLevels((ls) => [...ls.slice(0, after + 1), row, ...ls.slice(after + 1)]);
   };
   const move = (i: number, dir: -1 | 1) => {
     const j = i + dir;
     if (j < 0 || j >= levels.length) return;
-    pendingFocus.current = ids(levels[i]!).line;
+    setFocusTo({ id: ids(levels[i]!).line });
     setLevels((ls) => {
       const out = [...ls];
       [out[i], out[j]] = [out[j]!, out[i]!];
@@ -99,7 +98,7 @@ export function SortDialog({ region, active, sort, describeError, onClose }: {
   const remove = (i: number) => {
     if (levels.length < 2) return;
     const next = levels[i + 1] ?? levels[i - 1];
-    if (next) pendingFocus.current = ids(next).line;
+    if (next) setFocusTo({ id: ids(next).line });
     setError(null);
     setLevels((ls) => ls.filter((_, k) => k !== i));
   };
@@ -115,7 +114,7 @@ export function SortDialog({ region, active, sort, describeError, onClose }: {
   };
   const changeOrder = (l: Row, v: string) => {
     if (v === 'custom') {
-      pendingFocus.current = `${uid}-list-0`;
+      setFocusTo({ id: `${uid}-list-0` });
       setListFor(l.id);
       return;
     }
@@ -129,7 +128,7 @@ export function SortDialog({ region, active, sort, describeError, onClose }: {
     const dup = duplicateLevel(levels);
     if (dup >= 0) {
       const l = levels[dup]!;
-      pendingFocus.current = ids(l).line; // el foco va al nivel repetido
+      setFocusTo({ id: ids(l).line }); // el foco va al nivel repetido
       setError(interpolate(s.duplicate, { name: label(l.index), by: byText(l.by).toLowerCase() }));
       return;
     }
@@ -148,7 +147,7 @@ export function SortDialog({ region, active, sort, describeError, onClose }: {
   if (editing) {
     // Lista personalizada: Escape o «Cancelar» vuelven al diálogo «Ordenar» (no lo cierran).
     const back = () => {
-      pendingFocus.current = ids(editing).order;
+      setFocusTo({ id: ids(editing).order });
       setListFor(null);
     };
     return (
