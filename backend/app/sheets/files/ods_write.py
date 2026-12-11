@@ -3,7 +3,8 @@
 El XML se escribe como texto, fila por fila (un árbol en memoria con un millón de celdas sería enorme). Se
 conservan valores (fechas y horas como tales), fórmulas en OpenFormula con su resultado, formatos (fuente, colores,
 relleno, alineación, ajuste, sangría, bordes y formatos numéricos), combinadas, anchos y altos, filas y columnas
-ocultas, inmovilizado, color de pestaña, hojas ocultas y el filtro automático (`odf_filter.py`).
+ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro automático (`odf_filter.py`), la validación de datos
+(`odf_validations.py`) y el formato condicional (`odf_condformats.py`, con sus estilos con nombre en styles.xml).
 """
 
 import bisect
@@ -18,11 +19,11 @@ from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
-from app.sheets import filtering, ranged, validation, values
+from app.sheets import condformat, filtering, ranged, validation, values
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
-from app.sheets.files import odf_filter, odf_validations
+from app.sheets.files import odf_condformats, odf_filter, odf_validations
 from app.sheets.files.autofilter import merge_spans
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
@@ -94,6 +95,102 @@ def paragraphs(text: str) -> str:
     return "".join(out)
 
 
+def style_body(st: dict[str, Any]) -> str:
+    """Las propiedades de un estilo de celda (relleno, ajuste, bordes, alineación, sangría y fuente). Un «no» explícito
+    (sin negrita, sin cursiva, sin tachado, como en el formato condicional) también se escribe."""
+    cell_props = []
+    if st.get("bg"):
+        cell_props.append(f'fo:background-color="{st["bg"]}"')
+    if st.get("wr"):
+        cell_props.append('fo:wrap-option="wrap"')
+    if st.get("va"):
+        cell_props.append(f'style:vertical-align="{st["va"]}"')
+    for key, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
+        if b := st.get(key):
+            kind = b.get("s", "thin")
+            line = (
+                "double"
+                if kind == "double"
+                else "dashed"
+                if kind == "dashed"
+                else "dotted"
+                if kind == "dotted"
+                else "solid"
+            )
+            cell_props.append(f'fo:border-{side}="{_BORDER_WIDTH.get(kind, "2.01pt")} {line} {b.get("c", "#000000")}"')
+    if st.get("ha"):
+        cell_props.append('style:text-align-source="fix"')
+    para = []
+    if st.get("ha"):
+        para.append(f'fo:text-align="{_ALIGN[st["ha"]]}"')
+    if st.get("ind"):
+        para.append(f'fo:margin-left="{_inches(int(st["ind"]) * 12)}"')
+    text = []
+    if st.get("b") is not None:
+        weight = "bold" if st["b"] else "normal"
+        text.append(
+            f'fo:font-weight="{weight}" style:font-weight-asian="{weight}" style:font-weight-complex="{weight}"'
+        )
+    if st.get("i") is not None:
+        posture = "italic" if st["i"] else "normal"
+        text.append(
+            f'fo:font-style="{posture}" style:font-style-asian="{posture}" style:font-style-complex="{posture}"'
+        )
+    if st.get("u"):
+        text.append(
+            'style:text-underline-style="solid" style:text-underline-width="auto" '
+            'style:text-underline-color="font-color"'
+        )
+        if st["u"] == "double":
+            text.append('style:text-underline-type="double"')
+    if st.get("s") is not None:
+        text.append(f'style:text-line-through-style="{"solid" if st["s"] else "none"}"')
+    if st.get("fc"):
+        text.append(f'fo:color="{st["fc"]}"')
+    if st.get("fs"):
+        text.append(f'fo:font-size="{int(st["fs"])}pt"')
+    if st.get("ff"):
+        text.append(f"fo:font-family={quoteattr(st['ff'])}")
+    body = ""
+    if cell_props:
+        body += f"<style:table-cell-properties {' '.join(cell_props)}/>"
+    if para:
+        body += f"<style:paragraph-properties {' '.join(para)}/>"
+    if text:
+        body += f"<style:text-properties {' '.join(text)}/>"
+    return body
+
+
+class _CondStyles:
+    """Los estilos del formato condicional: LibreOffice los busca por nombre entre los estilos con nombre (styles.xml),
+    no entre los automáticos. Sus formatos de número también van ahí."""
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+        self.numbers: dict[str, str | None] = {}
+        self.xml: list[str] = []
+
+    def name(self, st: dict[str, Any]) -> str:
+        key = json.dumps(st, sort_keys=True)
+        if key not in self.names:
+            name = f"Condicional{len(self.names) + 1}"
+            self.names[key] = name
+            attrs = f'style:name="{name}" style:family="table-cell" style:parent-style-name="Default"'
+            if (code := st.get("nf")) and (data := self.number(code)):
+                attrs += f' style:data-style-name="{data}"'
+            self.xml.append(f"<style:style {attrs}>{style_body(st)}</style:style>")
+        return self.names[key]
+
+    def number(self, code: str) -> str | None:
+        if code not in self.numbers:
+            name = f"NC{len(self.numbers) + 1}"
+            xml = odf_number_styles(code, name)
+            self.numbers[code] = name if xml else None
+            if xml:
+                self.xml.insert(0, xml)
+        return self.numbers[code]
+
+
 class _Styles:
     """Estilos automáticos (celdas, números, columnas, filas, tablas), sin repetir los iguales."""
 
@@ -123,62 +220,7 @@ class _Styles:
         attrs = f'style:name="{name}" style:family="table-cell" style:parent-style-name="Default"'
         if st.get("nf") and (data := self.number(st["nf"])):
             attrs += f' style:data-style-name="{data}"'
-        cell_props = []
-        if st.get("bg"):
-            cell_props.append(f'fo:background-color="{st["bg"]}"')
-        if st.get("wr"):
-            cell_props.append('fo:wrap-option="wrap"')
-        if st.get("va"):
-            cell_props.append(f'style:vertical-align="{st["va"]}"')
-        for key2, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
-            if b := st.get(key2):
-                kind = b.get("s", "thin")
-                line = (
-                    "double"
-                    if kind == "double"
-                    else "dashed"
-                    if kind == "dashed"
-                    else "dotted"
-                    if kind == "dotted"
-                    else "solid"
-                )
-                cell_props.append(
-                    f'fo:border-{side}="{_BORDER_WIDTH.get(kind, "2.01pt")} {line} {b.get("c", "#000000")}"'
-                )
-        if st.get("ha"):
-            cell_props.append('style:text-align-source="fix"')
-        para = []
-        if st.get("ha"):
-            para.append(f'fo:text-align="{_ALIGN[st["ha"]]}"')
-        if st.get("ind"):
-            para.append(f'fo:margin-left="{_inches(int(st["ind"]) * 12)}"')
-        text = []
-        if st.get("b"):
-            text.append('fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"')
-        if st.get("i"):
-            text.append('fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic"')
-        if st.get("u"):
-            text.append(
-                'style:text-underline-style="solid" style:text-underline-width="auto" '
-                'style:text-underline-color="font-color"'
-            )
-            if st["u"] == "double":
-                text.append('style:text-underline-type="double"')
-        if st.get("s"):
-            text.append('style:text-line-through-style="solid"')
-        if st.get("fc"):
-            text.append(f'fo:color="{st["fc"]}"')
-        if st.get("fs"):
-            text.append(f'fo:font-size="{int(st["fs"])}pt"')
-        if st.get("ff"):
-            text.append(f"fo:font-family={quoteattr(st['ff'])}")
-        body = ""
-        if cell_props:
-            body += f"<style:table-cell-properties {' '.join(cell_props)}/>"
-        if para:
-            body += f"<style:paragraph-properties {' '.join(para)}/>"
-        if text:
-            body += f"<style:text-properties {' '.join(text)}/>"
+        body = style_body(st)
         self.xml.append(f"<style:style {attrs}>{body}</style:style>")
         return name
 
@@ -293,8 +335,10 @@ def build_ods(
     name: str, settings: dict[str, Any], sheets: list[SheetRows], defined: list[dict[str, Any]] | None = None
 ) -> bytes:
     styles = _Styles()
+    cond = _CondStyles()
     ctx = {
         "styles": styles,
+        "cond": cond,
         "decimal": settings.get("decimal", "."),
         "settings": settings,
         "sheets": {s.sheet.name for s in sheets},
@@ -320,7 +364,7 @@ def build_ods(
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(zipfile.ZipInfo("mimetype"), MIMETYPE, compress_type=zipfile.ZIP_STORED)  # primero y sin comprimir
         zf.writestr("content.xml", content)
-        zf.writestr("styles.xml", _styles_xml())
+        zf.writestr("styles.xml", _styles_xml("".join(cond.xml)))
         zf.writestr("meta.xml", _meta_xml(name))
         zf.writestr("settings.xml", _settings_xml(sheets))
         zf.writestr("META-INF/manifest.xml", _MANIFEST)
@@ -531,7 +575,11 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
         gap(cur, last + 1)
     if not special and last < 0:
         gap(0, 1)
-    out.append(f"{named}</table:table>")
+    cond: _CondStyles = ctx["cond"]
+    rules = condformat.load(getattr(s, "cond_formats", None))
+    dmy = bool(ctx["settings"].get("dmy", True))
+    formats = odf_condformats.write(rules, s.name, ctx["decimal"], dmy, ctx["sheets"], cond.name) if rules else ""
+    out.append(f"{named}{formats}</table:table>")
     return "".join(out)
 
 
@@ -590,13 +638,14 @@ def _row_cells(
     return "".join(out)
 
 
-def _styles_xml() -> str:
+def _styles_xml(extra: str = "") -> str:
+    """styles.xml: el estilo predeterminado, «Default» y `extra` (los estilos con nombre del formato condicional)."""
     return (
         f'<?xml version="1.0" encoding="UTF-8"?><office:document-styles {_NAMESPACES} office:version="1.3">'
         "<office:styles>"
         '<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="0.5in"/>'
         '<style:text-properties fo:font-family="Arial" fo:font-size="10pt"/></style:default-style>'
-        '<style:style style:name="Default" style:family="table-cell"/>'
+        f'<style:style style:name="Default" style:family="table-cell"/>{extra}'
         "</office:styles></office:document-styles>"
     )
 

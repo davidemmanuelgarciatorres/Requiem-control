@@ -123,9 +123,9 @@ def sample_book() -> bytes:
     dv = DataValidation(type="list", formula1='"Sí,No"')  # validación de datos: se importa (fase 4)
     ws.add_data_validation(dv)
     dv.add("F2")
+    ws.conditional_formatting.add("B2:B4", CellIsRule(operator="greaterThan", formula=["10"], font=Font(bold=True)))
     # Lo que REQUIEM todavía no importa: se cuenta en el informe.
     ws["A2"].comment = Comment("Revisar precio", "Ana")
-    ws.conditional_formatting.add("B2:B4", CellIsRule(operator="greaterThan", formula=["10"], font=Font(bold=True)))
     chart = BarChart()
     chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=4), titles_from_data=True)
     ws.add_chart(chart, "H2")
@@ -185,9 +185,11 @@ def test_import_xlsx_keeps_values_formulas_formats_and_layout(client):
     assert c[(5, 3)]["v"] == {"t": "e", "v": "#VALUE!"}  # =Precios_IVA*2: un rango donde va un valor, como Excel
 
     assert [(v["kind"], v["f1"], v["ranges"]) for v in ventas["validations"]] == [("list", "Sí, No", [[1, 5, 1, 5]])]
+    rules = [(r["type"], r["op"], r["f1"], r["ranges"], r["style"]) for r in ventas["cond_formats"]]
+    assert rules == [("cell", "gt", "10", [[1, 1, 3, 1]], {"b": True})]
     codes = {w["code"] for w in report["warnings"]}
-    assert {"charts", "comments", "conditional_formats", "defined_names", "unknown_functions"} <= codes
-    assert "validations" not in codes
+    assert {"charts", "comments", "defined_names", "unknown_functions"} <= codes
+    assert "validations" not in codes and "conditional_formats" not in codes
     assert warning(report, "unknown_functions")["items"] == ["FOOBAR"]
     assert warning(report, "fonts")["items"] == ["Aptos"]
     assert warning(report, "defined_names")["items"] == ["Oculto"]

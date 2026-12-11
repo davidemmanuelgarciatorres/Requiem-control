@@ -2,7 +2,8 @@
 
 Se conservan valores, fórmulas (traducidas al formato de Excel), el resultado de cada fórmula (para que las vistas
 previas que no calculan, como las del teléfono, lo muestren), formatos, combinadas, anchos y altos, filas y columnas
-ocultas, inmovilizado, color de pestaña y hojas ocultas. Excel y LibreOffice recalculan al abrir.
+ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro, la validación de datos y el formato condicional.
+Excel y LibreOffice recalculan al abrir.
 """
 
 import io
@@ -25,7 +26,7 @@ from openpyxl.xml.functions import Element, SubElement
 
 from app.sheets import filtering, page
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter, validations
+from app.sheets.files import autofilter, condformats, validations
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 
 DEFAULT_COL_PX = 100
@@ -157,6 +158,7 @@ def build_xlsx(
         if (state := filtering.load(s.auto_filter)) is not None:
             autofilter.write_xlsx(ws, book, state, settings)
         validations.write_xlsx(ws, s, settings, names)
+        condformats.write_xlsx(ws, s, settings, names)
     _defined_names(book, sheets, names, decimal, defined or [])
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")

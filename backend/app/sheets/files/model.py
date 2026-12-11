@@ -37,6 +37,8 @@ class SheetData:
     validations: list[dict[str, Any]] = field(default_factory=list)
     # ODS: celdas marcadas con cada regla (`table:content-validation-name`), hasta leer todas las definiciones.
     validation_marks: dict[str, list[list[int]]] = field(default_factory=dict)
+    # Formato condicional (app.sheets.files.condformats.Neutral): las reglas tal como vienen del archivo.
+    cond_formats: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

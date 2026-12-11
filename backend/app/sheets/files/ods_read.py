@@ -3,8 +3,9 @@
 El contenido se lee en streaming (fila por fila, liberando lo ya leído): un ODS puede declarar millones de filas o
 columnas repetidas vacías, que no se expanden. Se conservan valores, fechas, fórmulas (OpenFormula → REQUIEM),
 formatos (fuente, colores, relleno, alineación, ajuste, bordes, formatos numéricos), combinadas, anchos y altos,
-ocultas, inmovilizado (settings.xml), color de pestaña, hojas ocultas, el filtro automático (`odf_filter.py`) y la
-validación de datos (`odf_validations.py`). Las macros nunca se ejecutan.
+ocultas, inmovilizado (settings.xml), color de pestaña, hojas ocultas, el filtro automático (`odf_filter.py`), la
+validación de datos (`odf_validations.py`) y el formato condicional (`odf_condformats.py`). Las macros nunca se
+ejecutan.
 """
 
 import bisect
@@ -22,7 +23,8 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import odf_filter, odf_validations
+from app.sheets.files import odf_condformats, odf_filter, odf_validations
+from app.sheets.files.condformats import Neutral
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
 from app.sheets.files.odf_numfmt import Unsupported as UnsupportedFormat
@@ -115,9 +117,11 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
             reader.frozen = _frozen_panes(settings_xml)
             with zf.open("content.xml") as stream:
                 reader.read_content(stream)
-            for sheet in reader.sheets:
+            for i, sheet in enumerate(reader.sheets):
                 odf_filter.settle(sheet)
                 odf_validations.settle(sheet, reader.validation_defs, report)
+                if not reader.saw_extension:  # sin la extensión de LibreOffice: las condiciones de ODF 1.2
+                    sheet.cond_formats.extend(reader.map_rules.get(i, []))
     except ElementTree.ParseError as e:
         raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo ODS.") from e
     if not reader.sheets:
@@ -159,6 +163,14 @@ class _Reader:
         self.names: list[NameData] = []
         # Reglas de validación de datos por nombre (None: una que REQUIEM no puede leer).
         self.validation_defs: dict[str, dict[str, Any] | None] = {}
+        # Formato condicional: el nombre de cada estilo por su nombre visible (LibreOffice nombra así los de las
+        # reglas), el formato de cada estilo de las reglas, las condiciones de ODF 1.2 (`style:map`) de los estilos de
+        # celda y las reglas que salen de ellas por hoja (solo se usan si el libro no trae la extensión de LibreOffice).
+        self.display_names: dict[str, str] = {}
+        self.cond_cache: dict[str | None, dict[str, Any] | None] = {}
+        self.style_maps: dict[str, list[tuple[str, str, str]]] = {}
+        self.map_rules: dict[int, list[Neutral]] = {}
+        self.saw_extension = False
 
     # ---- estilos
 
@@ -168,6 +180,18 @@ class _Reader:
             name = el.get(q("style:name"))
             if tag == q("style:style") and name:
                 self.styles[name] = el
+                if display := el.get(q("style:display-name")):
+                    self.display_names[display] = name
+                maps = [
+                    (
+                        m.get(q("style:condition")) or "",
+                        m.get(q("style:apply-style-name")) or "",
+                        m.get(q("style:base-cell-address")) or "",
+                    )
+                    for m in el.findall(q("style:map"))
+                ]
+                if maps and el.get(q("style:family")) == "table-cell":
+                    self.style_maps[name] = maps
             elif tag.startswith(f"{{{_NS['number']}}}") and name:
                 self.number_styles[name] = el
             elif tag == q("style:default-style") and el.get(q("style:family")) == "table-cell":
@@ -289,6 +313,50 @@ class _Reader:
                     self.report.warn("number_formats", self.sheet.name if self.sheet else None, item=code[:40])
         return _valid(st)
 
+    def cond_style(self, name: str | None) -> dict[str, Any] | None:
+        """El formato que aplica una regla de formato condicional: lo que pone su estilo con nombre, sin lo que hereda
+        de «Default» (como en LibreOffice, el estilo se suma al de la celda). Un «no» explícito (sin negrita, sin
+        cursiva, sin tachado) también cuenta."""
+        if name not in self.cond_cache:
+            self.cond_cache[name] = self._cond_style(name)
+        return self.cond_cache[name]
+
+    def _cond_style(self, name: str | None) -> dict[str, Any] | None:
+        chain: list[ElementTree.Element] = []
+        el = self.styles.get(self.display_names.get(name or "", name or ""))
+        while el is not None and len(chain) < 10 and el.get(q("style:name")) != "Default":
+            chain.append(el)
+            el = self.styles.get(el.get(q("style:parent-style-name")) or "")
+        p: dict[str, str] = {}
+        for item in reversed(chain):
+            p.update(self._props(item))
+        st: dict[str, Any] = {}
+        if (weight := p.get(q("fo:font-weight"))) is not None:
+            st["b"] = weight == "bold" or (weight.isdigit() and int(weight) >= 600)
+        if (posture := p.get(q("fo:font-style"))) is not None:
+            st["i"] = posture in ("italic", "oblique")
+        if p.get(q("style:text-underline-style"), "none") != "none":
+            st["u"] = "double" if p.get(q("style:text-underline-type")) == "double" else "single"
+        if (strike := p.get(q("style:text-line-through-style"))) is not None:
+            st["s"] = strike != "none"
+        for key, attr in (("fc", "fo:color"), ("bg", "fo:background-color")):
+            value = p.get(q(attr))
+            if value and re.match(r"^#[0-9A-Fa-f]{6}$", value):
+                st[key] = value.upper()
+        all_sides = p.get(q("fo:border"))
+        for side, key in (("top", "bt"), ("bottom", "bb"), ("left", "bl"), ("right", "br")):
+            if border := _border(p.get(q(f"fo:border-{side}")) or all_sides):
+                st[key] = border
+        if ds := p.get("data-style"):
+            try:
+                code = excel_code(ds, self.number_styles)
+            except UnsupportedFormat:
+                code = None
+                self.report.warn("number_formats", self.sheet.name if self.sheet else None)
+            if code and code != "General" and len(code) <= 64:
+                st["nf"] = code
+        return st or None
+
     # ---- contenido
 
     def read_content(self, stream: Any) -> None:
@@ -314,6 +382,7 @@ class _Reader:
             if tag in (q("office:automatic-styles"), q("office:font-face-decls")):
                 self._collect(el)
                 self.cell_cache.clear()
+                self.cond_cache.clear()
                 el.clear()
             elif tag == q("table:table-column") and self.sheet is not None:
                 self._column(el, state, cols, col_starts)
@@ -344,7 +413,8 @@ class _Reader:
                 odf_filter.read_ranges(el, self.sheets, self.report)
                 el.clear()
             elif tag == q("calcext:conditional-formats") and self.sheet is not None:
-                self.report.warn("conditional_formats", self.sheet.name, len(list(el)))
+                self.saw_extension = True
+                self.sheet.cond_formats.extend(odf_condformats.read(el, self.sheet.name, self.cond_style, self.report))
                 el.clear()
             elif tag in (q("table:table-row-group"), q("table:table-column-group")):
                 depth_group -= 1
@@ -418,6 +488,45 @@ class _Reader:
         marks.append(box)
         state["vlast"][key] = box
 
+    def _map_mark(self, state: dict[str, Any], name: str, r0: int, c0: int, r1: int, c1: int) -> None:
+        """Celdas con el estilo `name`, que trae condiciones de ODF 1.2 (se juntan como las de `_mark`)."""
+        key = (name, c0, c1)
+        last = state["mlast"].get(key)
+        if last is not None and last[2] + 1 == r0:
+            last[2] = r1
+            return
+        marks = state["maps"].setdefault(name, [])
+        if len(marks) >= MAX_VALIDATION_MARKS:
+            state["mtoo_many"] = True
+            return
+        box = [r0, c0, r1, c1]
+        marks.append(box)
+        state["mlast"][key] = box
+
+    def _map_rules(self, state: dict[str, Any]) -> list[Neutral]:
+        """Las reglas de las condiciones de ODF 1.2 de la hoja: las celdas con las mismas condiciones (aunque su
+        estilo sea otro) forman una regla por condición, en el orden de las condiciones."""
+        sheet = self.sheet
+        assert sheet is not None
+        groups: dict[tuple[tuple[str, str, str], ...], list[list[int]]] = {}
+        for name, boxes in state["maps"].items():
+            groups.setdefault(tuple(self.style_maps[name]), []).extend(boxes)
+        out: list[Neutral] = []
+        for maps, boxes in groups.items():
+            for text, style, base in maps:
+                try:
+                    item = odf_condformats.map_condition(text)
+                    item["base"] = odf_validations.base_cell(base)
+                except (Unsupported, ValueError):
+                    self.report.warn("conditional_formats", sheet.name)
+                    continue
+                item["style"] = self.cond_style(style)
+                item.update(ranges=[list(b) for b in boxes], priority=len(out))
+                out.append(item)
+        if state.get("mtoo_many"):
+            self.report.warn("conditional_formats", sheet.name)
+        return out
+
     def _start_sheet(self, el: ElementTree.Element, state: dict[str, Any]) -> None:
         name = el.get(q("table:name")) or f"Hoja {len(self.sheets) + 1}"
         props = self._resolve(el.get(q("table:style-name")))
@@ -432,7 +541,19 @@ class _Reader:
         if el.get(q("table:print-ranges")):
             self.report.warn("print_settings", name)
         state.clear()
-        state.update(r=0, max_r=0, max_c=0, widths={}, hidden_cols=[], hidden_rows=[], filter_rows=[], col=0, vlast={})
+        state.update(
+            r=0,
+            max_r=0,
+            max_c=0,
+            widths={},
+            hidden_cols=[],
+            hidden_rows=[],
+            filter_rows=[],
+            col=0,
+            vlast={},
+            maps={},
+            mlast={},
+        )
 
     def _column(self, el: ElementTree.Element, state: dict[str, Any], cols: list[Any], starts: list[int]) -> None:
         repeat = int(el.get(q("table:number-columns-repeated")) or 1)
@@ -489,6 +610,10 @@ class _Reader:
             crep = int(cell.get(q("table:number-columns-repeated")) or 1)
             if c < MAX_COLS and (vname := cell.get(q("table:content-validation-name"))):
                 self._mark(state, vname, r0, c, r0 + repeat - 1, min(c + crep, MAX_COLS) - 1)
+            if c < MAX_COLS and self.style_maps:
+                sname = cell.get(q("table:style-name")) or self._column_style(c, cols, starts)
+                if sname in self.style_maps:
+                    self._map_mark(state, sname, r0, c, r0 + repeat - 1, min(c + crep, MAX_COLS) - 1)
             if cell.tag != q("table:table-cell") or c >= MAX_COLS:
                 c += crep
                 continue
@@ -581,6 +706,8 @@ class _Reader:
         hidden_end = max([0] + [b for _, b in [*sheet.hidden_rows, *sheet.filter_rows] if b < 1_000_000])
         sheet.row_count = min(MAX_ROWS, max(1000, max_r + 1, sheet.frozen_rows + 1, min(hidden_end + 1, MAX_ROWS)))
         sheet.col_count = min(MAX_COLS, max(26, max_c + 1, sheet.frozen_cols + 1))
+        if state["maps"]:
+            self.map_rules[len(self.sheets)] = self._map_rules(state)
         self.sheets.append(sheet)
         self.sheet = None
 

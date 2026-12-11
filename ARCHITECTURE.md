@@ -267,8 +267,15 @@ celdas calculadas. La validación de datos (`app/sheets/validation.py`) guarda l
 revisa lo que se escribe (`set_cells` con `check`), así que la interfaz no puede saltarse una regla, y las reglas se
 mueven con sus celdas como las fórmulas. En XLSX se leen del XML de cada hoja (openpyxl pierde el orden de los rangos
 y la extensión `x14`) y en ODS de `table:content-validations` (`app/sheets/files/validations.py`,
-`odf_validations.py`); toda regla importada pasa por la misma revisión que las del cuadro. Detalle, los 14
-motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+`odf_validations.py`); toda regla importada pasa por la misma revisión que las del cuadro. El formato condicional
+(`app/sheets/condformat.py`) guarda las reglas de cada hoja en `workbook_sheets.cond_formats`, en orden de prioridad,
+y comparte con la validación la geometría de rangos (`app/sheets/ranged.py`: ancla, mover con las celdas, juntar y
+recortar). El servidor calcula lo que se ve de cada bloque (`cond-formats/marks`: el formato que se suma, la barra y el
+icono), con los valores de todas las celdas de una regla guardados en memoria por revisión del libro; en XLSX las
+reglas se leen y escriben con sus formatos diferenciales y la extensión `x14` (`app/sheets/files/condformats.py`) y en
+ODS como LibreOffice (`calcext:conditional-formats`, o `style:map` de ODF 1.2 al leer; `odf_condformats.py`), y toda
+regla importada pasa por la misma revisión que las del cuadro. Detalle, los 14 motores y el registro de funciones:
+[SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.
