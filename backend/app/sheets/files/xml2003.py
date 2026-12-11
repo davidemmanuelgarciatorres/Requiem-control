@@ -187,6 +187,12 @@ def _style_xml(sid: str, st: dict[str, Any]) -> str:
         align.append('ss:WrapText="1"')
     if st.get("ind"):
         align.append(f'ss:Indent="{int(st["ind"])}"')
+    if st.get("vt"):
+        align.append('ss:VerticalText="1"')
+    elif st.get("rot"):
+        align.append(f'ss:Rotate="{int(st["rot"])}"')
+    if st.get("sh"):
+        align.append('ss:ShrinkToFit="1"')
     if align:
         parts.append(f"<Alignment {' '.join(align)}/>")
     borders = []
@@ -215,6 +221,8 @@ def _style_xml(sid: str, st: dict[str, Any]) -> str:
         font.append('ss:StrikeThrough="1"')
     if st.get("fc"):
         font.append(f'ss:Color="{st["fc"]}"')
+    if st.get("ts"):
+        font.append(f'ss:VerticalAlign="{"Superscript" if st["ts"] == "super" else "Subscript"}"')
     if font:
         parts.append(f"<Font {' '.join(font)}/>")
     if st.get("bg"):
@@ -474,8 +482,18 @@ def _style_props(st: ElementTree.Element, report: Report) -> dict[str, Any]:
             p["wr"] = True
         if (al.get(q("ss:Indent")) or "0").isdigit() and int(al.get(q("ss:Indent")) or 0):
             p["ind"] = min(int(al.get(q("ss:Indent")) or 0), 15)
-        if al.get(q("ss:Rotate")) not in (None, "0"):
+        try:
+            rotate = round(float(al.get(q("ss:Rotate")) or 0))
+        except ValueError:
+            rotate = 0
+        if al.get(q("ss:VerticalText")) == "1":
+            p["vt"] = True
+        elif -90 <= rotate <= 90 and rotate:
+            p["rot"] = rotate
+        elif rotate:
             report.warn("rotation")
+        if al.get(q("ss:ShrinkToFit")) == "1":
+            p["sh"] = True
     font = st.find(q("ss:Font"))
     if font is not None:
         family = font.get(q("ss:FontName"))
@@ -505,6 +523,9 @@ def _style_props(st: ElementTree.Element, report: Report) -> dict[str, Any]:
         color = font.get(q("ss:Color"))
         if color and _HEX.match(color) and color.upper() != "#000000":
             p["fc"] = color.upper()
+        position = (font.get(q("ss:VerticalAlign")) or "").lower()
+        if position in ("superscript", "subscript"):
+            p["ts"] = "super" if position == "superscript" else "sub"
     interior = st.find(q("ss:Interior"))
     if interior is not None:
         color = interior.get(q("ss:Color"))

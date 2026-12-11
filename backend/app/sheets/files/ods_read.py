@@ -70,6 +70,29 @@ def q(name: str) -> str:
     return f"{{{_NS[prefix]}}}{local}"
 
 
+def _angle(value: str | None) -> float | None:
+    """Un ángulo de ODF («45», «45deg», «0.785rad», «50grad») en grados entre 0 y 360, en sentido antihorario."""
+    m = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*(deg|rad|grad)?\s*", value or "")
+    if not m:
+        return None
+    degrees = float(m.group(1)) * {"deg": 1.0, "rad": 180 / math.pi, "grad": 0.9}[m.group(2) or "deg"]
+    return degrees % 360 or None
+
+
+def _text_position(value: str | None) -> str | None:
+    """«super 58%», «sub 58%» o un desplazamiento con signo («33% 58%», «-33% 58%»): superíndice o subíndice."""
+    first = (value or "").split()[:1]
+    if not first:
+        return None
+    if first[0] in ("super", "sub"):
+        return first[0]
+    try:
+        shift = float(first[0].rstrip("%"))
+    except ValueError:
+        return None
+    return "super" if shift > 0 else "sub" if shift < 0 else None
+
+
 def _px_length(value: str | None) -> float | None:
     m = _LENGTH.match(value or "")
     return float(m.group(1)) * _UNITS[m.group(2)] if m else None
@@ -291,10 +314,18 @@ class _Reader:
             st["wr"] = True
         if (margin := _px_length(p.get(q("fo:margin-left")))) and margin >= 6:
             st["ind"] = min(15, max(1, round(margin / 12)))
-        if p.get(q("style:rotation-angle"), "0") not in ("0", "0deg", "360"):
+        angle = _angle(p.get(q("style:rotation-angle")))
+        if angle is not None and 90 < angle < 270:
             self.report.warn("rotation", self.sheet.name if self.sheet else None)
+        elif angle is not None and (rot := round(angle if angle <= 90 else angle - 360)):
+            st["rot"] = rot
+        if p.get(q("style:direction")) == "ttb":
+            st["vt"] = True
+            st.pop("rot", None)
         if p.get(q("style:shrink-to-fit")) == "true":
-            self.report.warn("shrink", self.sheet.name if self.sheet else None)
+            st["sh"] = True
+        if ts := _text_position(p.get(q("style:text-position"))):
+            st["ts"] = ts
         all_sides = p.get(q("fo:border"))
         for side, key in (("top", "bt"), ("bottom", "bb"), ("left", "bl"), ("right", "br")):
             border = _border(p.get(q(f"fo:border-{side}")) or all_sides)

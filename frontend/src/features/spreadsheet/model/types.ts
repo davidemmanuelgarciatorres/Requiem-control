@@ -14,6 +14,9 @@ export type CellStyle = {
   b?: boolean; i?: boolean; u?: 'single' | 'double'; s?: boolean; ff?: string; fs?: number; fc?: string; bg?: string;
   ha?: 'left' | 'center' | 'right' | 'justify'; va?: 'top' | 'middle' | 'bottom'; wr?: boolean; ind?: number; nf?: string;
   bt?: BorderSide; bb?: BorderSide; bl?: BorderSide; br?: BorderSide;
+  /** Subíndice o superíndice (toda la celda) · texto girado en grados (-90 a 90, positivo hacia arriba, como Excel) ·
+   *  texto vertical (letras una debajo de otra) · reducir hasta ajustar. */
+  ts?: 'sub' | 'super'; rot?: number; vt?: boolean; sh?: boolean;
 };
 export type StylePatch = { [K in keyof CellStyle]?: CellStyle[K] | null };
 

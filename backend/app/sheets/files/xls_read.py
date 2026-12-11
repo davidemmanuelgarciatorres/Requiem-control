@@ -16,7 +16,7 @@ from app.sheets.files.model import BookData, NameData, Report, SheetData, ranges
 from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, _overlaps, _px, _valid, input_for
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
 from app.sheets.refs import MAX_COLS, MAX_ROWS, col_letters
-from app.sheets.styles import FONTS
+from app.sheets.styles import FONTS, from_excel_rotation
 
 DEFAULT_COL_PX = 100
 DEFAULT_ROW_PX = 24
@@ -90,6 +90,8 @@ class _Reader:
                 st["u"] = "double"
             if font.struck_out:
                 st["s"] = True
+            if font.escapement in (1, 2):  # 1 superíndice, 2 subíndice
+                st["ts"] = "super" if font.escapement == 1 else "sub"
             if font.name and font.name != self.base_name:
                 match = next((f for f in FONTS if f.lower() == font.name.lower()), None)
                 if match:
@@ -114,8 +116,9 @@ class _Reader:
             st["wr"] = True
         if al.indent_level:
             st["ind"] = min(int(al.indent_level), 15)
-        if al.rotation:
-            self.report.warn("rotation", self.sheet_name)
+        st.update(from_excel_rotation(al.rotation))  # el mismo número que en XLSX
+        if al.shrink_to_fit:
+            st["sh"] = True
         b = xf.border
         for key, line, color_index in (
             ("bt", b.top_line_style, b.top_colour_index),

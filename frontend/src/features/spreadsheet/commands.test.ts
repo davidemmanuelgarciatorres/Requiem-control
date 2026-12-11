@@ -51,6 +51,18 @@ describe('spreadsheet commands', () => {
     expect(Object.keys(handlers).sort()).toEqual([...AVAILABLE_COMMANDS].sort());
   });
 
+  it('subíndice, superíndice y «Reducir hasta ajustar» se ponen y se quitan; Orientación abre su diálogo', () => {
+    const { ctx } = spyContext();
+    ctx.activeStyle = { ts: 'sub', sh: true };
+    const h = availableHandlers(ctx);
+    h.subscript!();
+    h.superscript!();
+    h.shrink!();
+    h.orientation!();
+    expect((ctx.style as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([{ ts: null }, { ts: 'super' }, { sh: null }]);
+    expect((ctx.dialog as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['orientation']);
+  });
+
   it('Buscar y Reemplazar abren el mismo panel en su modo', () => {
     const { ctx } = spyContext();
     const h = availableHandlers(ctx);

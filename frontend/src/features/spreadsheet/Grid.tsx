@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, Funnel } from 'lucide-react';
+import { cellText } from './CellText';
 import { CfIcon } from './CondIcons';
 import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
@@ -9,6 +10,7 @@ import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
 import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
+import { turnedAlign } from './measure';
 
 export type Pos = { r: number; c: number };
 export type Selection = { active: Pos; anchor: Pos; focus: Pos };
@@ -68,8 +70,9 @@ type Props = {
 
 const BORDER_W: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double' };
 
-function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean): CSSProperties {
-  const ha = s?.ha ?? (isNumber ? 'right' : isCenter ? 'center' : 'left');
+function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean, turned = false): CSSProperties {
+  // El texto girado o vertical con alineación «General» va a la izquierda o a la derecha según el ángulo (como Excel).
+  const ha = s?.ha ?? (turned ? turnedAlign(s) : undefined) ?? (isNumber ? 'right' : isCenter ? 'center' : 'left');
   const css: CSSProperties = {
     justifyContent: ha === 'right' ? 'flex-end' : ha === 'center' ? 'center' : 'flex-start',
     textAlign: ha === 'justify' ? 'justify' : ha,
@@ -269,8 +272,11 @@ export function Grid(p: Props) {
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
     const f = p.filter;
     const filterHead = !!f && r === f.rect.r0 && c >= f.rect.c0 && c <= f.rect.c1;
+    // Girado, vertical o reducido hasta ajustar: no invade las celdas vecinas (en «Mostrar fórmulas» se ve normal).
+    const layout = asFormula ? null : st;
+    const turned = !!(layout?.rot || layout?.vt);
     let spill = 0;
-    if (text && !filterHead && !icon && !bar && !st?.wr && !isNumber && !merge && (st?.ha ?? 'left') === 'left') {
+    if (text && !filterHead && !icon && !bar && !st?.wr && !turned && !layout?.sh && !isNumber && !merge && (st?.ha ?? 'left') === 'left') {
       for (let cc = c + 1; cc <= Math.min(sheet.col_count - 1, c + 12); cc++) {
         const n = p.getCell(r, cc);
         if (n?.i || merges.covered.has(key(r, cc)) || merges.anchors.has(key(r, cc))) break;
@@ -279,7 +285,7 @@ export function Grid(p: Props) {
     }
     const style: CSSProperties = {
       left: cols.start(c) - ox, top: rows.start(r) - oy, width, height,
-      ...cellCss(st, isNumber, isCenter),
+      ...cellCss(st, isNumber, isCenter, turned),
       ...(spill ? { overflow: 'visible', zIndex: 1 } : null),
     };
     return (
@@ -288,7 +294,11 @@ export function Grid(p: Props) {
         style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
         {bar && <DataBar bar={bar} />}
         {icon && <CfIcon className="rc-cell__icon" set={icon.set} i={icon.i} />}
-        {text && <span className="rc-cell__text" style={spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined}>{text}</span>}
+        {text && cellText(text, layout, {
+          className: 'rc-cell__text', zoom,
+          room: { w: width - (icon ? 20 * zoom : st?.ind ? (4 + st.ind * 12) * zoom : 4) - (filterHead ? 22 * zoom : 4) - 1, h: height - 4 },
+          style: spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined,
+        })}
         {filterHead && filterButton(c)}
       </div>
     );

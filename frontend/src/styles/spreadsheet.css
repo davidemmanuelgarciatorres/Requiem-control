@@ -179,6 +179,11 @@
 }
 .no-gridlines .rc-cell { border-right-color: transparent; border-bottom-color: transparent; }
 .rc-cell__text { position: relative; overflow: hidden; text-overflow: clip; min-width: 0; }
+/* Texto girado: la caja que ocupa ya girado se alinea en la celda y el texto va en su centro. Vertical: letras una
+   debajo de otra. Los dos se recortan en el borde de la celda, no en su propia caja. */
+.rc-cell__text--turned, .rc-cell__text--stacked { flex: none; overflow: visible; }
+.rc-cell__text--stacked { writing-mode: vertical-rl; text-orientation: upright; white-space: pre; }
+.rc-turned { position: absolute; left: 50%; top: 50%; white-space: pre; }
 /* Formato condicional: la barra de datos va detrás del valor y el icono a la izquierda (como en Excel). */
 .rc-cell__bar { position: absolute; top: 2px; bottom: 2px; box-sizing: border-box; border: 1px solid transparent; border-radius: 1px; pointer-events: none; }
 .rc-cell__axis { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(244, 246, 250, 0.55); pointer-events: none; }
@@ -337,6 +342,8 @@
 .rc-print-body { position: absolute; overflow: hidden; }
 .rc-print-table { border-collapse: collapse; table-layout: fixed; transform-origin: top left; color: #000; }
 .rc-print-table td { padding: 0 4px; line-height: 1.25; box-sizing: border-box; }
+.rc-print-text--turned { display: inline-block; position: relative; vertical-align: bottom; }
+.rc-print-text--stacked { display: inline-block; writing-mode: vertical-rl; text-orientation: upright; white-space: pre; vertical-align: bottom; }
 .rc-print-table.has-grid td { border: 1px solid #c8c8c8; }
 .rc-print-table th { padding: 0 2px; background: #f2f2f2; border: 1px solid #c8c8c8; font-weight: 400; font-size: 8pt; color: #333; text-align: center; }
 .rc-print-root { display: none; }
@@ -397,6 +404,14 @@
 .rc-sheet-sort__color .rc-input { flex: 1; min-width: 0; }
 .rc-sheet-sort__swatch { flex: none; width: 20px; height: 20px; border-radius: 5px; border: 1px solid var(--rc-glass-border); }
 .rc-sheet-sort__lists { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+/* Orientación del texto: las opciones y, al lado, una celda de muestra (debajo en pantallas angostas). */
+.rc-sheet-orient { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.rc-sheet-orient > fieldset { flex: 1 1 220px; }
+.rc-sheet-orient__preview { margin: 0; display: grid; gap: 4px; justify-items: center; }
+.rc-sheet-orient__cell {
+  position: relative; display: flex; align-items: center; box-sizing: border-box; width: 140px; height: 108px; padding: 4px; overflow: hidden;
+  border: 1px solid var(--rc-glass-border-strong); border-radius: 4px; background: var(--rc-sheet-bg); color: var(--rc-text); font-size: var(--rc-sheet-cell-fs); line-height: 1.25;
+}
 .rc-sheet-sort__options > summary { cursor: pointer; font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); font-weight: 500; }
 .rc-sheet-sort__options[open] > summary { margin-bottom: var(--rc-space-3); }
 

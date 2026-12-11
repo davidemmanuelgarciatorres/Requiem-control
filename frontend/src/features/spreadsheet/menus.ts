@@ -107,7 +107,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
 export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter', 'validation', 'dropdown', 'circleInvalid', 'clearCircles',
-  'conditionalFormat', 'insertCells', 'deleteCells',
+  'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

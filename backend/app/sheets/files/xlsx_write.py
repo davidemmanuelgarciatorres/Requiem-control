@@ -28,6 +28,7 @@ from app.sheets import filtering, page
 from app.sheets.calc.lexer import is_formula
 from app.sheets.files import autofilter, condformats, validations
 from app.sheets.files.formulas import excel_sheet_names, to_excel
+from app.sheets.styles import excel_rotation
 
 DEFAULT_COL_PX = 100
 DEFAULT_ROW_PX = 24
@@ -261,7 +262,7 @@ def _apply_style(cell: XCell, style: dict[str, Any], cache: dict[str, dict[str, 
 
 def _style_parts(st: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    font_keys = ("b", "i", "u", "s", "ff", "fs", "fc")
+    font_keys = ("b", "i", "u", "s", "ff", "fs", "fc", "ts")
     if any(k in st for k in font_keys):
         out["font"] = Font(
             name=st.get("ff") or _BASE_FONT[0],
@@ -271,15 +272,18 @@ def _style_parts(st: dict[str, Any]) -> dict[str, Any]:
             underline=st.get("u"),
             strike=bool(st.get("s")),
             color=st["fc"][1:].upper() if st.get("fc") else None,
+            vertAlign="superscript" if st.get("ts") == "super" else "subscript" if st.get("ts") == "sub" else None,
         )
     if st.get("bg"):
         out["fill"] = PatternFill("solid", fgColor=st["bg"][1:].upper())
-    if any(k in st for k in ("ha", "va", "wr", "ind")):
+    if any(k in st for k in ("ha", "va", "wr", "ind", "rot", "vt", "sh")):
         out["alignment"] = Alignment(
             horizontal=st.get("ha"),
             vertical=_VA.get(st.get("va") or "bottom"),
             wrap_text=bool(st.get("wr")) or None,
             indent=st.get("ind") or 0,
+            text_rotation=excel_rotation(st),
+            shrink_to_fit=bool(st.get("sh")) or None,
         )
     sides = {}
     for key, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):

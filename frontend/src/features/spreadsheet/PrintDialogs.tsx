@@ -5,8 +5,10 @@ import { ApiError } from '../../lib/api';
 import { formatDate, interpolate } from '../../lib/format';
 import { errorMessage } from '../auth/errors';
 import { sheetsApi } from './api';
+import { cellText } from './CellText';
 import { Modal } from './Chrome';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from './layout';
+import { turnedAlign } from './measure';
 import { colLetters, parseRange, rectLabel } from './model/a1';
 import { formatValue } from './model/numfmt';
 import {
@@ -22,10 +24,10 @@ const HEADING_H = 18;
 /** Formato de una celda impresa (hoja clara: texto negro sobre blanco, como en Excel). */
 function tdCss(s: CellStyle | null, v: CellValue | null, overflow: boolean): CSSProperties {
   const css: CSSProperties = {
-    textAlign: s?.ha ?? (v?.t === 'n' ? 'right' : v?.t === 'b' || v?.t === 'e' ? 'center' : 'left'),
+    textAlign: s?.ha ?? turnedAlign(s) ?? (v?.t === 'n' ? 'right' : v?.t === 'b' || v?.t === 'e' ? 'center' : 'left'),
     verticalAlign: s?.va === 'top' ? 'top' : s?.va === 'middle' ? 'middle' : 'bottom',
     whiteSpace: s?.wr ? 'pre-wrap' : 'pre',
-    overflow: overflow && !s?.wr ? 'visible' : 'hidden',
+    overflow: overflow && !s?.wr && !s?.rot && !s?.vt && !s?.sh ? 'visible' : 'hidden',
   };
   if (!s) return css;
   if (s.b) css.fontWeight = 700;
@@ -110,7 +112,7 @@ function PrintPage({ job, index, labels }: { job: PrintJob; index: number; label
                 <th />{cols.map((c) => <th key={c}>{colLetters(c)}</th>)}
               </tr>
             )}
-            {rows.map((r) => (
+            {rows.map((r, ri) => (
               <tr key={r} style={{ height: height(r) }}>
                 {setup.headings && <th>{r + 1}</th>}
                 {cols.map((c, i) => {
@@ -121,10 +123,12 @@ function PrintPage({ job, index, labels }: { job: PrintJob; index: number; label
                   const next = cols[i + 1];
                   const free = next === undefined || !job.getCell(r, next)?.v;
                   const text = cell?.v ? formatValue(cell.v, cell.s?.nf, job.settings) : '';
+                  const tdW = cols.slice(i, i + (span?.cs ?? 1)).reduce((a, x) => a + width(x), 0);
+                  const tdH = rows.slice(ri, ri + (span?.rs ?? 1)).reduce((a, x) => a + height(x), 0);
                   return (
                     <td key={c} rowSpan={span && span.rs > 1 ? span.rs : undefined} colSpan={span && span.cs > 1 ? span.cs : undefined}
                       style={tdCss(cell?.s ?? null, cell?.v ?? null, free && inRange(c, page.cols))}>
-                      {text}
+                      {text && cellText(text, cell?.s, { className: 'rc-print-text', zoom: 1, room: { w: tdW - 9 - (cell?.s?.ind ?? 0) * 12, h: tdH - 2 } })}
                     </td>
                   );
                 })}

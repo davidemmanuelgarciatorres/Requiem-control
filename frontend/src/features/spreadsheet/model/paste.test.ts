@@ -44,6 +44,10 @@ describe('copy and paste helpers', () => {
   it('merges styles like the server (null or false removes)', () => {
     expect(mergeStyle({ b: true, fc: '#FFFFFF' }, { b: false, fc: null, i: true })).toEqual({ i: true });
     expect(mergeStyle(null, { b: null })).toBeNull();
+    // Girado y vertical son una sola propiedad (gana lo que se pidió); 0 grados es «sin girar».
+    expect(mergeStyle({ vt: true, b: true }, { rot: 45 })).toEqual({ rot: 45, b: true });
+    expect(mergeStyle({ rot: 45 }, { vt: true })).toEqual({ vt: true });
+    expect(mergeStyle({ rot: 45, ts: 'sub' }, { rot: 0 })).toEqual({ ts: 'sub' });
   });
 
   it('places internal pastes like Excel (repeat only exact multiples)', () => {

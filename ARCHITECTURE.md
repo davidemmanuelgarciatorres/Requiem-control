@@ -278,8 +278,12 @@ regla importada pasa por la misma revisión que las del cuadro. Insertar y elimi
 (`insert_cells` / `delete_cells`) reutiliza el motor de insertar y eliminar filas y columnas (`_dims` en
 `app/sheets/ops.py`) limitado a una franja de columnas (o filas): el SQL mueve solo esa franja, y el ajuste de
 fórmulas y nombres (`rw.insert`/`rw.delete`) y de reglas (`ranged.shift`) recibe la misma franja, así que todo lo que
-sigue a las celdas lo hace con una sola implementación. Detalle, los 14 motores y el registro de funciones:
-[SPREADSHEET.md](SPREADSHEET.md).
+sigue a las celdas lo hace con una sola implementación. El subíndice y el superíndice, el texto girado o vertical y
+«Reducir hasta ajustar» son claves del formato de la celda (`ts`, `rot`, `vt`, `sh` en `app/sheets/styles.py`, con
+girado y vertical como una sola propiedad, igual que el `textRotation` de Excel); cada lector y escritor de archivos
+las traduce, y en el navegador las dibujan `CellText.tsx` y `measure.ts`, que comparten la cuadrícula y la impresión
+(la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Detalle, los 14
+motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

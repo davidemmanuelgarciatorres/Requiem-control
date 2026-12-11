@@ -22,7 +22,7 @@ export type CommandContext = {
   go: (path: string) => void;
   newWindow: () => void;
   ask: (label: string, initial: string, onOk: (value: string) => void) => void;
-  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'importInto' | 'export' | 'names' | 'defineName' | 'print') => void;
+  dialog: (kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'import' | 'importInto' | 'export' | 'names' | 'defineName' | 'print' | 'orientation') => void;
   /** Diseño de página → Configurar página, abierto en una sección. */
   pageSetup: (section: 'page' | 'margins' | 'headerFooter' | 'sheet') => void;
   /** Vista normal o con los saltos de página dibujados en la hoja. */
@@ -131,7 +131,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
   const newRows = rect.r0 === 0 && rect.r1 >= sheet.row_count - 1 ? 1 : rows;
   const newCols = rect.c0 === 0 && rect.c1 >= sheet.col_count - 1 ? 1 : cols;
   const send = (...ops: Op[]) => void ctx.send(ops);
-  const toggle = (k: 'b' | 'i' | 's' | 'wr') => ctx.style({ [k]: st?.[k] ? null : true });
+  const toggle = (k: 'b' | 'i' | 's' | 'wr' | 'sh') => ctx.style({ [k]: st?.[k] ? null : true });
   return {
     // Archivo
     new: () => ctx.workbook.create(),
@@ -203,6 +203,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     underline: () => ctx.style({ u: st?.u === 'single' ? null : 'single' }),
     doubleUnderline: () => ctx.style({ u: st?.u === 'double' ? null : 'double' }),
     strike: () => toggle('s'),
+    subscript: () => ctx.style({ ts: st?.ts === 'sub' ? null : 'sub' }),
+    superscript: () => ctx.style({ ts: st?.ts === 'super' ? null : 'super' }),
     alignLeft: () => ctx.style({ ha: 'left' }),
     alignCenter: () => ctx.style({ ha: 'center' }),
     alignRight: () => ctx.style({ ha: 'right' }),
@@ -210,6 +212,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     alignMiddle: () => ctx.style({ va: 'middle' }),
     alignBottom: () => ctx.style({ va: null }),
     wrap: () => toggle('wr'),
+    orientation: () => ctx.dialog('orientation'),
+    shrink: () => toggle('sh'),
     indentMore: () => ctx.style({ ind: Math.min(15, (st?.ind ?? 0) + 1) }),
     indentLess: () => ctx.style({ ind: (st?.ind ?? 0) > 1 ? (st?.ind ?? 1) - 1 : null }),
     merge: () => send({ type: 'merge', sheet: s, range: toList(rect) }),

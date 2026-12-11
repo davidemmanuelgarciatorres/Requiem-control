@@ -40,7 +40,7 @@ from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
 from app.sheets.refs import MAX_COLS, MAX_ROWS, a1, col_index
-from app.sheets.styles import FONTS, StylePatch, validate_style
+from app.sheets.styles import FONTS, StylePatch, from_excel_rotation, validate_style
 
 MAX_ZIP_ENTRIES = 5000
 MAX_COMPRESSION_RATIO = 200
@@ -405,6 +405,8 @@ class _Reader:
             st["u"] = "double"
         if f.strike:
             st["s"] = True
+        if f.vertAlign in ("superscript", "subscript"):
+            st["ts"] = "super" if f.vertAlign == "superscript" else "sub"
         if f.name and f.name != self.base_name:
             if f.name in FONTS:
                 st["ff"] = f.name
@@ -438,10 +440,9 @@ class _Reader:
             st["wr"] = True
         if al.indent:
             st["ind"] = min(15, int(al.indent))
-        if al.text_rotation:
-            self.report.warn("rotation", self.sheet_name)
+        st.update(from_excel_rotation(al.text_rotation))
         if al.shrink_to_fit:
-            self.report.warn("shrink", self.sheet_name)
+            st["sh"] = True
         if nf := self.number_format(cell):
             st["nf"] = nf
         b = cell.border

@@ -59,11 +59,26 @@ def _css(style: dict[str, Any] | None, value: dict[str, Any] | None) -> str:
         out.append("white-space:pre-wrap")
     if st.get("ind"):
         out.append(f"padding-left:{4 + int(st['ind']) * 12}px")
+    if st.get("vt"):
+        out.append("writing-mode:vertical-rl;text-orientation:upright")
     for key, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
         b = st.get(key)
         if isinstance(b, dict):
             out.append(f"border-{side}:{_BORDER.get(str(b.get('s')), '1px solid')} {b.get('c', '#000000')}")
     return ";".join(out)
+
+
+def _inner(html: str, style: dict[str, Any] | None) -> str:
+    """El texto de la celda con subíndice o superíndice y girado (el texto vertical va en el estilo de la celda)."""
+    st = style or {}
+    if not html:
+        return html
+    if st.get("ts") in ("sub", "super"):
+        tag = "sup" if st["ts"] == "super" else "sub"
+        html = f"<{tag}>{html}</{tag}>"
+    if st.get("rot") and not st.get("vt"):
+        html = f'<span style="display:inline-block;transform:rotate({-int(st["rot"])}deg)">{html}</span>'
+    return html
 
 
 def build_html(book: str, sheet: WorkbookSheet, table: SheetTable, settings: dict[str, Any]) -> bytes:
@@ -117,7 +132,7 @@ def build_html(book: str, sheet: WorkbookSheet, table: SheetTable, settings: dic
             css = _css(style, value)
             attrs += f' style="{escape(css)}"' if css else ""
             text = display(value, (style or {}).get("nf"), settings) if raw is not None else ""
-            cells.append(f"<td{attrs}>{escape(text).replace(chr(10), '<br>')}</td>")
+            cells.append(f"<td{attrs}>{_inner(escape(text).replace(chr(10), '<br>'), style)}</td>")
         height = int(heights.get(str(r), DEFAULT_ROW_PX))
         out.append(f'<tr style="height:{height}px">' + "".join(cells) + "</tr>")
     out.append("</table>\n</body>\n</html>\n")

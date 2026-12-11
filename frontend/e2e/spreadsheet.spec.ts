@@ -1151,6 +1151,102 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('text layout: superscript and subscript, orientation dialog, vertical text and shrink to fit; undo and reload', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'm2');
+    await typeIn(page, 'B1', 'Ventas del trimestre');
+    await typeIn(page, 'C1', 'Total');
+    await typeIn(page, 'D1', 'Un texto bastante largo que no cabe');
+    const homeMenu = async (item: string) => {
+      await menu(page, 'Inicio').click();
+      await page.getByRole('menuitem', { name: item, exact: true }).click();
+    };
+    // Fila 1 más alta, como se suele hacer con encabezados girados.
+    await goTo(page, 'A1');
+    await homeMenu('Alto de fila…');
+    await page.getByRole('dialog', { name: 'Alto de fila en píxeles (4 a 800)' }).getByRole('textbox').fill('110');
+    await page.getByRole('button', { name: 'Aplicar' }).click();
+
+    // Superíndice y subíndice: para toda la celda (como «Formato de celdas › Fuente» de Excel); uno quita al otro.
+    await goTo(page, 'A1');
+    await homeMenu('Superíndice');
+    await expect(cell(page, 'A1').locator('sup')).toHaveText('m2');
+    await homeMenu('Subíndice');
+    await expect(cell(page, 'A1').locator('sub')).toHaveText('m2');
+    await expect(cell(page, 'A1').locator('sup')).toHaveCount(0);
+
+    // Orientación: ángulo ascendente, con vista previa.
+    await goTo(page, 'B1');
+    await homeMenu('Orientación del texto');
+    const dialog = page.getByRole('dialog', { name: 'Orientación del texto' });
+    await expect(dialog.getByRole('radio', { name: 'Horizontal (sin girar)' })).toBeChecked();
+    await dialog.getByRole('radio', { name: 'Ángulo ascendente (45°)' }).check();
+    await expect(dialog.locator('.rc-turned')).toHaveText('Texto');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    const b1 = cell(page, 'B1').locator('.rc-turned');
+    await expect(b1).toHaveText('Ventas del trimestre');
+    await expect(b1).toHaveCSS('transform', /^matrix\(0\.7071\d*, -0\.7071/); // 45° hacia arriba
+    // Con alineación «General», el texto que sube empieza abajo a la izquierda (como Excel); el que baja, a la derecha.
+    const gap = (ref: string) => cell(page, ref).evaluate((el) => {
+      const c = el.getBoundingClientRect();
+      const t = el.querySelector('.rc-cell__text')!.getBoundingClientRect();
+      return { left: t.left - c.left, right: c.right - t.right, bottom: c.bottom - t.bottom };
+    });
+    expect((await gap('B1')).left).toBeLessThan(8);
+    expect((await gap('B1')).bottom).toBeLessThan(8);
+
+    // Otro ángulo: fuera de -90…90 no se acepta; -30 baja hacia la derecha.
+    await goTo(page, 'C1');
+    await homeMenu('Orientación del texto');
+    const degrees = dialog.getByLabel('Grados (−90 a 90)');
+    await degrees.fill('120');
+    await expect(dialog.getByRole('alert')).toHaveText('Escribe un número entero entre −90 y 90.');
+    await expect(dialog.getByRole('button', { name: 'Aceptar' })).toBeDisabled();
+    await degrees.fill('-30');
+    await expect(dialog.getByRole('radio', { name: 'Otro ángulo' })).toBeChecked();
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(cell(page, 'C1').locator('.rc-turned')).toHaveCSS('transform', /^matrix\(0\.866\d*, 0\.5, -0\.5/);
+    expect((await gap('C1')).right).toBeLessThan(8);
+
+    // Texto vertical en lugar del giro (son una sola propiedad).
+    await homeMenu('Orientación del texto');
+    await expect(degrees).toHaveValue('-30');
+    await dialog.getByRole('radio', { name: 'Texto vertical' }).check();
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(cell(page, 'C1').locator('.rc-cell__text--stacked')).toHaveCSS('writing-mode', 'vertical-rl');
+    await expect(cell(page, 'C1').locator('.rc-turned')).toHaveCount(0);
+
+    // Reducir hasta ajustar: la letra se achica hasta que el texto cabe en la celda (y ya no invade la siguiente).
+    await goTo(page, 'D1');
+    const d1 = cell(page, 'D1').locator('.rc-cell__text');
+    const before = await d1.evaluate((el) => el.getBoundingClientRect().width);
+    await homeMenu('Reducir hasta ajustar');
+    await expect.poll(() => d1.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(12);
+    const [textW, cellW] = await d1.evaluate((el) => [el.getBoundingClientRect().width, el.parentElement!.getBoundingClientRect().width]);
+    expect(textW).toBeLessThan(before);
+    expect(textW).toBeLessThanOrEqual(cellW);
+
+    // Deshacer quita lo último; todo lo demás queda guardado al recargar.
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect.poll(() => d1.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(13);
+    await page.getByRole('button', { name: 'Rehacer' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A1').locator('sub')).toHaveText('m2');
+    await expect(cell(page, 'B1').locator('.rc-turned')).toHaveCSS('transform', /^matrix\(0\.7071\d*, -0\.7071/);
+    await expect(cell(page, 'C1').locator('.rc-cell__text--stacked')).toHaveText('Total');
+    await expect.poll(() => cell(page, 'D1').locator('.rc-cell__text').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(12);
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

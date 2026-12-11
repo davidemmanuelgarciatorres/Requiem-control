@@ -3,12 +3,14 @@
 Claves (cortas porque se guardan en cada celda con formato):
 b negrita · i cursiva · u subrayado (single|double) · s tachado · ff fuente · fs tamaño · fc color de texto ·
 bg relleno · ha alineación horizontal · va alineación vertical · wr ajustar texto · ind sangría ·
-nf formato numérico (códigos de Excel: "#,##0.00", "0%", "dd/mm/yyyy"…) · bt/bb/bl/br bordes por lado.
+nf formato numérico (códigos de Excel: "#,##0.00", "0%", "dd/mm/yyyy"…) · bt/bb/bl/br bordes por lado ·
+ts subíndice o superíndice (sub|super) · rot texto girado (grados de -90 a 90; positivo = hacia arriba, como Excel) ·
+vt texto vertical (letras una debajo de otra) · sh reducir hasta ajustar.
 """
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 FONTS = ("Inter", "Arial", "Calibri", "Verdana", "Georgia", "Times New Roman", "Courier New", "Roboto Mono")
 Color = str
@@ -42,6 +44,15 @@ class StylePatch(BaseModel):
     bb: Border | None = None
     bl: Border | None = None
     br: Border | None = None
+    ts: Literal["sub", "super"] | None = None
+    rot: int | None = Field(default=None, ge=-90, le=90)
+    vt: bool | None = None
+    sh: bool | None = None
+
+    @field_validator("rot")
+    @classmethod
+    def _no_rotation(cls, v: int | None) -> int | None:
+        return v or None  # 0 grados = sin girar (lo predeterminado)
 
 
 def _plain(value: Any) -> Any:
@@ -57,6 +68,8 @@ def merge_style(old: dict[str, Any] | None, patch: StylePatch) -> dict[str, Any]
             out.pop(key, None)
         else:
             out[key] = value
+    if "rot" in out and "vt" in out:  # girado o vertical: en Excel es una sola propiedad; gana lo que se pidió
+        out.pop("rot" if "vt" in patch.model_fields_set else "vt")
     return out or None
 
 
@@ -65,3 +78,24 @@ def validate_style(style: dict[str, Any] | None) -> dict[str, Any] | None:
     if not style:
         return None
     return merge_style(None, StylePatch.model_validate(style))
+
+
+def from_excel_rotation(value: float | None) -> dict[str, Any]:
+    """El giro del texto como lo guardan Excel y los .xls (textRotation: 1 a 90 hacia arriba, 91 a 180 hacia abajo
+    —91 es 1 grado hacia abajo— y 255 texto vertical) en las claves de REQUIEM."""
+    v = int(value or 0)
+    if v == 255:
+        return {"vt": True}
+    if 0 < v <= 90:
+        return {"rot": v}
+    if 90 < v <= 180:
+        return {"rot": 90 - v}
+    return {}
+
+
+def excel_rotation(st: dict[str, Any]) -> int:
+    """El textRotation de Excel para un formato (0 si el texto no gira)."""
+    if st.get("vt"):
+        return 255
+    rot = int(st.get("rot") or 0)
+    return rot if rot >= 0 else 90 - rot

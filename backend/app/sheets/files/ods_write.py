@@ -120,6 +120,12 @@ def style_body(st: dict[str, Any]) -> str:
             cell_props.append(f'fo:border-{side}="{_BORDER_WIDTH.get(kind, "2.01pt")} {line} {b.get("c", "#000000")}"')
     if st.get("ha"):
         cell_props.append('style:text-align-source="fix"')
+    if st.get("vt"):
+        cell_props.append('style:direction="ttb"')
+    elif rot := st.get("rot"):
+        cell_props.append(f'style:rotation-angle="{rot % 360}" style:rotation-align="none"')
+    if st.get("sh"):
+        cell_props.append('style:shrink-to-fit="true"')
     para = []
     if st.get("ha"):
         para.append(f'fo:text-align="{_ALIGN[st["ha"]]}"')
@@ -151,6 +157,8 @@ def style_body(st: dict[str, Any]) -> str:
         text.append(f'fo:font-size="{int(st["fs"])}pt"')
     if st.get("ff"):
         text.append(f"fo:font-family={quoteattr(st['ff'])}")
+    if st.get("ts"):
+        text.append(f'style:text-position="{st["ts"]} 58%"')
     body = ""
     if cell_props:
         body += f"<style:table-cell-properties {' '.join(cell_props)}/>"

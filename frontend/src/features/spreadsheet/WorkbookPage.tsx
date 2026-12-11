@@ -20,12 +20,14 @@ import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPan
 import { FilterMenu } from './FilterMenu';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { NameManagerDialog } from './NameDialogs';
+import { OrientationDialog } from './OrientationDialog';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { ShiftCellsDialog } from './ShiftCellsDialog';
 import { SortDialog, SortWarningDialog } from './SortDialog';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
+import { neededHeight, neededWidth } from './measure';
 import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, rectLabel, toList } from './model/a1';
 import {
   filterApplyOp, filterColumnOp, filterCounts, filterOf, filteredOut, filterRect, filterToggleOp, isFiltering, type AutoFilter, type FilterValues,
@@ -37,7 +39,7 @@ import { findName, isValidName, nameTarget, quoteSheet, selectionRef, visibleNam
 import { fullSetup, paginate, printRange, sizesOf } from './model/print';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
-import type { Cell, CellStyle, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
+import type { Cell, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import {
   BLANK_RULE, covers, firstCellIn, hasList, inputTip, ruleAt, ruleRects, rulesIn, rulesOf, specOf, type ErrorStyle, type ListChoice, type RuleSpec,
   type ValidationRule,
@@ -50,7 +52,7 @@ import { blockCount, useWorkbook } from './useWorkbook';
 type DialogState =
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
-  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'importInto' | 'names' | 'defineName' | 'print' }
+  | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'importInto' | 'names' | 'defineName' | 'print' | 'orientation' }
   | { kind: 'pageSetup'; section?: 'page' | 'margins' | 'headerFooter' | 'sheet' }
   | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
@@ -79,32 +81,6 @@ const single = (p: Pos): Selection => ({ active: p, anchor: p, focus: p });
 const fromRect = (r: Rect): Selection => ({ active: { r: r.r0, c: r.c0 }, anchor: { r: r.r0, c: r.c0 }, focus: { r: r.r1, c: r.c1 } });
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const BORDER = { s: 'thin', c: '#8590A3' } as const;
-
-// ---- medir texto (ajuste automático de ancho y alto)
-
-let canvas: HTMLCanvasElement | null = null;
-function context2d(): CanvasRenderingContext2D | null {
-  try {
-    canvas ??= document.createElement('canvas');
-    return canvas.getContext('2d');
-  } catch {
-    return null; // sin canvas (por ejemplo en pruebas): se estima por número de caracteres
-  }
-}
-function textWidth(text: string, s: CellStyle | null): number {
-  const ctx = context2d();
-  const px = (s?.fs ?? 10) * (4 / 3);
-  if (!ctx) return text.length * px * 0.55;
-  ctx.font = `${s?.i ? 'italic ' : ''}${s?.b ? 700 : 400} ${px}px ${s?.ff ? `'${s.ff}', ` : ''}Inter, system-ui, sans-serif`;
-  return ctx.measureText(text).width;
-}
-const neededWidth = (text: string, s: CellStyle | null) => Math.max(...text.split('\n').map((l) => textWidth(l, s))) + 14 + (s?.ind ?? 0) * 12;
-function neededHeight(text: string, s: CellStyle | null, width: number) {
-  const line = Math.ceil((s?.fs ?? 10) * (4 / 3) * 1.35);
-  let lines = 0;
-  for (const part of text.split('\n')) lines += s?.wr ? Math.max(1, Math.ceil(textWidth(part, s) / Math.max(10, width - 10))) : 1;
-  return lines * line + 8;
-}
 
 /** Ruta /sheets/:id. La clave reinicia el estado al abrir otro libro (deshacer, portapapeles y selección son de cada libro). */
 export function WorkbookRoute() {
@@ -1331,6 +1307,7 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'numberFormat' && (
         <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />
       )}
+      {dialog?.kind === 'orientation' && <OrientationDialog current={activeCell?.s} onApply={applyStyle} onClose={closeDialog} />}
     </div>
   );
 }
