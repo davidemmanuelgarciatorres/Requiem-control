@@ -282,8 +282,13 @@ sigue a las celdas lo hace con una sola implementación. El subíndice y el supe
 «Reducir hasta ajustar» son claves del formato de la celda (`ts`, `rot`, `vt`, `sh` en `app/sheets/styles.py`, con
 girado y vertical como una sola propiedad, igual que el `textRotation` de Excel); cada lector y escritor de archivos
 las traduce, y en el navegador las dibujan `CellText.tsx` y `measure.ts`, que comparten la cuadrícula y la impresión
-(la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Detalle, los 14
-motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+(la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Las tablas con
+formato (en desarrollo; hoy solo en el servidor) se guardan por hoja en `workbook_sheets.tables`
+(`app/sheets/tables.py`: nombre, rango, encabezado, totales, estilo y columnas) y se cambian con operaciones de
+estructura (`table_add` / `table_update` / `table_delete`, inversa `table_restore`); insertar y eliminar filas,
+columnas o celdas las mueve con el mismo `_dims` (`tables.shift` con la franja), y al final de cada lote
+`Applier.sync_tables()` vuelve a leer los encabezados y la fila de totales que el lote tocó, antes de recalcular y
+de revisar la validación. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

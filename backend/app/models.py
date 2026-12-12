@@ -688,6 +688,7 @@ class WorkbookSheet(Base):
     auto_filter: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)  # Datos → Filtrar
     validations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Validación
     cond_formats: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Formato cond.
+    tables: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Tablas
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

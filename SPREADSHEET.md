@@ -84,8 +84,10 @@ y devuelve su **inversa**. Deshacer = aplicar la inversa; rehacer = aplicar la i
 formato, transpuesto—, mover con cortar, pincel de formato y rellenar; repite el patrón en múltiplos exactos como
 Excel y lleva las celdas combinadas) · **`replace`** (Buscar y reemplazar, Fase 4; ver 2.9) · **`sort`** (Ordenar,
 Fase 4; ver 2.10) y su inversa **`permute`** (devuelve cada fila o columna a su lugar) · **`filter`** /
-**`filter_column`** / **`filter_apply`** (Filtrar, Fase 4; ver 2.11) y su inversa **`filter_restore`**. `clear` y
-`style` aceptan `visible: true`: como Excel, con el filtro ocultando filas solo cambian las que se ven.
+**`filter_column`** / **`filter_apply`** (Filtrar, Fase 4; ver 2.11) y su inversa **`filter_restore`** ·
+**`table_add`** / **`table_update`** / **`table_delete`** (Tablas con formato, Fase 4; ver 2.16) y su inversa
+**`table_restore`**. `clear` y `style` aceptan `visible: true`: como Excel, con el filtro ocultando filas solo
+cambian las que se ven.
 
 Al escribir, el servidor interpreta el texto como Excel: números con separadores, moneda (`$1,200.50`), porcentajes,
 negativos entre paréntesis, notación científica, fechas día/mes o ISO (número de serie de Excel), horas, VERDADERO/FALSO
@@ -573,6 +575,45 @@ menú Formato). Son propiedades del formato de la celda, como en Excel («Format
   HTML: `<sup>`/`<sub>`, el texto girado con `transform` y el vertical con `writing-mode`. Un ODS con texto de cabeza
   (más de 90°, que Excel y REQUIEM no tienen) se avisa y queda horizontal.
 
+### 2.16 Tablas con formato (Fase 4, migración `0026_spreadsheet_tables`) — 🔧 en desarrollo
+
+Las tablas de Excel («Dar formato como tabla» e «Insertar › Tabla») se construyen por partes. **Lista la primera, en
+el servidor:** el modelo y sus operaciones, con todo lo que hace que la tabla siga a sus celdas. Siguen en desarrollo
+las referencias estructuradas (`Tabla1[Monto]`) con SUBTOTALES, la interfaz (cuadro «Crear tabla», galería de
+estilos, pestaña «Diseño de tabla», el dibujo del estilo en la cuadrícula) y las tablas en XLSX y ODS; por eso las
+dos opciones del menú siguen desactivadas (🔧) y ninguna se presenta como terminada.
+
+- **Modelo** (`app/sheets/tables.py`, columna `workbook_sheets.tables`). Cada tabla tiene un identificador, su nombre,
+  su rango, si muestra la fila de encabezado y la de totales, su estilo (los 60 de Excel: `TableStyleLight1` a `21`,
+  `TableStyleMedium1` a `28` y `TableStyleDark1` a `11`, o ninguno; por omisión `TableStyleMedium2`, como Excel), las
+  opciones de estilo (filas con bandas, columnas con bandas, primera columna, última columna, botón de filtro) y sus
+  columnas (nombre, función del total, rótulo y fórmula personalizada de la fila de totales).
+- **Nombres, como Excel.** El de la tabla sigue las reglas de los nombres definidos y no puede repetirse entre las
+  tablas ni con los nombres del libro, sin distinguir mayúsculas: `Tabla1`, `Tabla2`… (`Table1`… en un libro en
+  inglés). Las columnas toman el texto de su encabezado; uno vacío se llama `Columna` y su posición (`Columna3`) y uno
+  repetido lleva un número (`Monto2`). Un encabezado con fórmula o con número queda como texto fijo, como hace Excel.
+  Escribir en el encabezado cambia el nombre de la columna (borrarlo la deja como `ColumnaN`).
+- **Operaciones.** `table_add` crea la tabla: si el rango no tiene encabezados inserta una fila de encabezados
+  desplazando hacia abajo solo las columnas de la tabla, y si solo se eligió una fila toma la de abajo como datos.
+  `table_update` cambia el nombre, el estilo y sus opciones, el tamaño (el encabezado se queda en su fila y el rango
+  nuevo debe tocar al anterior), los encabezados (al mostrarlos usa la fila de arriba si está vacía; si no, inserta
+  celdas; al ocultarlos borra esa fila y recuerda los nombres) y la fila de totales (usa la fila de abajo si está
+  libre; si no, inserta celdas. La primera vez escribe «Total» en la primera columna y `=SUBTOTALES(109,Tabla1[Monto])`
+  en la última, o 103 —contar— si la columna no es numérica; en un libro en inglés `SUBTOTAL`, y con coma decimal el
+  separador es «;». Al ocultarla recuerda el total, el rótulo o la fórmula de cada columna). `table_delete` convierte
+  la tabla en un rango normal: las celdas se quedan como están. Todo con deshacer exacto y como cambio de estructura
+  (`409` si otra persona movió celdas al mismo tiempo); el lote que no cambia nada no crea revisión.
+- **La tabla sigue a sus celdas.** Insertar o eliminar filas, columnas o celdas la mueve, la agranda o la encoge (las
+  columnas nuevas reciben su nombre y se escribe en su encabezado); eliminar la fila de encabezado o la de totales las
+  oculta; eliminar todas sus filas de datos, o partirla al desplazar celdas, no se permite (como Excel). Cortar la
+  tabla completa y pegarla la mueve, también a otra hoja; copiar o cortar solo una parte deja la tabla donde está (y
+  si cambia su encabezado, su columna se renombra). Duplicar una hoja copia sus tablas con nombre nuevo (`Ventas_2`),
+  duplicar el libro las conserva, y restaurar una hoja eliminada renombra las que chocarían. Cualquier cambio de un
+  lote (escribir, pegar, reemplazar, deshacer) que toque el encabezado o la fila de totales los vuelve a leer al final.
+- **Reglas en el servidor.** Hasta 200 tablas por hoja; una tabla no puede encimarse con otra, con celdas combinadas
+  ni con el filtro de la hoja; dentro de una tabla no se combinan celdas ni se pone el filtro de la hoja (cada tabla
+  tendrá el suyo, como en Excel), y un nombre definido no puede llamarse como una tabla.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -597,6 +638,7 @@ menú Formato). Son propiedades del formato de la celda, como en Excel («Format
 | Ordenar | ✅ en el servidor, con el orden de Excel: de A a Z / de Z a A, varios niveles, por valores, color de celda o de fuente y listas personalizadas, con encabezados y deshacer exacto |
 | Insertar y eliminar celdas | ✅ desplazando hacia abajo, arriba, la derecha o la izquierda, o filas y columnas completas; las fórmulas, los nombres, las combinaciones, el filtro, la validación y el formato condicional siguen a las celdas, como Excel; deshacer exacto |
 | Formato condicional | ✅ los tipos de regla de Excel (valor, texto, fechas, vacías y errores, duplicados, superiores e inferiores, promedio, fórmula, escalas, barras e iconos), prioridad y «Detener si es verdad», calculado en el servidor, con deshacer exacto; viaja en XLSX (con la extensión de Excel 2010+) y ODS |
+| Tablas con formato | 🔧 en el servidor: crear (con o sin encabezados), nombres de tabla y de columna como Excel, 60 estilos, encabezados, fila de totales, cambiar tamaño, convertir en rango; siguen a sus celdas al insertar, eliminar, cortar y duplicar, con deshacer exacto (ver 2.16). Falta: referencias estructuradas y SUBTOTALES, interfaz, XLSX y ODS |
 | Filtrar | ✅ filtro automático en el servidor: por valores, por condición (texto, número, fecha, 10 mejores, promedio, periodos respecto a hoy), por color; varias columnas, conteo de registros, borrar y eliminar solo lo visible, deshacer exacto; viaja en XLSX y ODS (filtro avanzado y segmentaciones: 🔧 Fase 4; vistas de filtro, personales mientras otros trabajan en la hoja: ⏳ Fase 11) |
 
 ## 4. Registro de funciones (menús)
@@ -953,6 +995,7 @@ Parciales:
 | pytest | `backend/tests/test_spreadsheet.py` (19) | Ciclo de vida, papelera, aislamiento entre organizaciones, Observador sin edición; valores tipados y formatos automáticos; deshacer/rehacer exactos; formatos, combinadas y borrado reversibles; insertar/eliminar filas y columnas con deshacer exacto; hojas; ediciones paralelas y conflictos; límites; operaciones inválidas sin cambios; copiar/pegar/valores/formato/transpuesto/mover/rellenar con deshacer exacto; ida y vuelta de valores a texto |
 | pytest | `backend/tests/test_formula_parser.py` (18) | Tokens que conservan cada carácter, precedencia de Excel, fórmulas inválidas, comillas en nombres de hoja, normalización, desplazamiento al copiar/rellenar, insertar/eliminar filas y columnas, insertar/eliminar celdas (solo se mueve lo que cabe entero en la franja), mover, renombrar y eliminar hojas, reubicar una fórmula cortada |
 | pytest | `backend/tests/test_spreadsheet_shift_cells.py` (4) | Insertar celdas hacia abajo y eliminarlas hacia arriba: solo se mueven esas columnas, las fórmulas de la hoja y de otra hoja, una fórmula que también se mueve, un nombre definido, `#REF!` y rangos que se encogen, valores recalculados y deshacer exacto; hacia la derecha y la izquierda; combinaciones, validación, formato condicional y filtro que siguen a las celdas, y partir una combinación o el filtro rechazado sin cambiar nada; la hoja crece lo justo; dirección inválida, fuera de la hoja y edición en paralelo (`409`) |
+| pytest | `backend/tests/test_spreadsheet_tables.py` (12) | **Tablas con formato (servidor):** nombres de columna desde los encabezados (vacíos, repetidos, con número o con fórmula) y deshacer y rehacer; crear sin encabezados (inserta la fila desplazando solo esas columnas) o con solo la fila de encabezado; nombres únicos entre tablas y nombres definidos (también al renombrar o cambiar mayúsculas), nombre o estilo inválidos; no encimar con otra tabla, combinadas o el filtro, ni combinar o filtrar dentro; escribir en el encabezado renombra la columna (y deshacer); fila de totales (fórmula por omisión, lo que recuerda al ocultarla, insertar celdas para hacer lugar, libro en inglés con coma decimal); mostrar y ocultar encabezados (fila libre arriba o desplazar); seguir a filas, columnas y celdas insertadas o eliminadas (partirla o dejarla sin datos se rechaza); cortar la tabla completa (en la hoja y a otra) y copiar una parte; duplicar y restaurar hojas y duplicar el libro; estilo, opciones, cambiar tamaño, convertir en rango, tabla inexistente y `table_restore` inválido |
 | pytest | `backend/tests/test_spreadsheet_text_layout.py` (14) | Subíndice, superíndice, girado, vertical y reducir hasta ajustar como formato de la celda: girado y vertical se quitan uno al otro, 0° es sin girar, deshacer, y valores fuera de rango o inventados rechazados sin cambios; los códigos `textRotation` de Excel en ambos sentidos (8 casos); XLSX exportado (lo que encuentra Excel) y reimportado igual; un XLSX como los de Excel con texto hacia abajo, vertical, sub/superíndice y reducir; ODS, XML de Excel 2003 y HTML exportados y reimportados igual; un ODS con texto de cabeza (180°) que se avisa y ángulos en radianes; **LibreOffice** abre nuestro XLSX y nuestro ODS y REQUIEM lee lo que guarda (también como `.xls`) |
 | pytest | `backend/tests/test_formula_functions.py` (368) | 366 casos (fórmula → resultado de Excel): operadores, conversiones y **al menos un caso por cada una de las 190 funciones**, en inglés y en español; coma decimal; booleanos en inglés y zona horaria |
 | pytest | `backend/tests/test_spreadsheet_formulas.py` (7) | Cadenas entre hojas, ciclos, un lote que actualiza todo; insertar/eliminar filas y columnas ajusta fórmulas en todas las hojas y se deshace exacto; renombrar y eliminar hojas; rellenar, cortar y pegar con referencias; volátiles, modo manual, recálculo y libros duplicados; límite de recálculo que rechaza el lote entero; catálogo, precedentes/dependientes y celdas con error |
@@ -974,6 +1017,16 @@ Parciales:
 | Auditoría | `frontend/e2e/audit.spec.ts` | `/sheets` incluida en la revisión de todas las pantallas |
 
 ## 6. Limitaciones conocidas (Fases 1 a 4)
+
+Tablas con formato (en desarrollo, ver 2.16):
+
+- Todavía no hay interfaz: «Dar formato como tabla» e «Insertar › Tabla» siguen desactivadas y la cuadrícula no dibuja
+  el estilo de la tabla. Las operaciones solo están en el servidor.
+- Las referencias estructuradas (`Tabla1[Monto]`) y SUBTOTALES todavía no existen, así que la fórmula que escribe la
+  fila de totales se guarda pero la celda muestra `#ERROR!` hasta que lleguen (es el siguiente paso).
+- Convertir en rango todavía no deja el formato de la tabla en las celdas (Excel lo hace) y copiar una tabla completa
+  no crea otra tabla (Excel sí). Cambiar el tamaño con la fila de totales visible no se permite: hay que ocultarla antes.
+- Las tablas de un XLSX siguen llegando como celdas normales, con aviso en el informe de importación.
 
 Subíndice, superíndice, orientación y reducir hasta ajustar:
 
@@ -1126,7 +1179,9 @@ La Fase 3 (Compatibilidad) está terminada. La Fase 4 avanza en este orden: ~~bu
 ~~ordenar~~ (✅, ver 2.10), ~~filtrar~~ (✅, ver 2.11, también en XLSX y ODS), ~~validación de datos y listas
 desplegables~~ (✅, ver 2.12, también en XLSX y ODS), ~~formato condicional~~ (✅, ver 2.13, también en XLSX y ODS),
 ~~insertar/eliminar celdas desplazando~~ (✅, ver 2.14), ~~subíndice, superíndice, orientación del texto y reducir
-hasta ajustar~~ (✅, ver 2.15), tablas con formato (y con ellas el filtro avanzado y las segmentaciones), estilos de celda, hipervínculos, agrupar y subtotales, evaluar fórmula y ventana de
+hasta ajustar~~ (✅, ver 2.15), tablas con formato (🔧 ver 2.16: el modelo y sus operaciones en el servidor están
+listos; siguen las referencias estructuradas con SUBTOTALES, la interfaz y XLSX/ODS, y con ellas el filtro avanzado y
+las segmentaciones), estilos de celda, hipervínculos, agrupar y subtotales, evaluar fórmula y ventana de
 inspección; después gráficos, tablas dinámicas e imágenes. Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).
 

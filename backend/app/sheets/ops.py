@@ -20,9 +20,11 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import condformat, filtering, page, ranged, search, sorting, validation, values
+from app.sheets import condformat, display, filtering, page, ranged, search, sorting, validation, values
+from app.sheets import tables as tbl
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
+from app.sheets.calc import xl
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
 from app.sheets.calc.parser import ParseError
 from app.sheets.calc.parser import parse as parse_formula_strict
@@ -53,7 +55,12 @@ STRUCTURAL = {
     "sheet_move",
     "sheet_duplicate",
     "sheet_add",
+    "table_add",
+    "table_update",
+    "table_delete",
+    "table_restore",
 }
+TABLE_OPS = {"table_add", "table_update", "table_delete", "table_restore"}
 FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore"}
 VALIDATION_OPS = {"validation", "validation_restore"}
 CONDFORMAT_OPS = {"cf_add", "cf_edit", "cf_delete", "cf_move", "cf_clear", "cf_restore"}
@@ -218,6 +225,7 @@ class SheetMeta(BaseModel):
     auto_filter: dict[str, Any] | None = None  # (ni las de antes del filtro)
     validations: list[dict[str, Any]] | None = Field(default=None, max_length=validation.MAX_RULES)  # (ni validación)
     cond_formats: list[dict[str, Any]] | None = Field(default=None, max_length=condformat.MAX_RULES)  # (ni formato c.)
+    tables: list[tbl.Table] | None = Field(default=None, max_length=tbl.MAX_TABLES)  # (ni las tablas)
 
 
 class SheetMetaSet(_SheetOp):
@@ -490,6 +498,64 @@ class CondFormatRestore(_SheetOp):
     rules: list[condformat.Rule] = Field(max_length=condformat.MAX_RULES)
 
 
+class TableAdd(_SheetOp):
+    """Insertar → Tabla (o Inicio → Dar formato como tabla): el rango se vuelve una tabla. Con `header`, su primera
+    fila son los encabezados; sin él, se inserta una fila para ellos («Columna1», «Columna2»…), como en Excel. Sin
+    `name`, se llama «Tabla1», «Tabla2»…"""
+
+    type: Literal["table_add"]
+    range: list[int]
+    header: bool = True
+    name: str | None = Field(default=None, max_length=tbl.MAX_NAME)
+    style: str | None = tbl.DEFAULT_STYLE
+
+    @field_validator("style")
+    @classmethod
+    def _style(cls, v: str | None) -> str | None:
+        if v is not None and v not in tbl.STYLES:
+            raise ValueError("estilo de tabla desconocido")
+        return v
+
+
+class TableUpdate(_SheetOp):
+    """Diseño de tabla: nombre, estilo (None = «Ninguno»), opciones de estilo, fila de encabezados, fila de totales y
+    «Cambiar tamaño de la tabla» (`range`: los encabezados se quedan en su fila, como en Excel)."""
+
+    type: Literal["table_update"]
+    id: str = Field(min_length=1, max_length=32)
+    name: str | None = Field(default=None, min_length=1, max_length=tbl.MAX_NAME)
+    range: list[int] | None = None
+    style: str | None = None
+    header: bool | None = None
+    totals: bool | None = None
+    banded_rows: bool | None = None
+    banded_cols: bool | None = None
+    first_col: bool | None = None
+    last_col: bool | None = None
+    filter_button: bool | None = None
+
+    @field_validator("style")
+    @classmethod
+    def _style(cls, v: str | None) -> str | None:
+        if v is not None and v not in tbl.STYLES:
+            raise ValueError("estilo de tabla desconocido")
+        return v
+
+
+class TableDelete(_SheetOp):
+    """Diseño de tabla → Convertir en rango: la tabla deja de serlo; sus celdas se quedan como están."""
+
+    type: Literal["table_delete"]
+    id: str = Field(min_length=1, max_length=32)
+
+
+class TableRestore(_SheetOp):
+    """Las tablas de la hoja tal como estaban: la inversa de los cambios de tablas."""
+
+    type: Literal["table_restore"]
+    tables: list[tbl.Table] = Field(max_length=tbl.MAX_TABLES)
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -537,6 +603,10 @@ Op = Annotated[
     | CondFormatMove
     | CondFormatClear
     | CondFormatRestore
+    | TableAdd
+    | TableUpdate
+    | TableDelete
+    | TableRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -855,6 +925,7 @@ class Applier:
             "auto_filter": dict(sheet.auto_filter or {}),
             "validations": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.validations or []],
             "cond_formats": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.cond_formats or []],
+            "tables": tbl.dump(tbl.load(sheet.tables)),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -1251,6 +1322,8 @@ class Applier:
             inverse += following
         if op.what in ("all", "formats"):  # pegar formatos también pega el formato condicional, como Excel
             inverse = [*self._copy_cond_formats(op, src_sheet, dst_sheet, src, dst, h, w), *inverse]
+        if op.cut:  # como Excel: cortar una tabla completa y pegarla la mueve
+            inverse += self._move_tables(src_sheet, dst_sheet, src, dst)
         if op.cut:
             # Las fórmulas que leían el bloque lo siguen a su nuevo lugar (salvo las que se mueven o se pisan).
             def in_blocks(s: uuid.UUID, r: int, c: int) -> bool:
@@ -1413,6 +1486,15 @@ class Applier:
         # Primero lo que puede impedir la operación, antes de cambiar nada.
         merges = self._shifted_merges(sheet, axis, at, count, insert, band)
         auto_filter, lost = self._shifted_filter(sheet, axis, at, count, insert, band)
+        tables = tbl.load(sheet.tables)
+        if band is not None and (cut := tbl.splits(tables, axis, at, band)) is not None:
+            raise _limit(
+                "sheet.table_split",
+                "No se puede desplazar solo una parte de una tabla. Incluye toda la tabla en la selección.",
+                table=cut.name,
+            )
+        if not insert and (empty := tbl.emptied(tables, axis, at, count, band)) is not None:
+            raise _limit("sheet.table_empty", "Una tabla se quedaría sin filas de datos.", table=empty.name)
         sql = _AXIS_SQL[axis]
         bounds = {} if band is None else {"lo": band[0], "hi": band[1]}
         used = None
@@ -1460,6 +1542,10 @@ class Applier:
         sheet.cond_formats = condformat.dump(
             ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
         )
+        shifted, fresh = tbl.shift(tables, axis, at, count, insert, tbl.words(self.settings)[1], band)
+        sheet.tables = tbl.dump(shifted)
+        for table, cols in fresh:  # columnas nuevas dentro de una tabla: su encabezado (deshacer elimina esas celdas)
+            self._header_cells(sheet, table, cols)
         make = rw.insert if insert else rw.delete
         readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
         readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
@@ -1542,6 +1628,8 @@ class Applier:
             raise _limit("sheet.merge_single", "Selecciona al menos dos celdas para combinar.")
         if rect.area > MAX_CAPTURE:
             raise _limit("sheet.range_too_large", "El rango es demasiado grande para combinar.")
+        if any(t.rect.intersects(rect) for t in tbl.load(sheet.tables)):
+            raise _limit("sheet.table_merge", "Las celdas de una tabla no se pueden combinar.")
         inverse = [self._meta_inverse(sheet)]
         others = [x for x in self._cells_in(sheet, rect) if (x.row, x.col) != (rect.r0, rect.c0) and x.input]
         if others:  # como en Excel, solo se conserva el valor de la celda superior izquierda
@@ -1592,7 +1680,7 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            if key in ("page_setup", "auto_filter", "validations", "cond_formats") and value is None:
+            if key in ("page_setup", "auto_filter", "validations", "cond_formats", "tables") and value is None:
                 continue
             if key == "page_setup":
                 value = page.dump(page.load(value))
@@ -1602,6 +1690,8 @@ class Applier:
                 value = validation.dump(validation.load(value))
             elif key == "cond_formats":
                 value = condformat.dump(condformat.load(value))
+            elif key == "tables":
+                value = tbl.dump(tbl.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
@@ -1684,6 +1774,7 @@ class Applier:
         sheet.name = self._unique_name(sheet.name, exclude=sheet.id)
         position = sheet.position
         sheet.deleted_at = None
+        self._rename_clashing_tables(sheet)
         live = [s for s in self.live() if s.id != sheet.id]
         self._renumber([*live[:position], sheet, *live[position:]])
         return [{"type": "sheet_delete", "sheet": str(sheet.id)}]
@@ -1752,6 +1843,7 @@ class Applier:
             {"new": copy.id, "old": source.id},
         )
         self.sheets[copy.id] = copy
+        self._rename_clashing_tables(copy)  # como el nombre de una tabla es único en el libro, la copia lleva otro
         index = live.index(source) + 1
         self._renumber([*live[:index], copy, *live[index:]])
         self.new_sheet = copy.id
@@ -1850,6 +1942,8 @@ class Applier:
         names = [dict(x) for x in before]
         scope = self._scope_id(op.scope)
         name = check_name(op.name)
+        if name.upper() in self._table_names(names_too=False):
+            raise ApiError(409, "table.name_taken", "Ya hay una tabla o un nombre definido que se llama así.")
         home = self.sheet(op.home).name if op.home else (self.sheet(op.scope).name if op.scope else self.live()[0].name)
         formula = qualify(op.formula, str(self.settings.get("decimal", ".")), home)
         # Sin `old_name` es un nombre nuevo (si ya existe, error, como en Excel); con él, se cambia ese nombre.
@@ -2009,6 +2103,8 @@ class Applier:
         used = sorting.trim(self.db, sheet, rect)
         if used is None:
             raise _limit("sheet.filter_empty", "Selecciona una celda de un rango con datos para filtrar.")
+        if any(t.rect.intersects(used) for t in tbl.load(sheet.tables)):
+            raise _limit("sheet.filter_table", "El filtro de la hoja no puede encimarse con una tabla.")
         if used.rows - 1 > filtering.MAX_LINES:
             raise _limit(
                 "sheet.range_too_large", "El rango es demasiado grande para filtrar.", limit=filtering.MAX_LINES
@@ -2137,6 +2233,409 @@ class Applier:
                         placed = copied
                     target = validation.add(target, placed, decimal)
         return inverse + self._save_validations(dst_sheet, target)
+
+    # ---- tablas (Insertar → Tabla, Inicio → Dar formato como tabla)
+
+    def _save_tables(self, sheet: WorkbookSheet, items: list[tbl.Table]) -> list[dict[str, Any]]:
+        """Guarda las tablas de la hoja; la inversa son las que había (nada, si no cambiaron)."""
+        new = tbl.dump(items)
+        before = tbl.dump(tbl.load(sheet.tables))
+        if new == before:
+            return []
+        tbl.check_limits(items)
+        sheet.tables = new
+        return [{"type": "table_restore", "sheet": str(sheet.id), "tables": before}]
+
+    def _table(self, sheet: WorkbookSheet, table_id: str) -> tbl.Table:
+        items = tbl.load(sheet.tables)
+        return items[tbl.find(items, table_id)]
+
+    def _put_table(self, sheet: WorkbookSheet, table: tbl.Table) -> None:
+        """Cambia una tabla de la hoja (sin inversa: la operación guarda las tablas de antes)."""
+        items = tbl.load(sheet.tables)
+        items[tbl.find(items, table.id)] = tbl.Table.model_validate(table.model_dump())
+        tbl.check_limits(items)
+        sheet.tables = tbl.dump(items)
+
+    def _table_names(
+        self,
+        exclude: tuple[uuid.UUID, str] | None = None,
+        *,
+        names_too: bool = True,
+        skip_sheet: uuid.UUID | None = None,
+    ) -> set[str]:
+        """Los nombres ocupados en el libro, en mayúsculas: los de las tablas (menos `exclude`, hoja e id, y las de
+        `skip_sheet`) y, con `names_too`, los nombres definidos: comparten el mismo espacio, como en Excel."""
+        taken = {str(x.get("name", "")).upper() for x in self.wb.names or []} if names_too else set()
+        for s in self.live():
+            if s.id == skip_sheet:
+                continue
+            for t in tbl.load(s.tables):
+                if exclude is None or (s.id, t.id) != exclude:
+                    taken.add(t.name.upper())
+        return taken
+
+    def _table_name(self, wanted: str | None, exclude: tuple[uuid.UUID, str] | None = None) -> str:
+        taken = self._table_names(exclude)
+        if not wanted:
+            return tbl.default_name(tbl.words(self.settings)[0], taken)
+        name = check_name(wanted)
+        if name.upper() in taken:
+            raise ApiError(409, "table.name_taken", "Ya hay una tabla o un nombre definido que se llama así.")
+        return name
+
+    def _rename_clashing_tables(self, sheet: WorkbookSheet) -> None:
+        """Las tablas de una hoja que vuelve (restaurada o copiada) cuyo nombre ya se usa llevan otro («Ventas_2»)."""
+        items = tbl.load(sheet.tables)
+        if not items:
+            return
+        taken = self._table_names(skip_sheet=sheet.id)
+        renamed = []
+        for t in items:
+            name = t.name if t.name.upper() not in taken else tbl.copy_name(t.name, taken)
+            taken.add(name.upper())
+            renamed.append(t.model_copy(update={"name": name}))
+        sheet.tables = tbl.dump(renamed)
+
+    def _table_place(self, sheet: WorkbookSheet, rect: Rect, exclude: str | None = None) -> None:
+        """Una tabla no se encima con otra, con celdas combinadas ni con el filtro de la hoja."""
+        if any(t.id != exclude and t.rect.intersects(rect) for t in tbl.load(sheet.tables)):
+            raise _limit("sheet.table_overlap", "Una tabla no puede encimarse con otra tabla.")
+        if any(rect.intersects(Rect(*m)) for m in sheet.merges or []):
+            raise _limit("sheet.table_merged", "Una tabla no puede tener celdas combinadas. Sepáralas primero.")
+        state = filtering.load(sheet.auto_filter)
+        if state is not None and rect.intersects(Rect(*state.range)):
+            raise _limit(
+                "sheet.table_filter", "Ese rango tiene el filtro de la hoja. Quítalo primero (Datos → Filtrar)."
+            )
+
+    def _free_row(self, sheet: WorkbookSheet, r: int, c0: int, c1: int, exclude: str) -> bool:
+        """Si la fila `r` (en esas columnas) puede ser la fila de encabezados o de totales de la tabla: dentro de la
+        hoja (o justo después de su final: la hoja crece), sin nada escrito, sin otra tabla, sin celdas combinadas y
+        sin el filtro de la hoja."""
+        if not 0 <= r < MAX_ROWS:
+            return False
+        rect = Rect(r, c0, r, c1)
+        try:
+            self._table_place(sheet, rect, exclude)
+        except ApiError:
+            return False
+        return not any(x.input is not None for x in self._cells_in(sheet, rect))
+
+    def _text_input(self, text_value: str) -> str:
+        """Lo que se escribe en una celda para que quede ese texto tal cual (con «'» si parecería número, fecha…)."""
+        decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        parsed = values.parse_input(text_value, decimal=decimal, dmy=dmy)
+        return text_value if parsed.value == {"t": "s", "v": text_value} and not parsed.formula else f"'{text_value}"
+
+    def _cell_text(self, sheet: WorkbookSheet, r: int, c: int, row: Any) -> str | None:
+        """El texto que se ve en una celda (para el nombre de una columna). Una fórmula se calcula aquí mismo: en un
+        encabezado se convierte en su valor, como en Excel."""
+        if row is None or row.input is None:
+            return None
+        value = row.value
+        if fx.is_formula(row.input):
+            node = self.recalc.parse(row.input)
+            self.recalc.prepare()
+            result = xl.XlError(fx.PARSE_ERROR) if node is None else self.recalc.evaluator(sheet.id, r, c).calc(node)
+            value = xl.to_typed(result)
+        if value is None:
+            return None
+        return display.display(value, (row.style or {}).get("nf"), filtering.full(self.settings))
+
+    def _header_cells(
+        self, sheet: WorkbookSheet, table: tbl.Table, cols: list[int] | None = None
+    ) -> list[dict[str, Any]]:
+        """Escribe en la fila de encabezados el nombre de cada columna (de las columnas `cols`, o de todas), con el
+        formato que ya tenían esas celdas. Devuelve la inversa."""
+        if not table.header:
+            return []
+        r0, c0, _, c1 = table.range
+        targets = list(range(c0, c1 + 1)) if cols is None else cols
+        old = self._cells_at(sheet, [(r0, c) for c in targets])
+        states, prev = [], []
+        for c in targets:
+            want = self._text_input(table.columns[c - c0].name)
+            row = old.get((r0, c))
+            if row is not None and row.input == want:
+                continue
+            states.append(self._state(r0, c, want, row.style if row else None, auto=False))
+            prev.append(self._prev(r0, c, row))
+        if not states:
+            return []
+        self._write(sheet, states)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _clear_row(self, sheet: WorkbookSheet, r: int, c0: int, c1: int) -> list[dict[str, Any]]:
+        """Vacía lo escrito en esas celdas (su formato se queda). Devuelve la inversa."""
+        rows = [x for x in self._cells_in(sheet, Rect(r, c0, r, c1)) if x.input is not None]
+        if not rows:
+            return []
+        self._write(sheet, [self._state(x.row, x.col, None, x.style, auto=False) for x in rows])
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": [self._prev(x.row, x.col, x) for x in rows]}]
+
+    def _op_table_add(self, op: TableAdd) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._rect(sheet, op.range)
+        name = self._table_name(op.name)
+        before = tbl.dump(tbl.load(sheet.tables))
+        self._table_place(sheet, rect)
+        inverse: list[dict[str, Any]] = []
+        if not op.header:
+            # Como Excel: sin encabezados se inserta una fila para ellos y las celdas de la tabla bajan una fila.
+            inverse = self._dims(sheet, "row", rect.r0, 1, True, (rect.c0, rect.c1))
+            rect = Rect(rect.r0, rect.c0, rect.r1 + 1, rect.c1)
+        elif rect.rows == 1:
+            # Solo los encabezados: la tabla lleva también la fila de abajo (su primera fila de datos), como Excel.
+            if rect.r1 + 1 >= MAX_ROWS:
+                raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
+            rect = Rect(rect.r0, rect.c0, rect.r1 + 1, rect.c1)
+            self._table_place(sheet, rect)
+            self._fit_grid(sheet, rect.r1, rect.c1)
+        heads = self._cells_at(sheet, [(rect.r0, c) for c in range(rect.c0, rect.c1 + 1)]) if op.header else {}
+        texts = [self._cell_text(sheet, rect.r0, c, heads.get((rect.r0, c))) for c in range(rect.c0, rect.c1 + 1)]
+        names = tbl.column_names(texts, tbl.words(self.settings)[1])
+        table = tbl.Table(
+            id=tbl.new_id(),
+            name=name,
+            range=rect.to_list(),
+            style=op.style,
+            columns=[tbl.Column(name=n) for n in names],
+        )
+        items = [*tbl.load(sheet.tables), table]
+        tbl.check_limits(items)
+        written = self._header_cells(sheet, table)
+        sheet.tables = tbl.dump(items)
+        self.info["table"] = {"id": table.id, "name": table.name}
+        return [*written, *inverse, {"type": "table_restore", "sheet": str(sheet.id), "tables": before}]
+
+    def _op_table_update(self, op: TableUpdate) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        before = tbl.dump(tbl.load(sheet.tables))
+        table = self._table(sheet, op.id)
+        changes: dict[str, Any] = {}
+        if op.name is not None and op.name.strip() != table.name:
+            changes["name"] = self._table_name(op.name, exclude=(sheet.id, table.id))
+        if "style" in op.model_fields_set:
+            changes["style"] = op.style
+        for key in ("banded_rows", "banded_cols", "first_col", "last_col", "filter_button"):
+            if getattr(op, key) is not None:
+                changes[key] = getattr(op, key)
+        if changes:
+            self._put_table(sheet, table.model_copy(update=changes))
+        # Las partes que mueven celdas van después; deshacer las regresa y al final deja las tablas como estaban.
+        inverse: list[dict[str, Any]] = []
+        if op.range is not None:
+            inverse = [*self._resize_table(sheet, op.id, op.range), *inverse]
+        if op.header is not None and op.header != self._table(sheet, op.id).header:
+            inverse = [*self._table_header(sheet, op.id, op.header), *inverse]
+        if op.totals is not None and op.totals != self._table(sheet, op.id).totals:
+            inverse = [*self._table_totals(sheet, op.id, op.totals), *inverse]
+        if not inverse and tbl.dump(tbl.load(sheet.tables)) == before:
+            return []
+        return [*inverse, {"type": "table_restore", "sheet": str(sheet.id), "tables": before}]
+
+    def _resize_table(self, sheet: WorkbookSheet, table_id: str, new_range: list[int]) -> list[dict[str, Any]]:
+        """Cambiar el tamaño de la tabla, como en Excel: los encabezados se quedan en su fila y el rango nuevo toca
+        el anterior. Las columnas nuevas toman su nombre del encabezado (o «Columna4»…)."""
+        table = self._table(sheet, table_id)
+        rect = self._rect(sheet, new_range)
+        if table.totals:
+            raise _limit(
+                "sheet.table_resize_totals", "Quita primero la fila de totales para cambiar el tamaño de la tabla."
+            )
+        if (table.header and rect.r0 != table.range[0]) or not rect.intersects(table.rect):
+            raise _limit(
+                "sheet.table_resize",
+                "Los encabezados deben quedarse en la misma fila y el rango nuevo debe incluir parte de la tabla.",
+            )
+        if rect.rows - int(table.header) < 1:
+            raise _limit("sheet.table_empty", "Una tabla necesita al menos una fila de datos.", table=table.name)
+        self._table_place(sheet, rect, exclude=table.id)
+        old = {table.range[1] + i: col for i, col in enumerate(table.columns)}
+        added = [c for c in range(rect.c0, rect.c1 + 1) if c not in old]
+        heads = self._cells_at(sheet, [(rect.r0, c) for c in added]) if table.header else {}
+        texts = [self._cell_text(sheet, rect.r0, c, heads.get((rect.r0, c))) for c in range(rect.c0, rect.c1 + 1)]
+        keep = {c - rect.c0: old[c].name for c in range(rect.c0, rect.c1 + 1) if c in old}
+        names = tbl.column_names(texts, tbl.words(self.settings)[1], keep)
+        columns = [old.get(c) or tbl.Column(name=names[c - rect.c0]) for c in range(rect.c0, rect.c1 + 1)]
+        resized = table.model_copy(update={"range": rect.to_list(), "columns": columns})
+        self._put_table(sheet, resized)
+        return self._header_cells(sheet, resized, added)
+
+    def _table_header(self, sheet: WorkbookSheet, table_id: str, on: bool) -> list[dict[str, Any]]:
+        """Mostrar u ocultar la fila de encabezados. Al ocultarla, sus celdas se vacían (los nombres de las columnas
+        se recuerdan); al mostrarla usa la fila de arriba si está libre y, si no, la tabla baja una fila."""
+        table = self._table(sheet, table_id)
+        r0, c0, r1, c1 = table.range
+        if not on:
+            cleared = self._clear_row(sheet, r0, c0, c1)
+            self._put_table(sheet, table.model_copy(update={"header": False, "range": [r0 + 1, c0, r1, c1]}))
+            return cleared
+        inverse: list[dict[str, Any]] = []
+        top = r0 - 1
+        if not self._free_row(sheet, top, c0, c1, table.id):
+            inverse = self._dims(sheet, "row", r0, 1, True, (c0, c1))
+            table, top = self._table(sheet, table_id), r0
+        shown = table.model_copy(update={"header": True, "range": [top, c0, table.range[2], c1]})
+        self._put_table(sheet, shown)
+        return [*self._header_cells(sheet, shown), *inverse]
+
+    def _table_totals(self, sheet: WorkbookSheet, table_id: str, on: bool) -> list[dict[str, Any]]:
+        """Mostrar u ocultar la fila de totales. Al ocultarla, cada columna recuerda lo que mostraba (para volver a
+        mostrarla igual) y sus celdas se vacían; al mostrarla usa la fila de abajo si está libre y, si no, inserta
+        una fila de celdas debajo de la tabla."""
+        table = self._table(sheet, table_id)
+        r0, c0, r1, c1 = table.range
+        if not on:
+            synced = self._sync_totals(sheet, table)
+            cleared = self._clear_row(sheet, r1, c0, c1)
+            self._put_table(sheet, synced.model_copy(update={"totals": False, "range": [r0, c0, r1 - 1, c1]}))
+            return cleared
+        inverse: list[dict[str, Any]] = []
+        if not self._free_row(sheet, r1 + 1, c0, c1, table.id):
+            inverse = self._dims(sheet, "row", r1 + 1, 1, True, (c0, c1))
+            table = self._table(sheet, table_id)
+        shown = table.model_copy(update={"totals": True, "range": [r0, c0, r1 + 1, c1]})
+        self._put_table(sheet, shown)
+        return [*self._totals_cells(sheet, shown), *inverse]
+
+    def _totals_cells(self, sheet: WorkbookSheet, table: tbl.Table) -> list[dict[str, Any]]:
+        """Escribe la fila de totales: lo que cada columna recuerda o, la primera vez, lo que pone Excel: «Total» en
+        la primera columna y en la última la suma (o la cuenta, si no tiene números) de lo que se ve."""
+        _, c0, r, c1 = table.range
+        spanish = str(self.settings.get("locale") or "es").lower().startswith("es")
+        separator = ";" if self.settings.get("decimal", ".") == "," else ","
+        first_time = not any(col.total or col.label for col in table.columns)
+        wanted: dict[int, str | None] = {}
+        for i, col in enumerate(table.columns):
+            total, label = col.total, col.label
+            if first_time and i == len(table.columns) - 1:
+                total = "sum" if self._has_numbers(sheet, table.data, c0 + i) else "count"
+            elif first_time and i == 0:
+                label = "Total"
+            if total == "custom":
+                wanted[c0 + i] = col.formula
+            elif total:
+                wanted[c0 + i] = tbl.subtotal_formula(table.name, col.name, total, spanish, separator)
+            else:
+                wanted[c0 + i] = self._text_input(label) if label else None
+        old = self._cells_at(sheet, [(r, c) for c in range(c0, c1 + 1)])
+        states, prev = [], []
+        for c, raw in wanted.items():
+            row = old.get((r, c))
+            if (row.input if row else None) == raw:
+                continue
+            typed, style = self._typed(raw, row.style if row else None)
+            states.append(self._state(r, c, typed, style))
+            prev.append(self._prev(r, c, row))
+        if not states:
+            return []
+        self._write(sheet, states)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _has_numbers(self, sheet: WorkbookSheet, data: Rect, c: int) -> bool:
+        found = self.db.execute(
+            text(
+                "SELECT 1 FROM sheet_cells WHERE sheet_id = :s AND col = :c AND row BETWEEN :r0 AND :r1 "
+                "AND value->>'t' = 'n' LIMIT 1"
+            ),
+            {"s": sheet.id, "c": c, "r0": data.r0, "r1": data.r1},
+        ).first()
+        return found is not None
+
+    def _op_table_delete(self, op: TableDelete) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        items = tbl.load(sheet.tables)
+        del items[tbl.find(items, op.id)]
+        return self._save_tables(sheet, items)
+
+    def _op_table_restore(self, op: TableRestore) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        return self._save_tables(sheet, list(op.tables))
+
+    def _move_tables(
+        self, src_sheet: WorkbookSheet, dst_sheet: WorkbookSheet, src: Rect, dst: Rect
+    ) -> list[dict[str, Any]]:
+        """Al cortar y pegar, las tablas que estaban completas en lo cortado se mueven con sus celdas."""
+        here = tbl.load(src_sheet.tables)
+        moving = {t.id for t in here if src.contains(t.range[0], t.range[1]) and src.contains(t.range[2], t.range[3])}
+        if not moving:
+            return []
+        dr, dc = dst.r0 - src.r0, dst.c0 - src.c0
+        moved = [
+            t.model_copy(update={"range": [t.range[0] + dr, t.range[1] + dc, t.range[2] + dr, t.range[3] + dc]})
+            for t in here
+            if t.id in moving
+        ]
+        staying = [t for t in here if t.id not in moving]
+        others = staying if src_sheet.id == dst_sheet.id else tbl.load(dst_sheet.tables)
+        if any(m.rect.intersects(o.rect) for m in moved for o in others):
+            raise _limit("sheet.table_overlap", "Una tabla no puede encimarse con otra tabla.")
+        if any(m.rect.intersects(Rect(*x)) for m in moved for x in dst_sheet.merges or []):
+            raise _limit("sheet.table_merged", "Una tabla no puede tener celdas combinadas. Sepáralas primero.")
+        if src_sheet.id == dst_sheet.id:
+            return self._save_tables(src_sheet, [*staying, *moved])
+        return [*self._save_tables(src_sheet, staying), *self._save_tables(dst_sheet, [*others, *moved])]
+
+    def sync_tables(self) -> None:
+        """Al terminar el lote, como en Excel: los encabezados de las tablas son los nombres de sus columnas (texto
+        fijo, únicos y nunca vacíos) y cada columna recuerda qué muestra en la fila de totales. Deshacer regresa
+        primero esto y después lo demás."""
+        touched: dict[uuid.UUID, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
+        for sheet_id, r, c in self.changed:
+            touched[sheet_id][r].append(c)
+        word = tbl.words(self.settings)[1]
+        for sheet_id, rows in touched.items():
+            sheet = self.sheets.get(sheet_id)
+            if sheet is None or sheet.deleted_at is not None or not sheet.tables:
+                continue
+            before = tbl.dump(tbl.load(sheet.tables))
+            items: list[tbl.Table] = []
+            inverse: list[dict[str, Any]] = []
+            for table in tbl.load(sheet.tables):
+                r0, c0, r1, c1 = table.range
+                heads = sorted({c for c in rows.get(r0, []) if c0 <= c <= c1}) if table.header else []
+                if heads:
+                    table, written = self._sync_header(sheet, table, heads, word)
+                    inverse = [*written, *inverse]
+                if table.totals and any(c0 <= c <= c1 for c in rows.get(r1, [])):
+                    table = self._sync_totals(sheet, table)
+                items.append(table)
+            sheet.tables = tbl.dump(items)
+            if sheet.tables != before:
+                inverse.append({"type": "table_restore", "sheet": str(sheet.id), "tables": before})
+            self.inverse[0:0] = inverse
+
+    def _sync_header(
+        self, sheet: WorkbookSheet, table: tbl.Table, cols: list[int], word: str
+    ) -> tuple[tbl.Table, list[dict[str, Any]]]:
+        """Los encabezados escritos en este lote: el nombre de su columna (si se repite, lleva un número la columna
+        que se acaba de escribir) y la celda con ese nombre como texto fijo."""
+        r0, c0 = table.range[0], table.range[1]
+        rows = self._cells_at(sheet, [(r0, c) for c in cols])
+        changed = {c - c0 for c in cols}
+        keep = {i: col.name for i, col in enumerate(table.columns) if i not in changed}
+        texts = [
+            self._cell_text(sheet, r0, c0 + i, rows.get((r0, c0 + i))) if i in changed else None
+            for i in range(len(table.columns))
+        ]
+        names = tbl.column_names(texts, word, keep)
+        synced = table.model_copy(
+            update={"columns": [col.model_copy(update={"name": names[i]}) for i, col in enumerate(table.columns)]}
+        )
+        return synced, self._header_cells(sheet, synced, cols)
+
+    def _sync_totals(self, sheet: WorkbookSheet, table: tbl.Table) -> tbl.Table:
+        """Lo que muestra cada celda de la fila de totales, guardado en su columna."""
+        r1, c0 = table.range[2], table.range[1]
+        rows = self._cells_at(sheet, [(r1, c0 + i) for i in range(len(table.columns))])
+        columns = []
+        for i, col in enumerate(table.columns):
+            row = rows.get((r1, c0 + i))
+            total, label, formula = tbl.total_of(row.input if row else None, table.name, col.name)
+            columns.append(col.model_copy(update={"total": total, "label": label, "formula": formula}))
+        return table.model_copy(update={"columns": columns})
 
     # ---- formato condicional (Inicio → Formato condicional)
 
