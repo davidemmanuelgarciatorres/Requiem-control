@@ -12,9 +12,10 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from app.sheets.calc import rewrite as rw
+from app.sheets.calc import structured as st
 from app.sheets.calc import xl
 from app.sheets.calc.lexer import Ref
-from app.sheets.calc.parser import Binary, Bool, Call, Err, Missing, Name, Node, Num, Percent, RefN, Str, Unary
+from app.sheets.calc.parser import Binary, Bool, Call, Err, Missing, Name, Node, Num, Percent, RefN, SRefN, Str, Unary
 from app.sheets.calc.xl import BLANK, Area, Value, XlError
 
 
@@ -33,6 +34,11 @@ class Context(Protocol):
     def is_formula(self, sheet: str, r: int, c: int) -> bool: ...
 
     def now(self) -> datetime: ...
+
+    # Opcionales (un contexto sin ellos no tiene tablas ni filas ocultas):
+    # table(name) → st.TableGeom | None   la tabla con ese nombre (en mayúsculas); None = la tabla de la fórmula
+    # hidden_rows(sheet) → (ocultas a mano, ocultas por un filtro), cada una como tramos [desde, hasta]
+    # formulas(sheet, r0, c0, r1, c1) → {(fila, columna): fórmula} las fórmulas de un rango (para SUBTOTALES)
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,14 @@ class Arg:
         self.ev = ev
         self._done = False
         self._val: Result = BLANK
+
+    @classmethod
+    def given(cls, value: Result, ev: "Evaluator") -> "Arg":
+        """Un argumento ya calculado (SUBTOTALES pasa a SUMA o PROMEDIO los rangos sin las filas ocultas)."""
+        arg = cls(Num(0.0), ev)
+        arg._val = value
+        arg._done = True
+        return arg
 
     @property
     def missing(self) -> bool:
@@ -194,6 +208,8 @@ class Evaluator:
             if self.offset is not None and not self.naming:
                 return self.resolve(_moved(node.ref, *self.offset))
             return self.resolve(node.ref)
+        if isinstance(node, SRefN):
+            return self.structured(node.sref)
         if isinstance(node, Name):
             return self.name(node.name)
         if isinstance(node, Missing):
@@ -209,11 +225,27 @@ class Evaluator:
             return self.call(node)
         raise xl.VALUE
 
+    def table(self, name: str | None) -> st.TableGeom | None:
+        find = getattr(self.ctx, "table", None)
+        return find(name) if find else None
+
+    def structured(self, s: st.SRef) -> RefValue:
+        """Referencia a una tabla: sus celdas como están ahora."""
+        geom = self.table(s.table.upper() if s.table else None)
+        if geom is None:
+            raise xl.REF
+        r0, c0, r1, c1 = st.area(geom, s, self.ctx.home_row)
+        return RefValue(self.canonical_sheet(geom.sheet), r0, c0, r1, c1)
+
     def name(self, name: str) -> Result:
-        """Nombre definido: se evalúa su definición (un rango da una referencia, como en Excel)."""
+        """Nombre definido: se evalúa su definición (un rango da una referencia, como en Excel). El nombre de una
+        tabla, solo, son sus filas de datos."""
         find = getattr(self.ctx, "name", None)
         definition = find(name) if find else None
         if definition is None:
+            geom = self.table(name)
+            if geom is not None:
+                return RefValue(self.canonical_sheet(geom.sheet), *st.data_area(geom))
             raise xl.NAME
         if name in self.naming or len(self.naming) > 32:
             raise xl.REF  # un nombre que se usa a sí mismo (directa o indirectamente)

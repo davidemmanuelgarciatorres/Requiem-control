@@ -33,7 +33,7 @@ from app.sheets.calc import rewrite as rw
 from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator
 from app.sheets.calc.functions.base import wildcard_regex
-from app.sheets.calc.parser import Node, ParseError
+from app.sheets.calc.parser import Node, ParseError, srefs_in
 from app.sheets.calc.parser import parse as parse_strict
 from app.sheets.calc.xl import BLANK, Value
 from app.sheets.ranged import MAX_RANGES, RangedRule, anchor, clear, formula_or_value, rebase, rects, same, with_ranges
@@ -262,9 +262,12 @@ def same_effect(a: Rule, b: Rule, decimal: str) -> bool:
 def _formula(raw: str, decimal: str, field: str) -> str:
     out = fx.normalize(raw if raw.startswith("=") else "=" + raw, decimal)
     try:
-        parse_strict(out, decimal)
+        node = parse_strict(out, decimal)
     except ParseError as e:
         raise _limit("cond_format.invalid_formula", "La fórmula de la regla tiene un error.", field=field) from e
+    if srefs_in(node):
+        # Como Excel: las reglas no admiten referencias a tablas (`Tabla1[Monto]`); INDIRECTO("Tabla1[Monto]") sí.
+        raise _limit("cond_format.structured_ref", "Las reglas no admiten referencias a tablas.", field=field)
     return out
 
 

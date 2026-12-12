@@ -143,3 +143,74 @@ def test_relocate_a_cut_formula():
     assert rw.rewrite("=A1+B2+C9", ".", same) == "=A6+B7+C9"  # lo de dentro del bloque lo sigue
     other = rw.relocate("H", "Otra", block, 0, 0)
     assert rw.rewrite("=A1+C9+Otra!A1", ".", other) == "=A1+H!C9+Otra!A1"
+
+
+def srefs(body, decimal="."):
+    return [t.sref for t in tokenize(body, decimal) if t.kind == "sref"]
+
+
+def test_table_references_are_read_like_excel():
+    [s] = srefs("SUBTOTALES(109,Tabla1[Monto])")
+    assert (s.text, s.table, s.items, s.col0, s.col1) == ("Tabla1[Monto]", "Tabla1", frozenset(), "Monto", None)
+    [s] = srefs("[@Monto]*2")  # sin nombre de tabla: la tabla donde está la fórmula
+    assert (s.table, s.items, s.col0) == (None, frozenset({"this_row"}), "Monto")
+    [s] = srefs("[@[Precio $]]")
+    assert (s.items, s.col0) == (frozenset({"this_row"}), "Precio $")
+    [s] = srefs("Tabla1[[#Totales];[Monto]]")
+    assert (s.items, s.col0) == (frozenset({"totals"}), "Monto")
+    [s] = srefs("Tabla1[[#Headers],[#Data],[A]:[C]]")  # en inglés también, con columnas de A a C
+    assert (s.items, s.col0, s.col1) == (frozenset({"headers", "data"}), "A", "C")
+    [s] = srefs("Tabla1[#Todo]")
+    assert s.items == frozenset({"all"})
+    [s] = srefs("Tabla1[#This Row]")
+    assert s.items == frozenset({"this_row"})
+    [s] = srefs("Tabla1[Precio '[MXN']]")  # «'» escapa los corchetes del nombre de la columna
+    assert s.col0 == "Precio [MXN]"
+    [s] = srefs("Tabla1[ [#Datos] , [Monto] ]")
+    assert (s.items, s.col0) == (frozenset({"data"}), "Monto")
+    [s] = srefs("Tabla1[@[A]:[B]]")
+    assert (s.items, s.col0, s.col1) == (frozenset({"this_row"}), "A", "B")
+    assert [(x.table, x.items, x.col0) for x in srefs("Tabla1[]+Tabla1[@]")] == [
+        ("Tabla1", frozenset(), None),
+        ("Tabla1", frozenset({"this_row"}), None),
+    ]
+    assert kinds("SUMA(Tabla1)")[2] == ("name", "Tabla1")  # el nombre solo es un nombre (sus filas de datos)
+    body = "SUMA(Tabla1[[#Totales];[Monto]];[@Cantidad])"
+    assert "".join(t.text for t in tokenize(body)) == body  # nada se pierde
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "=Tabla1[[#Encabezados],[#Totales]]",  # Excel no admite esa combinación
+        "=Tabla1[[A],[B]]",  # dos columnas sueltas
+        "=Tabla1[[#Datos],[#Datos]]",
+        "=Tabla1[a[b]",
+        "=A1+[Col",
+        "=Tabla1[#Nada]",
+    ],
+)
+def test_invalid_table_references_raise(bad):
+    with pytest.raises(ParseError):
+        parse(bad)
+
+
+def test_renaming_tables_and_columns_and_writing_them_as_cells():
+    assert rw.rename_table("=SUMA(Ventas[Monto])+Ventas[[#Totales];[Monto]]+SUMA(ventas)", ".", "VENTAS", "Caja") == (
+        "=SUMA(Caja[Monto])+Caja[[#Totales];[Monto]]+SUMA(Caja)"
+    )
+    assert rw.rename_table("=SUMA(Otra[Monto])+Ventas2", ".", "Ventas", "Caja") == "=SUMA(Otra[Monto])+Ventas2"
+    renamed = rw.rename_columns("=[@Monto]+Ventas[Monto]+Otra[Monto]", ".", "Ventas", {"monto": "Precio $"}, "Ventas")
+    assert renamed == "=[@[Precio $]]+Ventas[[Precio $]]+Otra[Monto]"
+    from app.sheets.calc import structured as st
+
+    geom = st.TableGeom("Ventas", "Hoja 1", (0, 0, 4, 2), True, True, ("Producto", "Cantidad", "Monto"))
+
+    def find(name):
+        return geom if name in (None, "VENTAS") else None
+
+    as_cells = rw.unstructure("=SUMA(Ventas[Monto])+[@Cantidad]+Ventas[[#Totales];[Monto]]", ".", find, "Hoja 1", 2)
+    assert as_cells == "=SUMA($C$2:$C$4)+$B3+$C$5"
+    assert rw.unstructure("=SUMA(Ventas)", ".", find, "Otra", None) == "=SUMA('Hoja 1'!$A$2:$C$4)"
+    assert rw.unstructure("=Ventas[@Monto]", ".", find, None, None) == "=#REF!"  # «esta fila» sin fila
+    assert rw.unstructure("=Nada[Monto]+Ventas[Nada]", ".", find, "Hoja 1", 1) == "=#REF!+#REF!"

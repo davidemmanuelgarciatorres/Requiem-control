@@ -5,6 +5,7 @@ La coincidencia exacta de texto no distingue mayúsculas y acepta comodines (* ?
 
 import re
 
+from app.sheets.calc import structured as st
 from app.sheets.calc import xl
 from app.sheets.calc.functions.base import (
     BLANK,
@@ -292,6 +293,8 @@ def INDIRECT(ev: Evaluator, a: list[Arg]) -> Result:
     if present(a, 1) and not boolean(ev, a[1]):
         raise xl.REF  # estilo F1C1: pendiente
     ref_text = text(ev, a[0]).strip()
+    if "[" in ref_text:  # INDIRECTO("Tabla1[Monto]"): una referencia a una tabla escrita como texto
+        return _table_ref(ev, ref_text)
     sheet, _, body = ref_text.rpartition("!")
     try:
         ref = parse_ref(sheet or None, body)
@@ -305,6 +308,14 @@ def INDIRECT(ev: Evaluator, a: list[Arg]) -> Result:
                 return target
         raise xl.REF from e
     return ev.resolve(ref)
+
+
+def _table_ref(ev: Evaluator, ref_text: str) -> RefValue:
+    j = ref_text.find("[")
+    got = st.read(ref_text, 0, j) if j == 0 or _NAME_TEXT.match(ref_text[:j]) else None
+    if got is None or got[1] != len(ref_text):
+        raise xl.REF
+    return ev.structured(got[0])
 
 
 @register("OFFSET", "DESREF", "lookup", 3, 5, volatile=True)

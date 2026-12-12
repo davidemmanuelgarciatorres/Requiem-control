@@ -12,9 +12,11 @@ from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets import condformat, ranged, validation
+from app.sheets.calc import structured as st
+from app.sheets.calc import xl
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
-from app.sheets.calc.lexer import Ref, is_formula, ref_text
-from app.sheets.calc.parser import Node, names_in, refs_in
+from app.sheets.calc.lexer import is_formula, ref_text
+from app.sheets.calc.parser import Node, names_in, refs_in, srefs_in
 from app.sheets.ops import CONDFORMAT_OPS, FILTER_OPS, TABLE_OPS, VALIDATION_OPS, Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
@@ -530,7 +532,8 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
     precedents: list[dict[str, Any]] = []
     decimal = (wb.settings or {}).get("decimal", ".")
     node = parse_formula(raw, decimal) if raw and is_formula(raw) else None
-    for ref, via in _refs_with_names(wb, sheet_id, node, decimal) if node is not None else []:
+    sources = _with_names(wb, sheet_id, node, decimal) if node is not None else []
+    for ref, via in ((ref, via) for n, via in sources for ref in refs_in(n)):
         target = by_name.get(ref.sheet.casefold()) if ref.sheet else sheet
         label = f"{via}: {ref_text(ref)}" if via else ref_text(ref)
         if target is None:
@@ -541,6 +544,7 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
         c0 = 0 if ref.c0 is None else ref.c0
         c1 = target.col_count - 1 if ref.c1 is None else ref.c1
         precedents.append({"sheet": str(target.id), "name": target.name, "label": label, "range": [r0, c0, r1, c1]})
+    precedents += _table_precedents(list(sheets.values()), sheet_id, r, c, sources)
     rows = db.execute(
         text(
             "SELECT DISTINCT sheet_id, row, col FROM sheet_formula_refs WHERE workbook_id = :wb AND ref_sheet_id = :s "
@@ -560,10 +564,10 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
     }
 
 
-def _refs_with_names(wb: Workbook, sheet_id: uuid.UUID, node: Node, decimal: str) -> list[tuple[Ref, str | None]]:
-    """Referencias de la fórmula y, por cada nombre definido que usa (también los anidados), las de su definición."""
+def _with_names(wb: Workbook, sheet_id: uuid.UUID, node: Node, decimal: str) -> list[tuple[Node, str | None]]:
+    """La fórmula y, por cada nombre definido que usa (también los anidados), su definición con el nombre."""
     defs = {(x.get("scope"), str(x.get("name", "")).upper()): x for x in wb.names or []}
-    out: list[tuple[Ref, str | None]] = [(ref, None) for ref in refs_in(node)]
+    out: list[tuple[Node, str | None]] = [(node, None)]
     seen: set[str] = set()
     stack = sorted(names_in(node), reverse=True)
     while stack and len(seen) < 64:
@@ -575,9 +579,39 @@ def _refs_with_names(wb: Workbook, sheet_id: uuid.UUID, node: Node, decimal: str
         sub = parse_formula(str(item["formula"]), decimal) if item else None
         if item is None or sub is None:
             continue
-        out.extend((ref, str(item["name"])) for ref in refs_in(sub))
+        out.append((sub, str(item["name"])))
         stack.extend(sorted(names_in(sub) - seen, reverse=True))
     return out
+
+
+def _table_precedents(
+    sheets: list[WorkbookSheet], sheet_id: uuid.UUID, r: int, c: int, sources: list[tuple[Node, str | None]]
+) -> list[dict[str, Any]]:
+    """Las tablas que lee la fórmula (`Tabla1[Monto]`, `[@Monto]`, `SUMA(Tabla1)`), como celdas. Una tabla o una
+    columna que no existe va sin hoja ni nombre (la fórmula da #REF!)."""
+    found = {g.name.upper(): (s, g) for s in sheets for g in (st.geom(t, s.name) for t in s.tables or [])}
+    here = next((x for x in found.values() if x[0].id == sheet_id and x[1].contains(r, c)), None)
+    out: list[dict[str, Any]] = []
+    for n, via in sources:
+        items: list[tuple[str, Any, st.SRef | None]] = [
+            (x.text, found.get(x.table.upper()) if x.table else (None if via else here), x) for x in srefs_in(n)
+        ]
+        items += [(found[k][1].name, found[k], None) for k in sorted(names_in(n, tables=False)) if k in found]
+        for written, target, sref in items:
+            label = f"{via}: {written}" if via else written
+            rng = None if target is None else _table_area(target[1], sref, r)
+            if target is None or rng is None:
+                out.append({"sheet": None, "name": None, "label": label, "range": None})
+            else:
+                out.append({"sheet": str(target[0].id), "name": target[0].name, "label": label, "range": list(rng)})
+    return out
+
+
+def _table_area(geom: st.TableGeom, sref: st.SRef | None, r: int) -> tuple[int, int, int, int] | None:
+    try:
+        return st.data_area(geom) if sref is None else st.area(geom, sref, r)
+    except xl.XlError:
+        return None
 
 
 def cell_errors(db: Session, wb: Workbook, sheet_id: uuid.UUID, limit: int = 500) -> list[dict[str, Any]]:

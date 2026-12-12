@@ -3,6 +3,7 @@
 import math
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 from urllib.parse import quote
@@ -17,6 +18,7 @@ from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
 from app.sheets import service as books
 from app.sheets.calc import rewrite as rw
+from app.sheets.calc import structured as st
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.functions import VOLATILE, lookup
 from app.sheets.calc.lexer import Ref, is_formula
@@ -508,9 +510,12 @@ def export(
             raise ApiError(
                 422, "export.too_large", "El libro es demasiado grande para exportarlo.", {"limit": MAX_EXPORT_CELLS}
             )
-        rows = [xlsx_write.SheetRows(s, _cells(db, s.id)) for s in sheets]
+        cells = {s.id: _cells(db, s.id) for s in sheets}
+        names = list(wb.names or [])
+        cells, names = _without_tables(sheets, cells, names, str(settings["decimal"]))
+        rows = [xlsx_write.SheetRows(s, cells[s.id]) for s in sheets]
         build = {"xlsx": xlsx_write.build_xlsx, "ods": ods_write.build_ods, "xml": xml2003.build_xml}[fmt]
-        data = build(wb.name, settings, rows, list(wb.names or []))
+        data = build(wb.name, settings, rows, names)
         name = wb.name
     else:
         sheet = (
@@ -541,7 +546,53 @@ def export(
     return data, MEDIA[fmt], disposition(name, fmt)
 
 
-def _cells(db: Session, sheet_id: uuid.UUID) -> list[tuple[int, int, str | None, dict[str, Any] | None, Any]]:
+_Row = tuple[int, int, str | None, dict[str, Any] | None, Any]
+
+
+def _without_tables(
+    sheets: list[WorkbookSheet], cells: dict[uuid.UUID, list[_Row]], names: list[dict[str, Any]], decimal: str
+) -> tuple[dict[uuid.UUID, list[_Row]], list[dict[str, Any]]]:
+    """Los archivos todavía no guardan las tablas: sus referencias (`Tabla1[Monto]`, `[@Monto]`, `SUMA(Tabla1)`) se
+    escriben como celdas (`$C$2:$C$4`, `$C5`), para que el archivo dé los mismos resultados."""
+    geoms = {g.name.upper(): g for s in sheets for g in (st.geom(t, s.name) for t in s.tables or [])}
+    if not geoms:
+        return cells, names
+    keys = list(geoms)
+
+    def named(raw: str) -> bool:
+        upper = raw.upper()
+        return "[" in raw or any(k in upper for k in keys)
+
+    out: dict[uuid.UUID, list[_Row]] = {}
+    for sheet in sheets:
+        mine = [g for g in geoms.values() if g.sheet == sheet.name]
+        rows = []
+        for r, c, raw, value, style in cells[sheet.id]:
+            if raw is not None and is_formula(raw) and named(raw):
+                raw = rw.unstructure(raw, decimal, _finder(geoms, mine, r, c), sheet.name, r)
+            rows.append((r, c, raw, value, style))
+        out[sheet.id] = rows
+    fixed = [
+        {**item, "formula": rw.unstructure(f, decimal, lambda n: geoms.get(n) if n else None, None, None)}
+        if isinstance(f := item.get("formula"), str) and named(f)
+        else item
+        for item in names
+    ]
+    return out, fixed
+
+
+def _finder(
+    geoms: dict[str, st.TableGeom], mine: list[st.TableGeom], r: int, c: int
+) -> Callable[[str | None], st.TableGeom | None]:
+    """La tabla con ese nombre, o (None) la tabla donde está la celda (r, c)."""
+
+    def find(name: str | None) -> st.TableGeom | None:
+        return geoms.get(name) if name else next((g for g in mine if g.contains(r, c)), None)
+
+    return find
+
+
+def _cells(db: Session, sheet_id: uuid.UUID) -> list[_Row]:
     return [
         (r, c, i, v, st)
         for r, c, i, v, st in db.execute(

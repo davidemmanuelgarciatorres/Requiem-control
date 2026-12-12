@@ -1,19 +1,24 @@
 """Matemáticas y trigonometría."""
 
+import bisect
 import math
 import random
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
+from functools import lru_cache
+from typing import Any
 
 from app.sheets.calc import xl
 from app.sheets.calc.functions.base import (
     BLANK,
     Arg,
     Evaluator,
+    RefValue,
     Result,
     XlError,
     area,
     criteria,
     integer,
+    lookup,
     num,
     numbers,
     opt_int,
@@ -22,6 +27,7 @@ from app.sheets.calc.functions.base import (
     register,
     same_shape,
 )
+from app.sheets.calc.parser import ParseError, calls_in, parse
 from app.sheets.calc.xl import Area, Value
 
 
@@ -41,6 +47,84 @@ def SUM(ev: Evaluator, a: list[Arg]) -> Result:
 def PRODUCT(ev: Evaluator, a: list[Arg]) -> Result:
     vals = numbers(ev, a)
     return xl.check(math.prod(vals)) if vals else 0.0
+
+
+# SUBTOTALES: número de función → la función que aplica (1 a 11; 101 a 111 también saltan las filas ocultas a mano).
+_SUBTOTAL_FNS = {
+    1: "AVERAGE",
+    2: "COUNT",
+    3: "COUNTA",
+    4: "MAX",
+    5: "MIN",
+    6: "PRODUCT",
+    7: "STDEV",
+    8: "STDEVP",
+    9: "SUM",
+    10: "VAR",
+    11: "VARP",
+}
+_NESTED = frozenset({"SUBTOTAL", "AGGREGATE"})
+
+
+@lru_cache(maxsize=4096)
+def _has_subtotal(raw: str, decimal: str) -> bool:
+    """Si la fórmula usa SUBTOTALES (o AGREGAR): Excel no la cuenta para no sumar dos veces."""
+    upper = raw.upper()
+    if "SUBTOTAL" not in upper and "AGREGAR" not in upper and "AGGREGATE" not in upper:
+        return False
+    try:
+        node = parse(raw, decimal)
+    except ParseError:
+        return False
+    return any((fn := lookup(name)) is not None and fn.name in _NESTED for name in calls_in(node))
+
+
+def _spans(raw: Any) -> list[tuple[int, int]]:
+    return sorted((int(a), int(b)) for a, b in raw or [])
+
+
+def _hidden(spans: list[tuple[int, int]], starts: list[int], r: int) -> bool:
+    i = bisect.bisect_right(starts, r) - 1
+    return i >= 0 and spans[i][0] <= r <= spans[i][1]
+
+
+def _visible(ev: Evaluator, ref: RefValue, by_hand: bool) -> Area:
+    """El rango sin las filas que oculta un filtro (con `by_hand`, tampoco las ocultas a mano) ni las celdas con
+    otro SUBTOTALES. Las columnas ocultas sí cuentan, como en Excel."""
+    data = ev.load(ref)
+    rows = getattr(ev.ctx, "hidden_rows", None)
+    manual, filtered = rows(ref.sheet) if rows else ([], [])
+    spans = _spans([*filtered, *(manual if by_hand else [])])
+    starts = [a for a, _ in spans]
+    formulas = getattr(ev.ctx, "formulas", None)
+    decimal = str(ev.settings.get("decimal", "."))
+    found = formulas(ref.sheet, ref.r0, ref.c0, ref.r1, ref.c1) if formulas else {}
+    nested = {k for k, raw in found.items() if _has_subtotal(raw, decimal)}
+    if not spans and not nested:
+        return data
+    cells = {k: v for k, v in data.cells.items() if k not in nested and not (spans and _hidden(spans, starts, k[0]))}
+    return Area(data.sheet, data.r0, data.c0, data.r1, data.c1, cells)
+
+
+@register("SUBTOTAL", "SUBTOTALES", "math", 2, volatile=True)
+def SUBTOTAL(ev: Evaluator, a: list[Arg]) -> Result:
+    """Como Excel: no cuenta las filas que oculta un filtro ni otros SUBTOTALES; con 101 a 111, tampoco las filas
+    ocultas a mano. Es volátil: se vuelve a calcular al ocultar o filtrar filas, que no cambian ninguna celda."""
+    code = integer(ev, a[0])
+    base = code - 100 if code > 100 else code
+    if base not in _SUBTOTAL_FNS:
+        raise xl.VALUE
+    fn = lookup(_SUBTOTAL_FNS[base])
+    assert fn is not None
+    args: list[Arg] = []
+    for arg in a[1:]:
+        raw = arg.raw()
+        if isinstance(raw, XlError):
+            raise raw
+        if not isinstance(raw, RefValue):
+            raise xl.VALUE  # solo referencias, como en Excel
+        args.append(Arg.given(_visible(ev, raw, code > 100), ev))
+    return fn.impl(ev, args)
 
 
 @register("SUMSQ", "SUMA.CUADRADOS", "math", 1)

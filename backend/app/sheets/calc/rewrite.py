@@ -7,7 +7,9 @@ espacios quedan exactamente como los escribió la persona. Una referencia que de
 from collections.abc import Callable
 from dataclasses import replace
 
-from app.sheets.calc.lexer import Ref, is_formula, ref_text, tokenize
+from app.sheets.calc import structured as st
+from app.sheets.calc.lexer import Ref, Token, is_formula, ref_text, tokenize
+from app.sheets.calc.xl import XlError
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 
 Adjust = Callable[[Ref], Ref | None]
@@ -47,6 +49,104 @@ def rename_name(formula: str, decimal: str, old: str, new: str) -> str:
         else:
             parts.append(t.text)
     return "".join(parts) if changed else formula
+
+
+# --------------------------------------------------------------------------- tablas
+
+
+def tables(formula: str, decimal: str, fn: Callable[[Token], str | None]) -> str:
+    """Cambia las referencias a tablas y los nombres escritos solos con `fn(pieza)`: el texto nuevo, o None para
+    dejarla igual. Devuelve el mismo texto si nada cambió."""
+    if not is_formula(formula):
+        return formula
+    parts = ["="]
+    changed = False
+    for t in tokenize(formula[1:], decimal):
+        new = fn(t) if t.kind in ("sref", "name") else None
+        if new is not None and new != t.text:
+            parts.append(new)
+            changed = True
+        else:
+            parts.append(t.text)
+    return "".join(parts) if changed else formula
+
+
+def rename_table(formula: str, decimal: str, old: str, new: str) -> str:
+    """La tabla `old` ahora se llama `new`: en `Ventas[Monto]` y en el nombre escrito solo (`SUMA(Ventas)`)."""
+    key = old.casefold()
+
+    def fn(t: Token) -> str | None:
+        if t.kind == "name":
+            return new if t.text.casefold() == key else None
+        s = t.sref
+        if s is not None and s.table is not None and s.table.casefold() == key:
+            return new + t.text[s.head :]
+        return None
+
+    return tables(formula, decimal, fn)
+
+
+def rename_columns(formula: str, decimal: str, table: str, names: dict[str, str], home: str | None) -> str:
+    """Columnas de la tabla `table` que cambiaron de nombre (`names`: nombre anterior sin mayúsculas → nuevo).
+    `home` es la tabla donde está la fórmula (las referencias sin nombre de tabla, `[@Monto]`, son de ella)."""
+    key = table.casefold()
+
+    def fn(t: Token) -> str | None:
+        s = t.sref
+        owner = None if s is None else (s.table if s.table is not None else home)
+        if s is None or owner is None or owner.casefold() != key:
+            return None
+        cols = {
+            i: names[p.value.casefold()]
+            for i, p in enumerate(s.parts)
+            if p.kind == "col" and p.value.casefold() in names
+        }
+        return st.rebuild(s, s.table, cols) if cols else None
+
+    return tables(formula, decimal, fn)
+
+
+def table_a1(geom: st.TableGeom, s: st.SRef | None, home_sheet: str | None, row: int | None) -> str:
+    """Una referencia a la tabla como celdas (al convertirla en rango y al exportar): `$C$2:$C$10`, y «esta fila»
+    como `$C5` (la fila relativa, como Excel). `s` None = el nombre de la tabla solo (sus datos); `home_sheet` None
+    = siempre con el nombre de la hoja."""
+    this = s is not None and "this_row" in s.items
+    if this and row is None:
+        return "#REF!"
+    try:
+        r0, c0, r1, c1 = st.data_area(geom) if s is None else st.area(geom, s, row if row is not None else -1)
+    except XlError:
+        return "#REF!"
+    same = home_sheet is not None and home_sheet.casefold() == geom.sheet.casefold()
+    return ref_text(
+        Ref(None if same else geom.sheet, r0, c0, r1, c1, not this, True, not this, True, single=r0 == r1 and c0 == c1)
+    )
+
+
+def unstructure(
+    formula: str,
+    decimal: str,
+    find: Callable[[str | None], st.TableGeom | None],
+    home_sheet: str | None,
+    row: int | None,
+    only: str | None = None,
+) -> str:
+    """Las referencias a tablas como celdas. `find(nombre en mayúsculas)` da la tabla y `find(None)` la tabla donde
+    está la fórmula. Con `only`, solo las de esa tabla; si no, una referencia a una tabla que no existe es #REF!."""
+
+    def fn(t: Token) -> str | None:
+        s = t.sref
+        if s is None:
+            geom = find(t.text.upper())  # un nombre escrito solo puede ser una tabla (o un nombre definido)
+        else:
+            geom = find(s.table.upper() if s.table else None)
+            if geom is None:
+                return None if only is not None else "#REF!"
+        if geom is None or (only is not None and geom.name.casefold() != only.casefold()):
+            return None
+        return table_a1(geom, s, home_sheet, row)
+
+    return tables(formula, decimal, fn)
 
 
 def _keep_sheet_spelling(original: str, old: Ref, new: Ref) -> str:

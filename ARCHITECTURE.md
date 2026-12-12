@@ -251,7 +251,7 @@ Libros → hojas → celdas dispersas (`sheet_cells`, solo lo que tiene contenid
 lote de operaciones validado que se aplica en una transacción y devuelve su inversa (deshacer = aplicar la inversa);
 cada lote sube la revisión del libro y queda en `workbook_ops`. La interfaz pide solo los bloques visibles (100×26)
 y dibuja una cuadrícula virtualizada. Las fórmulas se calculan solo en el servidor (`app/sheets/calc/`: lexer →
-parser → evaluador con 190 funciones); el grafo de dependencias vive en `sheet_formula_refs` y cada lote recalcula
+parser → evaluador con 191 funciones); el grafo de dependencias vive en `sheet_formula_refs` y cada lote recalcula
 solo lo afectado, dentro de la misma transacción. Los nombres definidos se guardan con el libro (`workbooks.names`)
 y cada fórmula registra los que usa (`sheet_formulas.names`, índice GIN) para recalcular solo lo necesario cuando
 cambia uno. Importar y exportar (`app/sheets/files/`) pasa por un modelo intermedio (`BookData`) común a todos los
@@ -288,7 +288,12 @@ formato (en desarrollo; hoy solo en el servidor) se guardan por hoja en `workboo
 estructura (`table_add` / `table_update` / `table_delete`, inversa `table_restore`); insertar y eliminar filas,
 columnas o celdas las mueve con el mismo `_dims` (`tables.shift` con la franja), y al final de cada lote
 `Applier.sync_tables()` vuelve a leer los encabezados y la fila de totales que el lote tocó, antes de recalcular y
-de revisar la validación. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+de revisar la validación. Las referencias a tablas (`Tabla1[Monto]`, `[@Monto]`) son un token más del lexer
+(`app/sheets/calc/structured.py` las lee y dice qué celdas leen); el nombre de la tabla entra en `sheet_formulas.names`
+como un nombre definido, y el lote compara la forma de las tablas al empezar y al terminar: las que cambiaron se
+tratan como nombres cambiados (se vuelven a indexar y recalcular sus fórmulas). Renombrar una tabla o una columna,
+convertirla en rango, copiar fuera de ella o duplicar la hoja reescriben el texto de las fórmulas y de los nombres a
+nivel de tokens (`rewrite.py`), con su inversa. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

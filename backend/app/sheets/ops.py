@@ -24,6 +24,7 @@ from app.sheets import condformat, display, filtering, page, ranged, search, sor
 from app.sheets import tables as tbl
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
+from app.sheets.calc import structured as st
 from app.sheets.calc import xl
 from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
 from app.sheets.calc.parser import ParseError
@@ -803,6 +804,7 @@ class Applier:
         self.info: dict[str, Any] = {}  # datos extra para la respuesta (p. ej. cuántos textos se reemplazaron)
         self.checks: dict[tuple[uuid.UUID, int, int], str] = {}  # celdas escritas que pasan por la validación
         self.recalc = Recalc(self)
+        self._tables_at_start = self._table_shapes()
 
     # ---- acceso
 
@@ -956,13 +958,15 @@ class Applier:
         for p in op.cells:
             last[(p.r, p.c)] = p if (p.r, p.c) not in last else _merge_patch(last[(p.r, p.c)], p)
         old = self._cells_at(sheet, list(last))
+        if any(p.input and "[" in p.input for p in last.values()):
+            self.recalc.load_tables()
         states, prev = [], []
         for (r, c), p in last.items():
             before = old.get((r, c))
             raw = before.input if before else None
             style = before.style if before else None
             if "input" in p.model_fields_set:
-                raw, style = self._typed(p.input or None, style)
+                raw, style = self._typed(p.input or None, style, (sheet, r, c))
             if "style" in p.model_fields_set:
                 style = merge_style(style, p.style) if p.style is not None else None
             states.append(self._state(r, c, raw, style))
@@ -972,11 +976,16 @@ class Applier:
         self._write(sheet, states)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
-    def _typed(self, raw: str | None, style: dict[str, Any] | None) -> tuple[str | None, dict[str, Any] | None]:
-        """Lo que se escribe en una celda: las fórmulas se normalizan y algunas dan formato (=HOY() → fecha)."""
+    def _typed(
+        self, raw: str | None, style: dict[str, Any] | None, at: tuple[WorkbookSheet, int, int] | None = None
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """Lo que se escribe en una celda: las fórmulas se normalizan y algunas dan formato (=HOY() → fecha). Con la
+        celda (`at`, y las tablas ya cargadas), las referencias a tablas toman las mayúsculas de la tabla."""
         if raw is not None and fx.is_formula(raw):
             decimal = self.settings.get("decimal", ".")
             raw = fx.normalize(raw, decimal)  # como Excel: =suma(a1) → =SUMA(A1)
+            if at is not None and "[" in raw:
+                raw = self._canon_tables(raw, *at)
             fmt = auto_format(raw, decimal)
             if fmt and not (style and "nf" in style):
                 style = {**(style or {}), "nf": fmt}
@@ -987,6 +996,7 @@ class Applier:
             raise _limit("sheet.invalid_range", "Para reemplazar en una selección indica la hoja.")
         pattern = search.WildcardPattern(op.query, match_case=op.match_case, whole_cell=op.whole_cell)
         targets = [self.sheet(op.sheet)] if op.sheet else [s for s in self.live() if not s.hidden]
+        self.recalc.load_tables()
         decimal = self.settings.get("decimal", ".")
         inverse: list[dict[str, Any]] = []
         for sheet in targets:
@@ -1018,7 +1028,7 @@ class Applier:
                 ):
                     self.info["skipped"] = self.info.get("skipped", 0) + 1
                     continue
-                raw, style = self._typed(new or None, x.style)
+                raw, style = self._typed(new or None, x.style, (sheet, x.row, x.col))
                 states.append(self._state(x.row, x.col, raw, style))
                 prev.append(self._prev(x.row, x.col, x))
                 self.info["replaced"] = self.info.get("replaced", 0) + count
@@ -1271,6 +1281,12 @@ class Applier:
         source = {(x.row - src.r0, x.col - src.c0): x for x in self._cells_in(src_sheet, src)}
         before = {(x.row, x.col): x for x in self._cells_in(dst_sheet, dst)}
         decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        self.recalc.load_tables()
+        moving = {  # cortar una tabla completa la mueve: sus fórmulas siguen dentro de ella
+            t.name.upper()
+            for t in self.recalc.geoms_by_sheet.get(src_sheet.id, [])
+            if op.cut and src.contains(t.range[0], t.range[1]) and src.contains(t.range[2], t.range[3])
+        }
         states, prev = [], []
         for r, c in dst.cells():
             pr, pc = (r - dst.r0) % h, (c - dst.c0) % w
@@ -1285,6 +1301,8 @@ class Applier:
                         else rw.shift(r - x.row, c - x.col)
                     )
                     raw = rw.rewrite(raw, decimal, adjust)
+                    if "[" in raw:
+                        raw = self._leave_table(raw, src_sheet, (x.row, x.col), dst_sheet, (r, c), moving)
                 state = {
                     "r": r,
                     "c": c,
@@ -1844,6 +1862,7 @@ class Applier:
         )
         self.sheets[copy.id] = copy
         self._rename_clashing_tables(copy)  # como el nombre de una tabla es único en el libro, la copia lleva otro
+        self._follow_copied_tables(source, copy)
         index = live.index(source) + 1
         self._renumber([*live[:index], copy, *live[index:]])
         self.new_sheet = copy.id
@@ -2425,6 +2444,8 @@ class Applier:
             self._put_table(sheet, table.model_copy(update=changes))
         # Las partes que mueven celdas van después; deshacer las regresa y al final deja las tablas como estaban.
         inverse: list[dict[str, Any]] = []
+        if "name" in changes:
+            inverse = self._rename_table_refs(table.name, changes["name"])
         if op.range is not None:
             inverse = [*self._resize_table(sheet, op.id, op.range), *inverse]
         if op.header is not None and op.header != self._table(sheet, op.id).header:
@@ -2545,10 +2566,13 @@ class Applier:
         return found is not None
 
     def _op_table_delete(self, op: TableDelete) -> list[dict[str, Any]]:
+        """Convertir en rango: las celdas se quedan como están y las fórmulas que leían la tabla leen sus celdas."""
         sheet = self.sheet(op.sheet)
         items = tbl.load(sheet.tables)
-        del items[tbl.find(items, op.id)]
-        return self._save_tables(sheet, items)
+        index = tbl.find(items, op.id)
+        inverse = self._unstructure_refs(items[index].name)
+        del items[index]
+        return [*inverse, *self._save_tables(sheet, items)]
 
     def _op_table_restore(self, op: TableRestore) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2578,6 +2602,153 @@ class Applier:
             return self._save_tables(src_sheet, [*staying, *moved])
         return [*self._save_tables(src_sheet, staying), *self._save_tables(dst_sheet, [*others, *moved])]
 
+    # ---- fórmulas que leen tablas
+
+    def _table_shapes(self) -> dict[str, tuple[Any, ...]]:
+        """Lo que importa de cada tabla a las fórmulas que la leen, por nombre en mayúsculas."""
+        out: dict[str, tuple[Any, ...]] = {}
+        for s in self.live():
+            for t in s.tables or []:
+                out[str(t["name"]).upper()] = (
+                    s.id,
+                    tuple(t["range"]),
+                    t.get("header", True),
+                    t.get("totals", False),
+                    tuple(str(x["name"]).casefold() for x in t.get("columns") or []),
+                )
+        return out
+
+    def _mark_table_changes(self) -> None:
+        """Las fórmulas que leen una tabla que cambió (de lugar, de tamaño, de columnas o de nombre; nueva o
+        eliminada) se vuelven a indexar y a calcular, como las que usan un nombre definido que cambió."""
+        now = self._table_shapes()
+        start = self._tables_at_start
+        self.recalc.names_changed |= {n for n in start.keys() | now.keys() if start.get(n) != now.get(n)}
+
+    def _table_users(self, names: set[str]) -> list[tuple[uuid.UUID, int, int]]:
+        """Las fórmulas que usan esas tablas: las del índice y las escritas en este lote (todavía sin indexar)."""
+        keys = set(self.recalc.name_users({n.upper() for n in names}))
+        keys.update(k for k, v in self.changed.items() if fx.is_formula(v.get("input")))
+        return sorted(keys)
+
+    def _rewrite_name_defs(self, fn: Callable[[str], str]) -> list[dict[str, Any]]:
+        """Cambia las definiciones de los nombres definidos con `fn`. Devuelve cómo deshacerlo."""
+        before = [dict(x) for x in self.wb.names or []]
+        names, changed = [], set()
+        for item in before:
+            new = fn(str(item["formula"]))
+            if new != item["formula"]:
+                changed.add(str(item["name"]))
+                item = {**item, "formula": new}
+            names.append(item)
+        if not changed:
+            return []
+        self._set_names(names, changed)
+        return [{"type": "names_restore", "names": before}]
+
+    def _canon_tables(self, raw: str, sheet: WorkbookSheet, r: int, c: int) -> str:
+        """`=SUMA(tabla1[monto])` → `=SUMA(Tabla1[Monto])`: los nombres de la tabla y de sus columnas como están, y
+        los especificadores (#Totales…) con sus mayúsculas, como Excel al escribir la fórmula."""
+        decimal = str(self.settings.get("decimal", "."))
+
+        def fn(t: fx.Token) -> str | None:
+            s = t.sref
+            if s is None:
+                return None
+            geom = self.recalc.geoms.get(s.table.upper()) if s.table else self.recalc.table_at(sheet.id, r, c)
+            if geom is None:
+                return None
+            cols = {i: name for i, p in enumerate(s.parts) if p.kind == "col" and (name := geom.column_name(p.value))}
+            return st.rebuild(s, geom.name if s.table else None, cols, items="canon")
+
+        return rw.tables(raw, decimal, fn)
+
+    def _leave_table(
+        self,
+        raw: str,
+        src_sheet: WorkbookSheet,
+        src_at: tuple[int, int],
+        dst_sheet: WorkbookSheet,
+        dst_at: tuple[int, int],
+        moving: set[str],
+    ) -> str:
+        """Una fórmula con `[@Monto]` que se copia o se mueve fuera de su tabla lleva el nombre de la tabla
+        (`Tabla1[@Monto]`), como en Excel: fuera de ella no se sabría de qué tabla es."""
+        geom = self.recalc.table_at(src_sheet.id, *src_at)
+        if geom is None or geom.name.upper() in moving or (dst_sheet.id == src_sheet.id and geom.contains(*dst_at)):
+            return raw
+        decimal = str(self.settings.get("decimal", "."))
+        return rw.tables(
+            raw, decimal, lambda t: geom.name + t.text if t.sref is not None and t.sref.table is None else None
+        )
+
+    def _rename_table_refs(self, old: str, new: str) -> list[dict[str, Any]]:
+        """Como Excel: las fórmulas y los nombres definidos que usaban la tabla usan su nombre nuevo."""
+        decimal = str(self.settings.get("decimal", "."))
+        prev = self._rewrite_inputs(
+            self._table_users({old}), lambda _sheet: lambda raw: rw.rename_table(raw, decimal, old, new)
+        )
+        return [*self._restore_ops(prev), *self._rewrite_name_defs(lambda f: rw.rename_table(f, decimal, old, new))]
+
+    def _rename_column_refs(self, renamed: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
+        """Columnas que cambiaron de nombre (por tabla: nombre anterior sin mayúsculas → nuevo): las fórmulas que
+        las usaban usan el nombre nuevo, como en Excel."""
+        decimal = str(self.settings.get("decimal", "."))
+        self.recalc.load_tables()
+
+        def fn(sheet: WorkbookSheet, r: int, c: int, raw: str) -> str:
+            home = self.recalc.table_at(sheet.id, r, c)
+            for table, names in renamed.items():
+                raw = rw.rename_columns(raw, decimal, table, names, home.name if home else None)
+            return raw
+
+        prev = self._rewrite_cells(self._table_users(set(renamed)), fn)
+
+        def defs(formula: str) -> str:
+            for table, names in renamed.items():
+                formula = rw.rename_columns(formula, decimal, table, names, None)
+            return formula
+
+        return [*self._restore_ops(prev), *self._rewrite_name_defs(defs)]
+
+    def _unstructure_refs(self, name: str) -> list[dict[str, Any]]:
+        """Convertir en rango: las referencias a la tabla se vuelven celdas (`Tabla1[Monto]` → `$C$2:$C$10`, y
+        «esta fila» → `$C5`), también en los nombres definidos."""
+        decimal = str(self.settings.get("decimal", "."))
+        self.recalc.load_tables()
+        geoms = self.recalc.geoms
+
+        def fn(sheet: WorkbookSheet, r: int, c: int, raw: str) -> str:
+            def find(key: str | None) -> st.TableGeom | None:
+                return geoms.get(key) if key else self.recalc.table_at(sheet.id, r, c)
+
+            return rw.unstructure(raw, decimal, find, sheet.name, r, only=name)
+
+        prev = self._rewrite_cells(self._table_users({name}), fn)
+        defs = self._rewrite_name_defs(
+            lambda f: rw.unstructure(f, decimal, lambda key: geoms.get(key) if key else None, None, None, only=name)
+        )
+        return [*self._restore_ops(prev), *defs]
+
+    def _follow_copied_tables(self, source: WorkbookSheet, copy: WorkbookSheet) -> None:
+        """Como Excel: en la copia de una hoja, las fórmulas que leían las tablas de la hoja leen las de la copia."""
+        old = {str(t["id"]): str(t["name"]) for t in source.tables or []}
+        pairs = [(old[str(t["id"])], str(t["name"])) for t in copy.tables or [] if old.get(str(t["id"])) != t["name"]]
+        if not pairs:
+            return
+        decimal = str(self.settings.get("decimal", "."))
+
+        def follow(raw: str) -> str:
+            for a, b in pairs:
+                raw = rw.rename_table(raw, decimal, a, b)
+            return raw
+
+        rows = self.db.execute(
+            text("SELECT row, col, input FROM sheet_cells WHERE sheet_id = :s AND input LIKE '=%'"), {"s": copy.id}
+        ).all()
+        keys = [(copy.id, x.row, x.col) for x in rows if follow(x.input) != x.input]
+        self._rewrite_inputs(keys, lambda _sheet: follow)
+
     def sync_tables(self) -> None:
         """Al terminar el lote, como en Excel: los encabezados de las tablas son los nombres de sus columnas (texto
         fijo, únicos y nunca vacíos) y cada columna recuerda qué muestra en la fila de totales. Deshacer regresa
@@ -2586,6 +2757,7 @@ class Applier:
         for sheet_id, r, c in self.changed:
             touched[sheet_id][r].append(c)
         word = tbl.words(self.settings)[1]
+        renamed: dict[str, dict[str, str]] = {}
         for sheet_id, rows in touched.items():
             sheet = self.sheets.get(sheet_id)
             if sheet is None or sheet.deleted_at is not None or not sheet.tables:
@@ -2597,8 +2769,12 @@ class Applier:
                 r0, c0, r1, c1 = table.range
                 heads = sorted({c for c in rows.get(r0, []) if c0 <= c <= c1}) if table.header else []
                 if heads:
+                    old_names = [col.name for col in table.columns]
                     table, written = self._sync_header(sheet, table, heads, word)
                     inverse = [*written, *inverse]
+                    pairs = {a.casefold(): b.name for a, b in zip(old_names, table.columns, strict=True) if a != b.name}
+                    if pairs:
+                        renamed[table.name] = pairs
                 if table.totals and any(c0 <= c <= c1 for c in rows.get(r1, [])):
                     table = self._sync_totals(sheet, table)
                 items.append(table)
@@ -2606,6 +2782,9 @@ class Applier:
             if sheet.tables != before:
                 inverse.append({"type": "table_restore", "sheet": str(sheet.id), "tables": before})
             self.inverse[0:0] = inverse
+        if renamed:
+            self.inverse[0:0] = self._rename_column_refs(renamed)
+        self._mark_table_changes()
 
     def _sync_header(
         self, sheet: WorkbookSheet, table: tbl.Table, cols: list[int], word: str
@@ -2808,6 +2987,23 @@ class Applier:
         skip: Callable[[uuid.UUID, int, int], bool] | None = None,
     ) -> dict[uuid.UUID, list[dict[str, Any]]]:
         """Cambia el texto de esas fórmulas con `make(hoja)`. Devuelve lo anterior, por hoja, para poder deshacer."""
+        made: dict[uuid.UUID, Callable[[str], str]] = {}
+
+        def fn(sheet: WorkbookSheet, _r: int, _c: int, raw: str) -> str:
+            if sheet.id not in made:
+                made[sheet.id] = make(sheet)
+            return made[sheet.id](raw)
+
+        return self._rewrite_cells(keys, fn, skip)
+
+    def _rewrite_cells(
+        self,
+        keys: list[tuple[uuid.UUID, int, int]],
+        fn: Callable[[WorkbookSheet, int, int, str], str],
+        skip: Callable[[uuid.UUID, int, int], bool] | None = None,
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """Cambia el texto de esas fórmulas con `fn(hoja, fila, columna, fórmula)`. Devuelve lo anterior, por hoja,
+        para poder deshacer."""
         by_sheet: dict[uuid.UUID, list[tuple[int, int]]] = defaultdict(list)
         for s, r, c in keys:
             if skip is None or not skip(s, r, c):
@@ -2817,12 +3013,11 @@ class Applier:
             sheet = self.sheets.get(sid)
             if sheet is None or sheet.deleted_at is not None:
                 continue
-            fn = make(sheet)
             states, before = [], []
             for (r, c), x in sorted(self._cells_at(sheet, coords).items()):
                 if not x.input or not fx.is_formula(x.input):
                     continue
-                new = fn(x.input)
+                new = fn(sheet, r, c, x.input)
                 if new != x.input:
                     states.append(self._state(r, c, new, x.style, auto=False))
                     before.append(self._prev(r, c, x))

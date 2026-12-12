@@ -2,6 +2,7 @@
 
 Acepta lo que aceptan Excel y Google Sheets en español y en inglés:
 - referencias `A1`, `$A$1`, `A1:B2`, `A:C`, `3:5`, `Hoja2!A1`, `'Mi hoja'!A1:B2`;
+- referencias a tablas (`Tabla1[Monto]`, `Tabla1[[#Totales];[Monto]]`, `[@Monto]`; ver `structured`);
 - números con el separador decimal del libro (`1.5` o `1,5`), texto entre comillas (`""` es una comilla),
   VERDADERO/FALSO (TRUE/FALSE) y errores (`#N/A`, `#¡DIV/0!` se escribe `#DIV/0!`);
 - separador de argumentos `;` siempre, y `,` cuando la coma no es el separador decimal.
@@ -11,6 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from app.sheets.calc import structured as st
 from app.sheets.refs import MAX_COLS, MAX_ROWS, col_index, col_letters
 from app.sheets.values import ERRORS
 
@@ -18,7 +20,7 @@ PARSE_ERROR = "#ERROR!"  # fórmula que no se puede leer (igual que Google Sheet
 ALL_ERRORS = frozenset({*ERRORS, PARSE_ERROR})
 BOOL_WORDS = {"TRUE": True, "VERDADERO": True, "FALSE": False, "FALSO": False}
 
-Kind = Literal["num", "str", "bool", "err", "ref", "func", "name", "op", "lparen", "rparen", "sep", "ws", "bad"]
+Kind = Literal["num", "str", "bool", "err", "ref", "sref", "func", "name", "op", "lparen", "rparen", "sep", "ws", "bad"]
 
 _SHEET_U = r"[A-Za-z_À-ɏ][\w.À-ɏ]*"
 _SHEET_Q = r"'(?:[^']|'')+'"
@@ -71,6 +73,7 @@ class Token:
     text: str
     pos: int
     ref: Ref | None = None
+    sref: st.SRef | None = None  # referencia a una tabla
 
 
 def _cell(text: str) -> tuple[int, int, bool, bool]:
@@ -194,10 +197,23 @@ def tokenize(body: str, decimal: str = ".") -> list[Token]:
                 out.append(Token("num", m.group(0), i))
                 i = m.end()
                 continue
+        if ch == "[":  # [@Monto]: una columna de la tabla donde está la fórmula
+            got = st.read(body, i, i)
+            if got is not None:
+                out.append(Token("sref", body[i : got[1]], i, sref=got[0]))
+                i = got[1]
+            else:
+                out.append(Token("bad", ch, i))
+                i += 1
+            continue
         m = _IDENT.match(body, i)
         if m:
             word = m.group(0)
             j = m.end()
+            if j < n and body[j] == "[" and (got := st.read(body, i, j)) is not None:
+                out.append(Token("sref", body[i : got[1]], i, sref=got[0]))
+                i = got[1]
+                continue
             if j < n and body[j] == "(":
                 out.append(Token("func", word, i))
             elif word.upper() in BOOL_WORDS:

@@ -3,7 +3,7 @@ el libro, encabezados que son los nombres de las columnas, fila de totales, esti
 con sus celdas. Deshacer deja todo exactamente como estaba."""
 
 from tests.test_spreadsheet import apply, cells, new_book, put, snapshot
-from tests.test_spreadsheet_formulas import add_sheet, inputs
+from tests.test_spreadsheet_formulas import add_sheet, inputs, n, values
 
 
 def meta(client, wb, sheet):
@@ -423,10 +423,17 @@ def test_style_options_resize_and_convert_to_range(client):
     assert busy["error"]["code"] == "sheet.table_resize_totals"
 
     snap = snapshot(client, wb, s1)
+    assert snap[1][(4, 2)][0] == "=SUBTOTALES(109,Tabla1[Monto])"
+    assert values(client, wb, s1, (4, 2, 4, 2)) == {(4, 2): n(405.5)}
     gone = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
-    assert tables(client, wb, s1) == [] and snapshot(client, wb, s1) == snap
+    # Convertir en rango deja las celdas igual; las fórmulas que nombraban la tabla pasan a direcciones normales.
+    after = snapshot(client, wb, s1)
+    assert tables(client, wb, s1) == [] and after[0] == snap[0]
+    assert {k: v for k, v in after[1].items() if k != (4, 2)} == {k: v for k, v in snap[1].items() if k != (4, 2)}
+    assert after[1][(4, 2)][0] == "=SUBTOTALES(109,$C$2:$C$4)"
+    assert values(client, wb, s1, (4, 2, 4, 2)) == {(4, 2): n(405.5)}
     undo(client, wb, gone)
-    assert tables(client, wb, s1)[0]["id"] == tid
+    assert tables(client, wb, s1)[0]["id"] == tid and snapshot(client, wb, s1) == snap
     missing = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": "nada"}, status=404)
     assert missing["error"]["code"] == "sheet.table_not_found"
 
@@ -446,3 +453,269 @@ def test_table_restore_is_validated(client):
     ):
         r = apply(client, wb, {"type": "table_restore", "sheet": s1, "tables": [bad]}, status=422)
         assert r["error"]["code"] == "request.invalid", bad
+
+
+# ---- referencias a tablas en las fórmulas (Tabla1[Monto], [@Monto], SUBTOTALES) --------------------------------
+
+
+def priced(client, wb, s1):
+    """Ventas con una columna «Total» calculada en cada fila: =[@Cantidad]*[@Monto]."""
+    apply(client, wb, sales(s1), put(s1, (0, 3, "Total")), add(s1, (0, 0, 3, 3)))
+    apply(client, wb, put(s1, *[(r, 3, "=[@Cantidad]*[@Monto]") for r in (1, 2, 3)]))
+    return tables(client, wb, s1)[0]["id"]
+
+
+def name_put(name, formula):
+    return {"type": "name_put", "name": name, "formula": formula}
+
+
+def defined(client, wb):
+    return {x["name"]: x["formula"] for x in client.get(f"/api/workbooks/{wb['id']}").json()["names"]}
+
+
+def test_formulas_read_tables_and_follow_them_when_they_grow(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    tid = priced(client, wb, s1)
+    apply(
+        client,
+        wb,
+        put(
+            s1,
+            (0, 5, "=suma(tabla1[TOTAL])"),
+            (0, 6, "=SUMA(Tabla1[[#Datos];[Cantidad]])"),
+            (0, 7, "=FILAS(Tabla1)"),
+            (0, 8, "=CONTARA(Tabla1[#Encabezados])"),
+        ),
+    )
+    got = inputs(client, wb, s1, (0, 0, 9, 9))
+    assert got[(0, 5)] == "=SUMA(Tabla1[Total])"  # con las mayúsculas de la tabla y de la columna
+    assert got[(1, 3)] == "=[@Cantidad]*[@Monto]"
+    vals = values(client, wb, s1, (0, 0, 9, 9))
+    assert [vals[(r, 3)] for r in (1, 2, 3)] == [n(300), n(355), n(220)]
+    assert [vals[(0, c)] for c in (5, 6, 7, 8)] == [n(875), n(13), n(3), n(4)]
+
+    # Una fila nueva dentro de la tabla: las fórmulas que la nombran ya la cuentan.
+    grown = apply(client, wb, {"type": "insert_rows", "sheet": s1, "at": 2, "count": 1})
+    assert tables(client, wb, s1)[0]["range"] == [0, 0, 4, 3]
+    assert values(client, wb, s1, (0, 7, 0, 7)) == {(0, 7): n(4)}
+    typed = apply(client, wb, put(s1, (2, 0, "Lija"), (2, 1, "4"), (2, 2, "25"), (2, 3, "=[@Cantidad]*[@Monto]")))
+    vals = values(client, wb, s1, (0, 0, 9, 9))
+    assert vals[(2, 3)] == n(100) and [vals[(0, c)] for c in (5, 6)] == [n(975), n(17)]
+
+    # La fila de totales: SUBTOTALES de la columna, y las fórmulas de fuera siguen leyendo solo los datos.
+    total = apply(client, wb, update(s1, tid, totals=True), put(s1, (1, 5, "=Tabla1[[#Totales];[Total]]")))
+    assert inputs(client, wb, s1, (5, 3, 5, 3)) == {(5, 3): "=SUBTOTALES(109,Tabla1[Total])"}
+    vals = values(client, wb, s1, (0, 0, 9, 9))
+    assert vals[(5, 3)] == n(975) and vals[(0, 5)] == n(975) and vals[(1, 5)] == n(975)
+
+    # Deshacer, de lo último a lo primero, deja todo como estaba.
+    undo(client, wb, total)
+    assert tables(client, wb, s1)[0]["range"] == [0, 0, 4, 3] and not tables(client, wb, s1)[0]["totals"]
+    undo(client, wb, typed)
+    undo(client, wb, grown)
+    assert tables(client, wb, s1)[0]["range"] == [0, 0, 3, 3]
+    assert values(client, wb, s1, (0, 5, 0, 8)) == {(0, 5): n(875), (0, 6): n(13), (0, 7): n(3), (0, 8): n(4)}
+
+
+def test_renaming_a_table_or_a_column_rewrites_the_formulas_and_undo_restores_them(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(client, wb, sales(s1), add(s1, (0, 0, 3, 2)))
+    tid = tables(client, wb, s1)[0]["id"]
+    apply(
+        client,
+        wb,
+        name_put("Montos", "=Tabla1[Monto]"),
+        put(s1, (0, 5, "=SUMA(Tabla1[Monto])"), (1, 5, "=Tabla1[@Cantidad]*2"), (2, 5, "=SUMA(Montos)+SUMA(Tabla1)")),
+    )
+    before = (inputs(client, wb, s1, (0, 5, 3, 5)), defined(client, wb))
+    vals = values(client, wb, s1, (0, 5, 3, 5))
+    assert vals == {(0, 5): n(405.5), (1, 5): n(4), (2, 5): n(405.5 + 418.5)}
+
+    renamed = apply(client, wb, update(s1, tid, name="Ventas"))
+    assert inputs(client, wb, s1, (0, 5, 3, 5)) == {
+        (0, 5): "=SUMA(Ventas[Monto])",
+        (1, 5): "=Ventas[@Cantidad]*2",
+        (2, 5): "=SUMA(Montos)+SUMA(Ventas)",
+    }
+    assert defined(client, wb)["Montos"] == "=Ventas[Monto]"
+    assert values(client, wb, s1, (0, 5, 3, 5)) == vals
+    undo(client, wb, renamed)
+    assert (inputs(client, wb, s1, (0, 5, 3, 5)), defined(client, wb)) == before
+
+    # Cambiar el encabezado cambia el nombre de la columna en las fórmulas que la nombran.
+    header = apply(client, wb, put(s1, (0, 2, "Importe")))
+    assert inputs(client, wb, s1, (0, 5, 0, 5)) == {(0, 5): "=SUMA(Tabla1[Importe])"}
+    assert defined(client, wb)["Montos"] == "=Tabla1[Importe]"
+    assert values(client, wb, s1, (0, 5, 3, 5)) == vals
+    undo(client, wb, header)
+    assert (inputs(client, wb, s1, (0, 5, 3, 5)), defined(client, wb)) == before
+    # Un nombre de columna que necesita corchetes los lleva.
+    apply(client, wb, put(s1, (0, 2, "Precio $")))
+    assert inputs(client, wb, s1, (0, 5, 0, 5)) == {(0, 5): "=SUMA(Tabla1[[Precio $]])"}
+    assert values(client, wb, s1, (0, 5, 0, 5)) == {(0, 5): n(405.5)}
+
+
+def test_converting_to_a_range_writes_the_references_as_cells(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    tid = priced(client, wb, s1)
+    apply(client, wb, name_put("Montos", "=Tabla1[Monto]"), put(s1, (0, 5, "=SUMA(Tabla1[Total])+SUMA(Tabla1)")))
+    vals = values(client, wb, s1, (0, 0, 5, 5))
+    before = (inputs(client, wb, s1, (0, 0, 5, 5)), defined(client, wb))
+    gone = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
+    got = inputs(client, wb, s1, (0, 0, 5, 5))
+    assert [got[(r, 3)] for r in (1, 2, 3)] == ["=$B2*$C2", "=$B3*$C3", "=$B4*$C4"]
+    assert got[(0, 5)] == "=SUMA($D$2:$D$4)+SUMA($A$2:$D$4)"
+    assert defined(client, wb)["Montos"] == "='Hoja 1'!$C$2:$C$4"
+    assert values(client, wb, s1, (0, 0, 5, 5)) == vals
+    undo(client, wb, gone)
+    assert (inputs(client, wb, s1, (0, 0, 5, 5)), defined(client, wb)) == before
+
+
+def test_copying_a_formula_out_of_its_table_names_the_table(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    priced(client, wb, s1)
+    s2 = add_sheet(client, wb)
+
+    def copy(dst, sheet=None):
+        return {"type": "copy", "sheet": sheet or s1, "src_sheet": s1, "src": [1, 3, 1, 3], "dst": list(dst)}
+
+    apply(client, wb, copy((1, 6, 1, 6)), copy((2, 0, 2, 0), s2), copy((8, 6, 8, 6)))
+    # «Esta fila» depende solo de su fila: cambiar B3 recalcula D3 y la copia en la fila 3 de la otra hoja.
+    deps = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=2&c=1").json()["dependents"]
+    assert sorted((d["sheet"], d["r"], d["c"]) for d in deps) == sorted([(s1, 2, 3), (s2, 2, 0)])
+    # Dentro de su tabla se queda como está; justo debajo ya no es de la tabla (no crece sola, a diferencia de Excel).
+    apply(client, wb, put(s1, (3, 3, "")), copy((3, 3, 3, 3)), copy((4, 3, 4, 3)))
+    assert inputs(client, wb, s1, (3, 3, 4, 3)) == {
+        (3, 3): "=[@Cantidad]*[@Monto]",
+        (4, 3): "=Tabla1[@Cantidad]*Tabla1[@Monto]",
+    }
+    assert values(client, wb, s1, (3, 3, 4, 3)) == {(3, 3): n(220), (4, 3): {"t": "e", "v": "#VALUE!"}}
+    assert inputs(client, wb, s1, (1, 6, 8, 6)) == {
+        (1, 6): "=Tabla1[@Cantidad]*Tabla1[@Monto]",
+        (8, 6): "=Tabla1[@Cantidad]*Tabla1[@Monto]",
+    }
+    assert values(client, wb, s1, (1, 6, 8, 6)) == {(1, 6): n(300), (8, 6): {"t": "e", "v": "#VALUE!"}}
+    assert inputs(client, wb, s2, (2, 0, 2, 0)) == {(2, 0): "=Tabla1[@Cantidad]*Tabla1[@Monto]"}
+    assert values(client, wb, s2, (2, 0, 2, 0)) == {(2, 0): n(355)}  # la misma fila, en otra hoja
+
+
+def test_duplicating_a_sheet_points_its_formulas_to_the_copied_tables(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(client, wb, sales(s1), add(s1, (0, 0, 3, 2)), put(s1, (0, 5, "=SUMA(Tabla1[Monto])")))
+    dup = apply(client, wb, {"type": "sheet_duplicate", "sheet": s1})
+    s2 = next(s["id"] for s in client.get(f"/api/workbooks/{wb['id']}").json()["sheets"] if s["id"] != s1)
+    assert tables(client, wb, s2)[0]["name"] == "Tabla1_2"
+    assert inputs(client, wb, s2, (0, 5, 0, 5)) == {(0, 5): "=SUMA(Tabla1_2[Monto])"}
+    apply(client, wb, put(s2, (1, 2, "1000")))
+    assert values(client, wb, s2, (0, 5, 0, 5)) == {(0, 5): n(1255.5)}
+    assert values(client, wb, s1, (0, 5, 0, 5)) == {(0, 5): n(405.5)}
+    undo(client, wb, dup)
+    assert [s["id"] for s in client.get(f"/api/workbooks/{wb['id']}").json()["sheets"]] == [s1]
+
+
+def test_subtotals_leave_out_filtered_and_hidden_rows(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(
+        client,
+        wb,
+        sales(s1),
+        put(s1, (5, 2, "=SUBTOTALES(9,C2:C4)"), (6, 2, "=SUBTOTALES(109,C2:C6)"), (7, 2, "=SUMA(C2:C4)")),
+    )
+
+    def totals():
+        got = values(client, wb, s1, (5, 2, 7, 2))
+        return [got[(r, 2)]["v"] for r in (5, 6, 7)]
+
+    assert totals() == [405.5, 405.5, 405.5]  # el segundo no cuenta al primero
+    apply(
+        client,
+        wb,
+        {"type": "filter", "sheet": s1, "range": [0, 0, 3, 2]},
+        {
+            "type": "filter_column",
+            "sheet": s1,
+            "col": 0,
+            "criteria": {"kind": "values", "items": ["Martillo", "Pinzas"]},
+        },
+    )
+    assert totals() == [370, 370, 405.5]  # sin «Clavos», que oculta el filtro
+    apply(client, wb, {"type": "filter", "sheet": s1, "range": None})
+    hidden = apply(client, wb, {"type": "hide", "sheet": s1, "axis": "row", "start": 3, "end": 3})
+    assert totals() == [405.5, 185.5, 405.5]  # 109 tampoco cuenta las filas ocultas a mano
+    undo(client, wb, hidden)
+    assert totals() == [405.5, 405.5, 405.5]
+
+
+def test_rules_refuse_table_references_and_trace_lists_them(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    priced(client, wb, s1)
+    dv = {
+        "type": "validation",
+        "sheet": s1,
+        "ranges": [[1, 1, 3, 1]],
+        "rule": {"kind": "custom", "f1": "=[@Cantidad]>0"},
+    }
+    assert apply(client, wb, dv, status=422)["error"]["code"] == "validation.structured_ref"
+    cf = {
+        "type": "cf_add",
+        "sheet": s1,
+        "ranges": [[1, 2, 3, 2]],
+        "rule": {"type": "formula", "f1": "=Tabla1[@Monto]>100", "style": {"b": True}},
+    }
+    assert apply(client, wb, cf, status=422)["error"]["code"] == "cond_format.structured_ref"
+    # Como en Excel, INDIRECTO sí puede leer la tabla desde una regla.
+    cf["rule"]["f1"] = '=C2>PROMEDIO(INDIRECTO("Tabla1[Monto]"))'
+    apply(client, wb, cf)
+
+    apply(client, wb, name_put("Montos", "=Tabla1[Monto]"), put(s1, (0, 5, "=SUMA(Tabla1[Monto];Montos;Nada[X])")))
+    got = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=0&c=5").json()["precedents"]
+    assert [(p["label"], p["range"], p["sheet"] is not None) for p in got] == [
+        ("Tabla1[Monto]", [1, 2, 3, 2], True),
+        ("Nada[X]", None, False),
+        ("Montos: Tabla1[Monto]", [1, 2, 3, 2], True),
+    ]
+    inside = client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=2&c=3").json()["precedents"]
+    assert [(p["label"], p["range"]) for p in inside] == [("[@Cantidad]", [2, 1, 2, 1]), ("[@Monto]", [2, 2, 2, 2])]
+    assert client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=0&c=3").json()["precedents"] == []
+
+
+def test_exported_files_write_table_references_as_cells(client):
+    import io
+
+    from openpyxl import load_workbook
+
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    priced(client, wb, s1)
+    apply(client, wb, name_put("Montos", "=Tabla1[Monto]"), put(s1, (0, 5, "=SUMA(Tabla1[Total])")))
+    r = client.get(f"/api/workbooks/{wb['id']}/export?format=xlsx")
+    assert r.status_code == 200, r.text
+    ws = load_workbook(io.BytesIO(r.content)).worksheets[0]
+    assert ws["D2"].value == "=$B2*$C2" and ws["F1"].value == "=SUM($D$2:$D$4)"
+    assert load_workbook(io.BytesIO(r.content)).defined_names["Montos"].attr_text == "'Hoja 1'!$C$2:$C$4"
+    # Lo que está guardado no cambia.
+    assert inputs(client, wb, s1, (0, 5, 0, 5)) == {(0, 5): "=SUMA(Tabla1[Total])"}
+
+
+def test_a_formula_written_before_its_table_exists_starts_working_with_it(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(client, wb, sales(s1), put(s1, (0, 5, "=SUMA(Ventas[Monto])"), (1, 5, "=SUMA(Ventas)")))
+    assert values(client, wb, s1, (0, 5, 1, 5)) == {
+        (0, 5): {"t": "e", "v": "#REF!"},  # todavía no hay tabla con ese nombre
+        (1, 5): {"t": "e", "v": "#NAME?"},
+    }
+    made = apply(client, wb, add(s1, (0, 0, 3, 2), name="Ventas"))
+    assert values(client, wb, s1, (0, 5, 1, 5)) == {(0, 5): n(405.5), (1, 5): n(418.5)}
+    undo(client, wb, made)
+    assert values(client, wb, s1, (0, 5, 1, 5)) == {
+        (0, 5): {"t": "e", "v": "#REF!"},
+        (1, 5): {"t": "e", "v": "#NAME?"},
+    }

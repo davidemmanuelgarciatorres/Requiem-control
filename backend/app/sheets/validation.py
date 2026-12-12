@@ -24,7 +24,7 @@ from app.sheets.calc import lexer as fx
 from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator, RefValue, Result
 from app.sheets.calc.lexer import Ref
-from app.sheets.calc.parser import ParseError
+from app.sheets.calc.parser import ParseError, srefs_in
 from app.sheets.calc.parser import parse as parse_strict
 from app.sheets.calc.xl import BLANK, Area, Value
 from app.sheets.ranged import MAX_RANGES, RangedRule, at_cell, clear, formula_or_value, rects, same, with_ranges
@@ -166,9 +166,12 @@ def _parsed_number(raw: str, decimal: str, dmy: bool) -> float | None:
 def _formula(raw: str, decimal: str, field: str) -> str:
     out = fx.normalize(raw if raw.startswith("=") else "=" + raw, decimal)
     try:
-        parse_strict(out, decimal)
+        node = parse_strict(out, decimal)
     except ParseError as e:
         raise _limit("validation.invalid_formula", "La fórmula de la validación tiene un error.", field=field) from e
+    if srefs_in(node):
+        # Como Excel: las reglas no admiten referencias a tablas (`Tabla1[Monto]`); INDIRECTO("Tabla1[Monto]") sí.
+        raise _limit("validation.structured_ref", "Las reglas no admiten referencias a tablas.", field=field)
     return out
 
 

@@ -138,7 +138,7 @@ export function TraceDialog({ workbookId, sheetId, r, c, onGo, onClose }: {
                 <li key={`${p.label}-${i}`} className="rc-list__item">
                   <div className="rc-list__main">
                     <span className="rc-list__title">{p.label}</span>
-                    <span className="rc-list__meta">{p.sheet ? p.name : s.missingSheet}</span>
+                    <span className="rc-list__meta">{p.sheet ? p.name : p.name === null ? s.missingTable : s.missingSheet}</span>
                   </div>
                   {p.sheet && p.range && (
                     <button type="button" className="rc-btn rc-btn--ghost rc-btn--sm" onClick={() => onGo(p.sheet!, p.range!)}>{s.goToCell}</button>

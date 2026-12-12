@@ -11,11 +11,30 @@ export type FunctionInfo = {
 
 const REF = /(?:'(?:[^']|'')+'!|[A-Za-z_À-ɏ][\w.À-ɏ]*!)?(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?::(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7}))?(?![\w(])/g;
 
-/** Tramos del texto que están entre comillas (ahí no hay referencias ni funciones). */
+/** Dónde cierra el corchete que abre en `i` (con los anidados; «'» escapa el carácter siguiente, como Excel). */
+function closing(text: string, i: number): number {
+  let depth = 0;
+  for (let j = i; j < text.length; j++) {
+    const ch = text.charAt(j);
+    if (ch === "'") j++;
+    else if (ch === '[') depth++;
+    else if (ch === ']' && --depth === 0) return j;
+  }
+  return text.length;
+}
+
+/** Tramos del texto que están entre comillas o entre los corchetes de una referencia a una tabla (`Tabla1[Q1]`):
+ * ahí no hay referencias ni funciones. */
 function quoted(text: string): [number, number][] {
   const out: [number, number][] = [];
   let start = -1;
   for (let i = 0; i < text.length; i++) {
+    if (start < 0 && text.charAt(i) === '[') {
+      const end = closing(text, i);
+      out.push([i, end]);
+      i = end;
+      continue;
+    }
     if (text.charAt(i) !== '"') continue;
     if (start < 0) start = i;
     else if (text.charAt(i + 1) === '"') i++;

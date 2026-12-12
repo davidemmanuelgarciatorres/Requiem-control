@@ -7,6 +7,7 @@ Como en Excel, `-2^2` es 4 y `2^3^2` es 64 (izquierda a derecha).
 from dataclasses import dataclass, field
 
 from app.sheets.calc.lexer import BOOL_WORDS, Ref, Token, tokenize
+from app.sheets.calc.structured import SRef
 
 
 class ParseError(ValueError):
@@ -36,6 +37,13 @@ class Err:
 @dataclass(frozen=True)
 class RefN:
     ref: Ref
+
+
+@dataclass(frozen=True)
+class SRefN:
+    """Referencia a una tabla (`Tabla1[Monto]`): se resuelve al calcular, con la tabla como esté."""
+
+    sref: SRef
 
 
 @dataclass(frozen=True)
@@ -72,7 +80,7 @@ class Percent:
     operand: "Node"
 
 
-Node = Num | Str | Bool | Err | RefN | Name | Missing | Call | Unary | Binary | Percent
+Node = Num | Str | Bool | Err | RefN | SRefN | Name | Missing | Call | Unary | Binary | Percent
 
 _INFIX = {"=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10, "&": 20, "+": 30, "-": 30, "*": 40, "/": 40, "^": 50}
 _PERCENT = 60
@@ -124,6 +132,8 @@ class _Parser:
             return Err(tok.text.upper())
         if tok.kind == "ref" and tok.ref is not None:
             return RefN(tok.ref)
+        if tok.kind == "sref" and tok.sref is not None:
+            return SRefN(tok.sref)
         if tok.kind == "name":
             return Name(tok.text.upper())
         if tok.kind == "func":
@@ -191,14 +201,35 @@ def refs_in(node: Node) -> list[Ref]:
     return out
 
 
-def names_in(node: Node) -> set[str]:
-    """Nombres definidos que usa la fórmula (en mayúsculas)."""
+def srefs_in(node: Node) -> list[SRef]:
+    """Las referencias a tablas de un árbol, en el orden del texto."""
+    out: list[SRef] = []
+    stack: list[Node] = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, SRefN):
+            out.append(n.sref)
+        elif isinstance(n, Call):
+            stack.extend(reversed(n.args))
+        elif isinstance(n, Binary):
+            stack.extend((n.right, n.left))
+        elif isinstance(n, Unary | Percent):
+            stack.append(n.operand)
+    return out
+
+
+def names_in(node: Node, tables: bool = True) -> set[str]:
+    """Nombres que usa la fórmula (en mayúsculas): los definidos y los de las tablas (comparten el mismo espacio de
+    nombres, como en Excel), escritos solos o en una referencia (`Tabla1[Monto]`). Con `tables=False`, solo los
+    escritos solos."""
     out: set[str] = set()
     stack: list[Node] = [node]
     while stack:
         n = stack.pop()
         if isinstance(n, Name):
             out.add(n.name)
+        elif tables and isinstance(n, SRefN) and n.sref.table:
+            out.add(n.sref.table.upper())
         elif isinstance(n, Call):
             stack.extend(n.args)
         elif isinstance(n, Binary):

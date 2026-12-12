@@ -19,11 +19,12 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from app.errors import ApiError
+from app.sheets.calc import structured as st
 from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import PARSE_ERROR, is_formula
-from app.sheets.calc.parser import Call, Node, ParseError, calls_in, names_in, parse, refs_in
+from app.sheets.calc.parser import Call, Node, ParseError, calls_in, names_in, parse, refs_in, srefs_in
 from app.sheets.calc.xl import BLANK, Area, Value
 from app.sheets.refs import MAX_COLS, MAX_ROWS
 
@@ -91,8 +92,11 @@ class Recalc:
         self.blocks: dict[tuple[uuid.UUID, int, int], dict[tuple[int, int], tuple[str | None, Any]]] = {}
         self.areas: dict[Box, dict[tuple[int, int], Value]] = {}
         self.evaluations = 0
-        self.names_changed: set[str] = set()  # nombres definidos creados, cambiados o borrados en este lote
+        self.names_changed: set[str] = set()  # nombres (y tablas) creados, cambiados o borrados en este lote
         self.defs: dict[tuple[str | None, str], Node] = {}
+        self.geoms: dict[str, st.TableGeom] = {}  # tablas por nombre en mayúsculas
+        self.geom_sheet: dict[str, uuid.UUID] = {}
+        self.geoms_by_sheet: dict[uuid.UUID, list[st.TableGeom]] = {}
 
     # ---- utilidades
 
@@ -106,14 +110,71 @@ class Recalc:
 
     def prepare(self) -> None:
         """Lo que hace falta para evaluar fuera del recálculo (las fórmulas de la validación de datos): las hojas por
-        nombre y los nombres definidos. El recálculo ya lo deja listo."""
+        nombre, los nombres definidos y las tablas. El recálculo ya lo deja listo."""
         if not self.by_name:
             self.by_name = {s.name.casefold(): s for s in self.ap.live()}
             self.load_names()
+        self.load_tables()
 
     def evaluator(self, sheet_id: uuid.UUID, r: int, c: int) -> Evaluator:
         """Evaluador para una fórmula que no está guardada en una celda, como si estuviera en (r, c)."""
         return Evaluator(_Ctx(self, (sheet_id, r, c)), lookup)
+
+    # ---- tablas
+
+    def load_tables(self) -> None:
+        """Las tablas de las hojas, como están ahora (para resolver `Tabla1[Monto]`)."""
+        self.geoms, self.geom_sheet, self.geoms_by_sheet = {}, {}, {}
+        for sheet in self.ap.live():
+            for t in sheet.tables or []:
+                geom = st.geom(t, sheet.name)
+                self.geoms[geom.name.upper()] = geom
+                self.geom_sheet[geom.name.upper()] = sheet.id
+                self.geoms_by_sheet.setdefault(sheet.id, []).append(geom)
+
+    def table_at(self, sheet_id: uuid.UUID, r: int, c: int) -> st.TableGeom | None:
+        return next((t for t in self.geoms_by_sheet.get(sheet_id, []) if t.contains(r, c)), None)
+
+    def table_boxes(
+        self, home: "WorkbookSheet", nodes: list[Node], names: set[str], at: tuple[int, int] | None
+    ) -> list[Box]:
+        """Las celdas que leen las referencias a tablas (y los nombres de tabla escritos solos) de una fórmula."""
+        out: list[Box] = []
+        for s in (s for n in nodes for s in srefs_in(n)):
+            key = s.table.upper() if s.table else None
+            geom = self.geoms.get(key) if key else (self.table_at(home.id, *at) if at else None)
+            if geom is None:
+                continue
+            if "this_row" in s.items and at is None:  # sin saber la fila: toda la columna de datos
+                s = st.SRef(s.text, s.table, frozenset(), s.col0, s.col1, s.parts)
+            try:
+                r0, c0, r1, c1 = st.area(geom, s, at[0] if at else -1)
+            except xl.XlError:
+                continue
+            out.append((self.geom_sheet[geom.name.upper()], r0, c0, r1, c1))
+        for name in names:
+            geom = self.geoms.get(name)
+            if geom is not None:
+                out.append((self.geom_sheet[name], *st.data_area(geom)))
+        return out
+
+    def tables_used(self, home: "WorkbookSheet", node: Node, at: tuple[int, int]) -> set[str]:
+        """Las tablas que nombra una fórmula sin decir su nombre (`[@Monto]`): la tabla donde está."""
+        if any(s.table is None for s in srefs_in(node)):
+            geom = self.table_at(home.id, *at)
+            if geom is not None:
+                return {geom.name.upper()}
+        return set()
+
+    def formulas_in(self, sheet: "WorkbookSheet", r0: int, c0: int, r1: int, c1: int) -> dict[tuple[int, int], str]:
+        rows = self.db.execute(
+            text(
+                "SELECT row, col, input FROM sheet_cells WHERE sheet_id = :s AND row BETWEEN :r0 AND :r1 "
+                "AND col BETWEEN :c0 AND :c1 AND input LIKE '=%' LIMIT :lim"
+            ),
+            {"s": sheet.id, "r0": r0, "r1": r1, "c0": c0, "c1": c1, "lim": MAX_AREA_CELLS + 1},
+        ).all()
+        return {(x.row, x.col): str(x.input) for x in rows}
 
     # ---- nombres definidos
 
@@ -154,11 +215,13 @@ class Recalc:
         ).all()
         return [(x.sheet_id, x.row, x.col) for x in rows]
 
-    def boxes(self, home: "WorkbookSheet", node: Node) -> tuple[list[Box], bool]:
-        """Rangos que lee una fórmula (también a través de nombres definidos) y si es volátil."""
-        out: list[Box] = []
+    def boxes(self, home: "WorkbookSheet", node: Node, at: tuple[int, int] | None = None) -> tuple[list[Box], bool]:
+        """Rangos que lee una fórmula (también a través de nombres definidos y tablas) y si es volátil. `at` es la
+        celda de la fórmula (para «esta fila» y las referencias sin nombre de tabla)."""
         defs, _names = self.expand(home.id, node)
         nodes = [node, *defs]
+        bare = {name for n in nodes for name in names_in(n, tables=False)}  # `SUMA(Tabla1)`: sus filas de datos
+        out = self.table_boxes(home, nodes, bare, at)
         for ref in (ref for n in nodes for ref in refs_in(n)):
             target = self.sheet_named(ref.sheet) if ref.sheet else home
             if target is None:
@@ -189,8 +252,9 @@ class Recalc:
             if raw is None or not is_formula(raw):
                 continue
             node = self.parse(raw)
-            boxes, volatile = self.boxes(sheet, node) if node is not None else ([], False)
-            used = ",".join(sorted(self.expand(sheet.id, node)[1])) if node is not None else ""
+            boxes, volatile = self.boxes(sheet, node, (r, c)) if node is not None else ([], False)
+            names = (self.expand(sheet.id, node)[1] | self.tables_used(sheet, node, (r, c))) if node else set()
+            used = ",".join(sorted(names))
             formulas.append((sheet.id, r, c, volatile, used))
             refs.extend((sheet.id, r, c, *box) for box in boxes)
         if formulas:
@@ -296,6 +360,7 @@ class Recalc:
         self.by_name = {s.name.casefold(): s for s in live}
         live_ids = {s.id for s in live}
         self.load_names()
+        self.load_tables()
         changed = dict(ap.changed)
         inputs = {k: changed[k]["input"] for k in self.inputs_changed if k in changed}
         dirty: set[Key] = set(self.force)
@@ -400,7 +465,7 @@ class Recalc:
             node = self.parse(self.inputs[key])
             if node is None:
                 continue
-            for box in self.boxes(self.ap.sheets[key[0]], node)[0]:
+            for box in self.boxes(self.ap.sheets[key[0]], node, (key[1], key[2]))[0]:
                 for m in self.members(*box):
                     if m != key:
                         after[m].append(key)
@@ -512,6 +577,21 @@ class _Ctx:
 
     def name(self, name: str) -> Node | None:
         return self.rc.name_def(self.sheet_id, name)
+
+    def table(self, name: str | None) -> st.TableGeom | None:
+        if name is None:
+            return self.rc.table_at(self.sheet_id, self.home_row, self.home_col)
+        return self.rc.geoms.get(name)
+
+    def hidden_rows(self, name: str) -> tuple[list[list[int]], list[list[int]]]:
+        s = self.rc.sheet_named(name)
+        if s is None:
+            return [], []
+        return list(s.hidden_rows or []), list((s.auto_filter or {}).get("hidden") or [])
+
+    def formulas(self, name: str, r0: int, c0: int, r1: int, c1: int) -> dict[tuple[int, int], str]:
+        s = self.rc.sheet_named(name)
+        return {} if s is None else self.rc.formulas_in(s, r0, c0, r1, c1)
 
     def sheet_size(self, name: str) -> tuple[int, int] | None:
         s = self.rc.sheet_named(name)

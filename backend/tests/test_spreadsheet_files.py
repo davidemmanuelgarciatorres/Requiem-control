@@ -510,6 +510,7 @@ LIBREOFFICE_DIFFERS = {
     "=DATE(1900,1,1)": "antes del 1/3/1900 LibreOffice numera las fechas un día después que Excel",
     '=SUM("3",TRUE,G1:G2)': "Excel convierte el texto «3» escrito como argumento",
     "=ROUND(1)": "Excel no acepta REDONDEAR con un argumento",
+    "=SUBTOTAL(9,1,2)": "Excel solo acepta referencias en SUBTOTALES; LibreOffice suma los números",
     # Referencia circular: Excel muestra 0 con un aviso; Google Sheets y REQUIEM, #REF!; LibreOffice, Err:522.
     "=Ciclo!A1": "referencia circular",
     # El perfil de LibreOffice está en inglés de EE. UU. (meses en inglés, fechas mes/día).

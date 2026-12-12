@@ -467,6 +467,24 @@ CASES = [
     ("=VARP(1,2,3,4)", 1.25),
     ('=DCOUNTA(A1:D6,"Producto",L1:L2)', 2),
     ('=BDMIN(A1:D6;"Precio";L1:L2)', 42),
+    # SUBTOTALES sin filas ocultas: lo mismo que la función que elige el código (1 a 11, o 101 a 111)
+    ("=SUBTOTALES(9;C2:C6)", 68),
+    ("=SUBTOTAL(101,C2:C6)", 13.6),
+    ("=SUBTOTAL(2,A1:C6)", 5),
+    ("=SUBTOTAL(103,A1:A6)", 6),
+    ("=SUBTOTAL(4,D2:D6)", 1249.9),
+    ("=SUBTOTAL(105,D2:D6)", 42),
+    ("=SUBTOTAL(6,H1:H5)", 120),
+    ("=SUBTOTAL(7,H1:H5)", math.sqrt(2.5)),
+    ("=SUBTOTAL(108,H1:H5)", math.sqrt(2)),
+    ("=SUBTOTAL(10,H1:H5)", 2.5),
+    ("=SUBTOTAL(111,H1:H5)", 2),
+    ("=SUBTOTAL(9.9,H1:H5)", 15),
+    ("=SUBTOTAL(0,C2:C6)", "#VALUE!"),
+    ("=SUBTOTAL(12,C2:C6)", "#VALUE!"),
+    ("=SUBTOTAL(100,C2:C6)", "#VALUE!"),
+    ("=SUBTOTAL(9,1,2)", "#VALUE!"),  # solo referencias, como Excel
+    ("=SUBTOTAL(9,G5)", "#DIV/0!"),
 ]
 
 
@@ -488,3 +506,91 @@ def test_english_booleans_and_time_zone():
     book = MemoryBook({"Datos": {}}, settings={"locale": "en-US", "timezone": "Asia/Tokyo"})
     check(book.formula('=TRUE&""'), "TRUE")
     check(book.formula("=TODAY()"), 46357)  # en Tokio ya es 1 de diciembre
+
+
+def test_subtotal_leaves_out_filtered_rows_hidden_rows_and_other_subtotals():
+    book = MemoryBook({"S": {"A1": 10, "A2": 20, "A3": 30, "A4": 40, "A5": "=SUBTOTALES(9;A1:A4)", "A6": 5}})
+    book.hidden["S"] = ([[1, 1]], [[2, 2]])  # la fila 2 oculta a mano y la 3 por un filtro
+
+    def at(formula):
+        return book.formula(formula, "S", 10, 5)
+
+    check(book.value("S", 4, 0), 70)  # sin la fila que oculta el filtro
+    check(at("=SUBTOTAL(9,A1:A6)"), 75)  # ni el otro SUBTOTALES (A5)
+    check(at("=SUBTOTAL(109,A1:A6)"), 55)  # con 101 a 111, tampoco las filas ocultas a mano
+    check(at("=SUBTOTAL(102,A1:A6)"), 3)
+    check(at("=SUBTOTAL(1,A1:A4)"), 70 / 3)
+    check(at("=SUBTOTAL(9,A1:A2,A4)"), 70)
+    check(at("=SUMA(A1:A6)"), 175)  # las demás funciones cuentan todo
+
+
+VENTAS = {
+    "A1": "Producto",
+    "B1": "Cantidad",
+    "C1": "Precio $",
+    "D1": "Total",
+    "A2": "Martillo",
+    "B2": 2,
+    "C2": 150,
+    "D2": "=[@Cantidad]*[@[Precio $]]",
+    "A3": "Clavos",
+    "B3": 10,
+    "C3": 3.5,
+    "D3": "=[@Cantidad]*[@[Precio $]]",
+    "A4": "Pinzas",
+    "B4": 1,
+    "C4": 220,
+    "D4": "=[@Cantidad]*[@[Precio $]]",
+    "A5": "Total",
+    "B5": "=SUBTOTALES(109;[Cantidad])",
+    "D5": "=SUBTOTALES(109;[Total])",
+}
+
+
+def ventas():
+    book = MemoryBook({"Ventas": dict(VENTAS), "Otra": {}})
+    book.table("Ventas", "Ventas", "A1", "D5", totals=True)
+    return book
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("=SUMA(Ventas[Total])", 555),
+        ("=SUMA(ventas[TOTAL])", 555),  # sin distinguir mayúsculas
+        ("=SUMA(Ventas)", 941.5),  # el nombre solo: las filas de datos
+        ("=CONTARA(Ventas[#Todo])", 19),
+        ("=CONTARA(Ventas[#All])", 19),
+        ("=Ventas[[#Totales];[Total]]", 555),
+        ("=Ventas[[#Encabezados];[Precio $]]", "Precio $"),
+        ("=FILAS(Ventas[[#Encabezados];[#Datos]])", 4),
+        ("=FILAS(Ventas[[#Datos];[#Totales]])", 4),
+        ("=COLUMNAS(Ventas[[Cantidad]:[Total]])", 3),
+        ("=SUMA(Ventas[[#Datos];[Cantidad]:[Precio $]])", 386.5),
+        ("=Ventas[@Total]", "#VALUE!"),  # «esta fila» en la fila de encabezados
+        ("=Ventas[Nada]", "#REF!"),
+        ("=Nada[Total]", "#REF!"),
+        ("=[@Total]", "#REF!"),  # fuera de una tabla
+        ('=SUMA(INDIRECTO("Ventas[Total]"))', 555),
+        ('=SUMA(INDIRECTO("Ventas"))', 941.5),
+        ('=INDIRECTO("Ventas[[#Totales];[Cantidad]]")', 13),
+        ('=INDIRECTO("Ventas[Nada]")', "#REF!"),
+        ('=INDIRECTO("Ventas[")', "#REF!"),
+        ('=INDIRECTO("1x[Total]")', "#REF!"),
+    ],
+)
+def test_table_references(formula, expected):
+    check(ventas().formula(formula, "Otra", 0, 0), expected)
+
+
+def test_table_references_inside_the_table_and_on_its_rows():
+    book = ventas()
+    check(book.value("Ventas", 1, 3), 300)  # D2: =[@Cantidad]*[@[Precio $]]
+    check(book.value("Ventas", 4, 1), 13)  # fila de totales: SUBTOTALES de su columna
+    check(book.value("Ventas", 4, 3), 555)
+    check(book.formula("=[@Cantidad]", "Ventas", 4, 2), "#VALUE!")  # la fila de totales no es una fila de datos
+    check(book.formula("=Ventas[@Total]", "Otra", 2, 0), 35)  # «esta fila» desde fuera: la misma fila
+    filtered = ventas()
+    filtered.hidden["Ventas"] = ([], [[2, 2]])  # un filtro oculta «Clavos»
+    check(filtered.value("Ventas", 4, 3), 520)
+    check(filtered.formula("=SUMA(Ventas[Total])", "Otra", 0, 0), 555)

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.sheets import values as typed
+from app.sheets.calc import structured as st
 from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator
 from app.sheets.calc.functions import lookup
@@ -29,9 +30,19 @@ class MemoryBook:
         self.cache: dict[tuple[str, int, int], Value] = {}
         self.visiting: set[tuple[str, int, int]] = set()
         self.names: dict[tuple[str | None, str], str] = {}  # (hoja de alcance o None, NOMBRE) → definición
+        self.tables: list[st.TableGeom] = []
+        self.hidden: dict[str, tuple[list[list[int]], list[list[int]]]] = {}  # hoja → (a mano, por un filtro)
 
     def define(self, name: str, formula: str, scope: str | None = None) -> None:
         self.names[(scope, name.upper())] = formula
+
+    def table(self, name: str, sheet: str, first: str, last: str, header: bool = True, totals: bool = False) -> None:
+        """Una tabla de `first` a `last` (sus columnas se llaman como sus encabezados)."""
+        (r0, c0), (r1, c1) = parse_a1(first), parse_a1(last)
+        columns = tuple(
+            str(self.cells[sheet].get((r0, c), "")) if header else f"Columna{c - c0 + 1}" for c in range(c0, c1 + 1)
+        )
+        self.tables.append(st.TableGeom(name, sheet, (r0, c0, r1, c1), header, totals, columns))
 
     def sheet(self, name: str) -> str | None:
         return next((s for s in self.cells if s.casefold() == name.casefold()), None)
@@ -86,6 +97,23 @@ class _Ctx:
             return parse(raw, self.settings["decimal"])
         except ParseError:
             return None
+
+    def table(self, name: str | None) -> st.TableGeom | None:
+        if name is None:  # la tabla donde está la fórmula
+            mine = (t for t in self.book.tables if t.sheet == self.home and t.contains(self.home_row, self.home_col))
+            return next(mine, None)
+        return next((t for t in self.book.tables if t.name.upper() == name), None)
+
+    def hidden_rows(self, sheet: str) -> tuple[list[list[int]], list[list[int]]]:
+        return self.book.hidden.get(self.book.sheet(sheet) or sheet, ([], []))
+
+    def formulas(self, sheet: str, r0: int, c0: int, r1: int, c1: int) -> dict[tuple[int, int], str]:
+        cells = self.book.cells.get(self.book.sheet(sheet) or "", {})
+        return {
+            (r, c): v
+            for (r, c), v in cells.items()
+            if isinstance(v, str) and is_formula(v) and r0 <= r <= r1 and c0 <= c <= c1
+        }
 
     def sheet_size(self, sheet: str) -> tuple[int, int] | None:
         return (1000, 26) if self.book.sheet(sheet) else None
