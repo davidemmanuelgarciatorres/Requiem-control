@@ -6,8 +6,10 @@ import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
 import { autoTextColor } from './model/color';
 import { markedStyle, type CfBarMark, type CfMark } from './model/condformat';
+import { hiddenRowsOf } from './model/filter';
 import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
+import { shownAxis, tableAt, tableLook, tableRect, underTable } from './model/tables';
 import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
 import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
 import { turnedAlign } from './measure';
@@ -201,6 +203,16 @@ export function Grid(p: Props) {
     return { anchors, covered };
   }, [sheet.merges, r1, c1]);
 
+  // Las tablas que tocan lo que se dibuja y las filas y columnas que se ven (las bandas de una tabla alternan entre
+  // las que se ven, como en Excel al filtrar).
+  const tables = useMemo(() => (sheet.tables ?? []).filter((t) => intersects(tableRect(t), { r0: 0, c0: 0, r1, c1 })), [sheet.tables, r1, c1]);
+  const showing = useMemo(() => ({ rows: shownAxis(hiddenRowsOf(sheet)), cols: shownAxis(sheet.hidden_cols) }), [sheet]);
+  /** El estilo de la tabla de la celda, debajo del formato propio de la celda. */
+  const ownStyle = (r: number, c: number, s: CellStyle | null): CellStyle | null => {
+    const table = tables.length ? tableAt(tables, r, c) : undefined;
+    return table ? underTable(tableLook(table, r, c, showing), s) : s;
+  };
+
   const mergeAt = (pos: Pos): Rect | undefined => {
     for (const m of sheet.merges) if (pos.r >= m[0] && pos.r <= m[2] && pos.c >= m[1] && pos.c <= m[3]) return { r0: m[0], c0: m[1], r1: m[2], c1: m[3] };
     return undefined;
@@ -258,7 +270,7 @@ export function Grid(p: Props) {
     const cell = p.getCell(r, c);
     // El formato condicional se suma al de la celda (lo de la regla gana) y puede cambiar el formato de número.
     const mark = p.getMark?.(r, c);
-    const st = markedStyle(cell?.s ?? null, mark?.s);
+    const st = markedStyle(ownStyle(r, c, cell?.s ?? null), mark?.s);
     const formula = !!cell?.i && cell.i.startsWith('=');
     const pending = formula && cell?.v === null;
     const asFormula = formula && !!p.showFormulas;
@@ -792,7 +804,7 @@ export function Grid(p: Props) {
         <textarea ref={editorRef} className="rc-grid-editor" aria-label={a1(active.r, active.c)} value={p.editing.value} spellCheck={false} maxLength={32767}
           onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey} onSelect={assist.sync} onClick={assist.sync}
           onFocus={assist.onFocus} onBlur={assist.onBlur} {...(fromBar ? {} : assist.a11y)}
-          style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(activeCell?.s ?? null, false, false) }} />
+          style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(ownStyle(active.r, active.c, activeCell?.s ?? null), false, false) }} />
       )}
       {listLabel && (
         <button type="button" className="rc-grid-dropdown" tabIndex={-1} aria-haspopup="listbox" aria-label={listLabel} title={listLabel}

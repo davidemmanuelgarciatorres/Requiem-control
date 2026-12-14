@@ -29,8 +29,11 @@ type Pending = {
   pick?: () => Op[] | undefined;
 };
 
-/** Operaciones que mueven celdas de lugar: mientras viajan no se aceptan otras ediciones (caerían en otra celda). */
-export const isShifting = (ops: Op[]) => ops.some((o) => /^(insert|delete)_(rows|cols|cells)$/.test(o.type));
+/** Operaciones que mueven celdas de lugar: mientras viajan no se aceptan otras ediciones (caerían en otra celda). Una
+ * tabla sin encabezados, o mostrar su fila de encabezados o de totales, puede insertar una fila de celdas. */
+export const isShifting = (ops: Op[]) =>
+  ops.some((o) => /^(insert|delete)_(rows|cols|cells)$/.test(o.type) || (o.type === 'table_add' && o.header === false)
+    || (o.type === 'table_update' && (o.header === true || o.totals === true)));
 
 function blocksOf(r: Rect): [number, number][] {
   const out: [number, number][] = [];
@@ -331,7 +334,9 @@ export function useWorkbook(id: string) {
   const sendChecked = useCallback(
     (ops: Op[]) =>
       new Promise<OpsResult>((resolve, reject) => {
-        queue.current.push({ ops, kind: 'edit', resolve: (r) => r && resolve(r), fail: reject, shifting: false });
+        const shiftingOps = isShifting(ops);
+        if (shiftingOps) setShifting((n) => n + 1);
+        queue.current.push({ ops, kind: 'edit', resolve: (r) => r && resolve(r), fail: reject, shifting: shiftingOps });
         void pump();
       }),
     [pump],

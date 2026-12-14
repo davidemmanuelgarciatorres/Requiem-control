@@ -24,6 +24,7 @@ import { OrientationDialog } from './OrientationDialog';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { ShiftCellsDialog } from './ShiftCellsDialog';
 import { SortDialog, SortWarningDialog } from './SortDialog';
+import { CreateTableDialog, TableStyleGallery, useStyleName } from './TableDialogs';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
@@ -37,6 +38,7 @@ import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, quoteSheet, selectionRef, visibleNames } from './model/names';
 import { fullSetup, paginate, printRange, sizesOf } from './model/print';
+import { DEFAULT_TABLE_STYLE, tableAt, tableRect, tablesOf } from './model/tables';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import type { Cell, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
@@ -68,12 +70,16 @@ type DialogState =
   | ({ kind: 'cfRule'; mode: 'new' | 'edit'; id?: string; initial: CfSpec; back: boolean } & CfTarget)
   | { kind: 'cfManage' }
   | { kind: 'shiftCells'; mode: ShiftMode; sheet: string; rect: Rect; initial: ShiftChoice }
+  | { kind: 'tableStyles' }
+  | CreateTable
   | null;
 /** Formato condicional: la hoja, las celdas donde se aplica la regla y la celda desde la que se escriben sus fórmulas. */
 type CfTarget = { sheet: string; ranges: Rect[]; at: Pos };
 /** Datos → Validación de datos: dónde se aplica, desde qué celda se escriben las fórmulas, lo que muestra al abrir y, si
  * la regla ya cubría la selección, todas sus celdas (para «Aplicar estos cambios a otras celdas con la misma configuración»). */
 type ValidationEdit = { kind: 'validation'; sheet: string; ranges: Rect[]; at: Pos; initial: RuleSpec; same: Rect[] | null };
+/** Insertar → Tabla o el segundo paso de «Dar formato como tabla»: la hoja, el estilo y lo que propone el cuadro. */
+type CreateTable = { kind: 'createTable'; sheet: string; mode: 'insert' | 'format'; style: string | null; range: Rect; header: boolean };
 type SortMode = 'asc' | 'desc' | 'dialog';
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
 
@@ -841,6 +847,46 @@ function WorkbookPage({ id }: { id: string }) {
     else setDialog({ kind: 'shiftCells', mode, sheet: sheet.id, rect, initial: defaultShift(mode, rect) });
   };
 
+  // ---- tablas (Insertar → Tabla e Inicio → Dar formato como tabla)
+
+  const tt = s.tables;
+  const styleName = useStyleName();
+  const activeTable = sheet ? tableAt(tablesOf(sheet), target.r, target.c) : undefined;
+  /** Abre «Crear tabla» con lo que propone Excel: con una sola celda, la región de datos que la rodea; con varias, la
+   * selección (con columnas o filas completas, solo hasta donde hay datos). Y si la primera fila parecen encabezados. */
+  const openCreateTable = async (mode: 'insert' | 'format', style: string | null) => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    const sel = rect;
+    const one = sel.r0 === sel.r1 && sel.c0 === sel.c1;
+    const whole = (sel.r0 === 0 && sel.r1 >= rows - 1) || (sel.c0 === 0 && sel.c1 >= cols - 1);
+    try {
+      const region = await sheetsApi.region(id, sh, sel, one);
+      setDialog({ kind: 'createTable', sheet: sh, mode, style, range: one || whole ? rectOf(region.range) : sel, header: !region.empty && region.header });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const tableCommand = (action: 'insert' | 'format') => {
+    if (action === 'format') setDialog({ kind: 'tableStyles' });
+    else void openCreateTable('insert', DEFAULT_TABLE_STYLE);
+  };
+  /** Un estilo de la galería: se aplica a la tabla de la celda activa o, si no hay, se pregunta dónde están los datos. */
+  const pickTableStyle = (style: string | null) => {
+    if (!sheet) return;
+    const table = activeTable;
+    if (!table) return void openCreateTable('format', style);
+    closeDialog();
+    wbs.sendChecked([{ type: 'table_update', sheet: sheet.id, id: table.id, style }])
+      .then(() => notify(interpolate(tt.styled, { name: table.name, style: styleName(style) })), fail);
+  };
+  const createTable = async (d: CreateTable, range: Rect, header: boolean) => {
+    const res = await wbs.sendChecked([{ type: 'table_add', sheet: d.sheet, range: toList(range), header, style: d.style }]);
+    const made = res.info?.table;
+    const table = made && res.sheets.find((x) => x.id === d.sheet)?.tables?.find((x) => x.id === made.id);
+    if (table) notify(interpolate(tt.created, { name: table.name, ref: rectLabel(tableRect(table), rows, cols) }));
+  };
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -880,6 +926,7 @@ function WorkbookPage({ id }: { id: string }) {
     filter: filterCommand,
     validation: validationCommand,
     condFormat: () => setDialog({ kind: 'cfMenu' }),
+    tables: tableCommand,
     shiftCells,
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
@@ -1303,6 +1350,12 @@ function WorkbookPage({ id }: { id: string }) {
           sheet={sheet.id} describeError={errorText} onClose={closeDialog} send={(ops) => wbs.sendChecked(ops)}
           onNew={() => cfNewRule('scale', true)}
           onEdit={(rule) => setDialog({ kind: 'cfRule', mode: 'edit', id: rule.id, initial: cfSpecOf(rule), back: true, sheet: sheet.id, ranges: [], at: target })} />
+      )}
+      {dialog?.kind === 'tableStyles' && <TableStyleGallery table={activeTable ?? null} onPick={pickTableStyle} onClose={closeDialog} />}
+      {dialog?.kind === 'createTable' && dialog.sheet === sheet.id && (
+        <CreateTableDialog title={dialog.mode === 'insert' ? tt.createTitle : tt.formatTitle} range={dialog.range} header={dialog.header}
+          sheetName={sheet.name} rows={rows} cols={cols} describeError={errorText} onClose={closeDialog}
+          save={(range, header) => createTable(dialog, range, header)} />
       )}
       {dialog?.kind === 'numberFormat' && (
         <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />

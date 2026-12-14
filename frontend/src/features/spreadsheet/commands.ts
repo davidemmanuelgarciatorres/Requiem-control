@@ -55,6 +55,8 @@ export type CommandContext = {
   validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
   /** Inicio → Formato condicional (reglas rápidas, galerías, nueva regla, borrar y administrar). */
   condFormat: () => void;
+  /** Insertar → Tabla (el cuadro «Crear tabla») e Inicio → Dar formato como tabla (la galería de estilos). */
+  tables: (action: 'insert' | 'format') => void;
   /** Inicio → Insertar celdas o Eliminar celdas (el diálogo; con filas o columnas completas, directo). */
   shiftCells: (mode: ShiftMode) => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
@@ -259,6 +261,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     circleInvalid: () => ctx.validation('circle'),
     clearCircles: () => ctx.validation('clearCircles'),
     conditionalFormat: () => ctx.condFormat(),
+    formatAsTable: () => ctx.tables('format'),
+    table: () => ctx.tables('insert'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

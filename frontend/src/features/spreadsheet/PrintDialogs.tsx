@@ -10,11 +10,13 @@ import { Modal } from './Chrome';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from './layout';
 import { turnedAlign } from './measure';
 import { colLetters, parseRange, rectLabel } from './model/a1';
+import { hiddenRowsOf } from './model/filter';
 import { formatValue } from './model/numfmt';
 import {
   codesToLabels, fullSetup, labelsToCodes, MARGIN_PRESETS, MAX_PRINT_CELLS, MAX_PRINT_PAGES, paginate, paperSize, parseSpan, printRange,
   PX_PER_IN, renderCodes, sizesOf, spanText, type CodeContext, type CodeLabels, type PageBox, type PageSetup, type Paper,
 } from './model/print';
+import { shownAxis, tableAt, tableLook, underTable } from './model/tables';
 import type { Cell, CellStyle, CellValue, Op, OpsResult, Rect, SheetMeta, WorkbookSettings } from './model/types';
 
 const BORDER: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double' };
@@ -71,6 +73,13 @@ function PrintPage({ job, index, labels }: { job: PrintJob; index: number; label
   ].filter((c) => width(c) > 0);
   const rowSet = new Set(rows);
   const colSet = new Set(cols);
+  // Las tablas se imprimen con su estilo tal como en Excel (el formato propio de la celda va encima).
+  const tables = sheet.tables ?? [];
+  const showing = { rows: shownAxis(hiddenRowsOf(sheet)), cols: shownAxis(sheet.hidden_cols), paint: 'paper' as const };
+  const styleOf = (r: number, c: number, own: CellStyle | null) => {
+    const table = tables.length ? tableAt(tables, r, c) : undefined;
+    return table ? underTable(tableLook(table, r, c, showing), own) : own;
+  };
   // Combinadas: la celda de arriba a la izquierda abarca las que se ven en esta página; las demás no se dibujan.
   const spans = new Map<string, { rs: number; cs: number }>();
   const covered = new Set<string>();
@@ -119,6 +128,7 @@ function PrintPage({ job, index, labels }: { job: PrintJob; index: number; label
                   const k = `${r}:${c}`;
                   if (covered.has(k)) return null;
                   const cell = job.getCell(r, c);
+                  const st = styleOf(r, c, cell?.s ?? null);
                   const span = spans.get(k);
                   const next = cols[i + 1];
                   const free = next === undefined || !job.getCell(r, next)?.v;
@@ -127,8 +137,8 @@ function PrintPage({ job, index, labels }: { job: PrintJob; index: number; label
                   const tdH = rows.slice(ri, ri + (span?.rs ?? 1)).reduce((a, x) => a + height(x), 0);
                   return (
                     <td key={c} rowSpan={span && span.rs > 1 ? span.rs : undefined} colSpan={span && span.cs > 1 ? span.cs : undefined}
-                      style={tdCss(cell?.s ?? null, cell?.v ?? null, free && inRange(c, page.cols))}>
-                      {text && cellText(text, cell?.s, { className: 'rc-print-text', zoom: 1, room: { w: tdW - 9 - (cell?.s?.ind ?? 0) * 12, h: tdH - 2 } })}
+                      style={tdCss(st, cell?.v ?? null, free && inRange(c, page.cols))}>
+                      {text && cellText(text, st, { className: 'rc-print-text', zoom: 1, room: { w: tdW - 9 - (st?.ind ?? 0) * 12, h: tdH - 2 } })}
                     </td>
                   );
                 })}

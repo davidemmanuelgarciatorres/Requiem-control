@@ -27,7 +27,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
-    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'), shiftCells: spy('shiftCells'),
+    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'), tables: spy('tables'), shiftCells: spy('shiftCells'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',
@@ -78,6 +78,14 @@ describe('spreadsheet commands', () => {
     h.sortDesc!();
     h.sort!();
     expect((ctx.sort as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['asc', 'desc', 'dialog']);
+  });
+
+  it('Insertar → Tabla abre «Crear tabla» y Dar formato como tabla, la galería de estilos', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    h.table!();
+    h.formatAsTable!();
+    expect((ctx.tables as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['insert', 'format']);
   });
 
   it('Filtrar, Borrar y Volver a aplicar usan el mismo flujo', () => {

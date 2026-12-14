@@ -1,6 +1,7 @@
 import type { CfRule } from './condformat';
 import type { AutoFilter } from './filter';
 import type { PageSetup } from './print';
+import type { Table } from './tables';
 import type { ValidationRule } from './validation';
 
 /** Tipos de REQUIEM Spreadsheet (coinciden con la API /api/workbooks). Filas y columnas empiezan en 0. */
@@ -35,6 +36,8 @@ export type SheetMeta = {
   validations?: ValidationRule[];
   /** Reglas de formato condicional, en orden de prioridad (Inicio → Formato condicional). Ver model/condformat.ts. */
   cond_formats?: CfRule[];
+  /** Tablas de la hoja (Insertar → Tabla). Ver model/tables.ts. */
+  tables?: Table[];
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */
@@ -58,8 +61,8 @@ export type OpsResult = {
   revision: number; op_id: number; inverse: Op[]; stale: boolean; new_sheet: string | null; refetch: string[];
   cells: (Cell & { sheet: string })[]; sheets: SheetMeta[]; names: DefinedName[];
   /** Datos extra de algunas operaciones (Reemplazar: cuántas veces, en cuántas celdas y cuántas se saltaron;
-   * Ordenar: cuántas filas o columnas cambiaron de lugar). */
-  info?: { replaced?: number; cells?: number; skipped?: number; moved?: number };
+   * Ordenar: cuántas filas o columnas cambiaron de lugar; Insertar → Tabla: la tabla nueva). */
+  info?: { replaced?: number; cells?: number; skipped?: number; moved?: number; table?: { id: string; name: string } };
 };
 
 export type HistoryEntry = { id: number; revision: number; kind: string; by: string | null; at: string; summary: Record<string, number> };
