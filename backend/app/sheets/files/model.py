@@ -39,6 +39,8 @@ class SheetData:
     validation_marks: dict[str, list[list[int]]] = field(default_factory=dict)
     # Formato condicional (app.sheets.files.condformats.Neutral): las reglas tal como vienen del archivo.
     cond_formats: list[dict[str, Any]] = field(default_factory=list)
+    # Tablas (app.sheets.tables, sin identificador): las revisa y guarda el servicio (`Applier.adopt_tables`).
+    tables: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

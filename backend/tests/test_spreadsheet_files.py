@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import zipfile
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook as XWorkbook
@@ -944,3 +945,22 @@ def test_libreoffice_computes_our_names_and_requiem_reads_its_names(client, tmp_
     got = upload(client, "Nombres LibreOffice.ods", lo_ods)
     assert portable_names(got["workbook"], comments=False) == without_comments(IMPORTED_NAMES)
     assert got["report"]["checked"] == 3 and got["report"]["mismatch_count"] == 0, got["report"]["mismatches"]
+
+
+def test_every_import_warning_has_its_text_in_spanish_and_english():
+    """Cada aviso del informe de importación tiene su texto en la interfaz; si no, se vería como «Otros elementos»."""
+    root = Path(__file__).resolve().parents[2]
+    pattern = re.compile(r'\bwarn\(\s*"([a-z0-9_]+)"')
+    codes = {
+        code for p in (root / "backend" / "app" / "sheets").rglob("*.py") for code in pattern.findall(p.read_text())
+    }
+    assert {"tables_invalid", "table_names", "paper_size"} <= codes
+    for lang in ("es", "en"):
+        path = root / "frontend" / "src" / "i18n" / f"{lang}.ts"
+        if not path.exists():
+            pytest.skip("la interfaz no está en este directorio")
+        text = path.read_text()
+        block = text[text.index("importWarnings: {") :]
+        block = block[: block.index("\n    },")]
+        keys = set(re.findall(r"^\s+([a-z0-9_]+):", block, re.MULTILINE))
+        assert sorted(codes - keys) == [], lang

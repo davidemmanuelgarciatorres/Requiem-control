@@ -17,6 +17,7 @@ from app.errors import ApiError
 from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
 from app.sheets import service as books
+from app.sheets import tables as tbl
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc import structured as st
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
@@ -143,6 +144,59 @@ def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
         condformats.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
 
 
+def _place_tables(book: BookData, taken: set[str]) -> None:
+    """El nombre de una tabla es único en el libro, entre las tablas y los nombres definidos (`taken`, en mayúsculas):
+    la tabla del archivo que choca con uno ocupado lleva otro («Ventas_2») y las fórmulas del archivo que la usaban la
+    siguen. Va antes de convertir el separador decimal (las fórmulas siguen escritas como en el archivo)."""
+    outside = set(taken)
+    follow: list[tuple[str, str]] = []
+    for s in book.sheets:
+        for t in s.tables:
+            name = str(t["name"])
+            if name.upper() in taken:
+                t["name"] = tbl.copy_name(name, taken)
+                book.report.warn("table_names", s.name, item=name[:40])
+                # Si chocó con otra tabla del mismo archivo, no se sabe cuál usa cada fórmula: no se cambian.
+                if name.upper() in outside:
+                    follow.append((name, str(t["name"])))
+            taken.add(str(t["name"]).upper())
+    if not follow:
+        return
+
+    def rename(raw: str) -> str:
+        for old, new in follow:
+            raw = rw.rename_table(raw, ".", old, new)
+        return raw
+
+    for s in book.sheets:
+        for key, (raw, value, style) in list(s.cells.items()):
+            if raw is not None and is_formula(raw) and (new := rename(raw)) != raw:
+                s.cells[key] = (new, value, style)
+    for n in book.names:
+        n.formula = rename(n.formula)
+
+
+def _cells_without_tables(source: SheetData, decimal: str) -> None:
+    """Las celdas de una hoja que se traen sin sus tablas (en la celda seleccionada): las referencias a sus tablas se
+    escriben como celdas, como hace Excel al pegar celdas de una tabla en otro libro; las que leen una tabla de otra
+    hoja del archivo (que no se trae) quedan en #REF!."""
+    found = {str(t["name"]).upper(): st.geom(t, source.name) for t in source.tables}
+    if not found:
+        return
+    boxes = [(st.geom(t, source.name), t["range"]) for t in source.tables]
+    for (r, c), (raw, value, style) in list(source.cells.items()):
+        if raw is None or "[" not in raw or not is_formula(raw):
+            continue
+        home = next((g for g, (r0, c0, r1, c1) in boxes if r0 <= r <= r1 and c0 <= c <= c1), None)
+
+        def find(name: str | None, home: st.TableGeom | None = home) -> st.TableGeom | None:
+            return home if name is None else found.get(name)
+
+        new = rw.unstructure(raw, decimal, find, source.name, r, only=None)
+        if new != raw:
+            source.cells[(r, c)] = (new, value, style)
+
+
 def _import_names(book: BookData, rows: list[WorkbookSheet], decimal: str = ".") -> list[dict[str, Any]]:
     """Nombres definidos del archivo, validados como los que se crean en REQUIEM (los que no cumplen se informan)."""
     out: list[dict[str, Any]] = []
@@ -208,6 +262,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             s.name = name
     if renamed:
         _follow_renamed_sheets(book, renamed)
+    _place_tables(book, {n.name.upper() for n in book.names})
     rows: list[WorkbookSheet] = []
     for pos, s in enumerate(book.sheets):
         row = WorkbookSheet(
@@ -239,6 +294,8 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
         states = [{"r": r, "c": c, "input": i, "value": v, "style": st} for (r, c), (i, v, st) in s.cells.items()]
         if states:
             applier.write_cells(row, states)
+    for row, s in zip(rows, book.sheets, strict=True):
+        applier.adopt_tables(row, s.tables, book.report)
     applier.recalc.everything = True
     applier.recalculate()
     for row, s in zip(rows, book.sheets, strict=True):  # con las celdas ya calculadas
@@ -296,10 +353,12 @@ def import_into(
     entitlements.ensure_tool_available(db, wb.organization_id, "imports")
     book = read_file(content, filename)
     settings = {**books.DEFAULT_SETTINGS, **(wb.settings or {})}
-    _retarget(book, settings)
     stale = base_revision is not None and base_revision < wb.revision
     applier = Applier(db, wb)
     live = applier.live()
+    if mode == "sheets":
+        _place_tables(book, applier.taken_table_names())
+    _retarget(book, settings)
     new_ids: list[uuid.UUID] = []
     placed: list[tuple[WorkbookSheet, SheetData]] = []
     check: dict[str, Any] = {"checked": 0, "unverified": 0, "mismatch_count": 0, "mismatches": []}
@@ -327,6 +386,8 @@ def import_into(
             )
             for k, s in enumerate(book.sheets)
         ]
+        for sheet_row, s in zip(rows, book.sheets, strict=True):
+            applier.adopt_tables(sheet_row, s.tables, book.report)
         new_ids = [r.id for r in rows]
         placed = list(zip(rows, book.sheets, strict=True))
         for name in applier.add_names(_import_names(book, rows, str(settings["decimal"]))):
@@ -346,6 +407,9 @@ def import_into(
         if source.cond_formats:
             book.report.warn("cond_formats_here", n=len(source.cond_formats))  # ni el formato condicional
         decimal = str(settings["decimal"])
+        if source.tables:
+            book.report.warn("tables_here", n=len(source.tables))  # ni las tablas: sus referencias, como celdas
+        _cells_without_tables(source, decimal)
         states: list[CellState] = []
         for (r, c), (raw, _value, style) in sorted(source.cells.items()):
             if r + row >= MAX_ROWS or c + col >= MAX_COLS:

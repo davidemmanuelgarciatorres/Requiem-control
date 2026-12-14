@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -2294,6 +2294,10 @@ class Applier:
                     taken.add(t.name.upper())
         return taken
 
+    def taken_table_names(self) -> set[str]:
+        """Los nombres que una tabla nueva no puede usar (tablas y nombres definidos del libro), en mayúsculas."""
+        return self._table_names()
+
     def _table_name(self, wanted: str | None, exclude: tuple[uuid.UUID, str] | None = None) -> str:
         taken = self._table_names(exclude)
         if not wanted:
@@ -2315,6 +2319,43 @@ class Applier:
             taken.add(name.upper())
             renamed.append(t.model_copy(update={"name": name}))
         sheet.tables = tbl.dump(renamed)
+
+    def adopt_tables(self, sheet: WorkbookSheet, items: list[dict[str, Any]], report: Any) -> list[str]:
+        """Tablas leídas de un archivo (`files.model.SheetData.tables`, ya con nombres libres en el libro), con las
+        celdas de la hoja ya escritas. Se revisan como una tabla creada aquí (forma, nombre, que no se encime con otra
+        tabla, con celdas combinadas ni con el filtro de la hoja, límites); la que no cumple se informa y queda como
+        celdas normales. Los encabezados quedan como texto fijo con el nombre de su columna y cada columna recuerda
+        lo que muestra su fila de totales. Devuelve los nombres de las que no se pudieron guardar."""
+        word = tbl.words(self.settings)[1]
+        skipped: list[str] = []
+        for raw in items:
+            name = str(raw.get("name") or "")
+            try:
+                table = tbl.Table.model_validate({**raw, "id": tbl.new_id(), "name": check_name(name)})
+                self._table_place(sheet, table.rect)
+                if table.header:
+                    r0, c0, _, c1 = table.range
+                    heads = self._cells_at(sheet, [(r0, c) for c in range(c0, c1 + 1)])
+                    texts = [
+                        self._cell_text(sheet, r0, c, heads.get((r0, c))) or table.columns[c - c0].name
+                        for c in range(c0, c1 + 1)
+                    ]
+                    names = tbl.column_names(texts, word)
+                    columns = [col.model_copy(update={"name": n}) for col, n in zip(table.columns, names, strict=True)]
+                    table = table.model_copy(update={"columns": columns})
+                items_now = [*tbl.load(sheet.tables), table]
+                tbl.check_limits(items_now)
+            except (ApiError, ValidationError, ValueError):
+                report.warn("tables_invalid", sheet.name, item=name[:40] or None)
+                skipped.append(name)
+                continue
+            sheet.tables = tbl.dump(items_now)
+            self._header_cells(sheet, table)
+            if table.totals:
+                self._put_table(sheet, self._sync_totals(sheet, table))
+        if sheet.tables:
+            self._mark_table_changes()
+        return skipped
 
     def _table_place(self, sheet: WorkbookSheet, rect: Rect, exclude: str | None = None) -> None:
         """Una tabla no se encima con otra, con celdas combinadas ni con el filtro de la hoja."""

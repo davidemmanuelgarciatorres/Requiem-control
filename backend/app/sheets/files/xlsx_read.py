@@ -3,8 +3,8 @@
 openpyxl lee el archivo sin ejecutar macros ni seguir vínculos externos. Antes se valida el paquete por su contenido
 (OOXML real, sin cifrar, sin compresión desproporcionada). Se conservan valores, fórmulas, formatos, combinadas,
 anchos y altos, filas y columnas ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro (`autofilter.py`),
-la validación de datos (`validations.py`) y el formato condicional (`condformats.py`); lo demás se cuenta en el
-informe para que la persona sepa qué no se importó.
+la validación de datos (`validations.py`), el formato condicional (`condformats.py`) y las tablas (`xlsx_tables.py`);
+lo demás se cuenta en el informe para que la persona sepa qué no se importó.
 """
 
 import io
@@ -34,7 +34,7 @@ from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import parse_ref
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import autofilter, condformats, validations
+from app.sheets.files import autofilter, condformats, validations, xlsx_tables
 from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -197,6 +197,7 @@ class _Reader:
         self.panes(ws, out)
         out.page_setup = self.page_setup(ws)
         autofilter.read_xlsx(ws, out, self.dxfs, self.color, self.report)
+        xlsx_tables.read(ws, out, self.report)
         out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
         out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))
         self.sheet_warnings(ws, comments, links)
@@ -312,7 +313,6 @@ class _Reader:
         warn("charts", name, len(getattr(ws, "_charts", [])))
         warn("images", name, len(getattr(ws, "_images", [])))
         warn("pivots", name, len(getattr(ws, "_pivots", [])))
-        warn("tables", name, len(ws.tables))
         warn("comments", name, comments)
         warn("hyperlinks", name, links)
         warn("protection", name, int(bool(ws.protection and ws.protection.sheet)))
@@ -368,10 +368,8 @@ class _Reader:
         return (input_for(value, self.number_format(cell)) if value is not None else None), value
 
     def formula(self, text: str, out: SheetData, key: Key) -> str:
-        if "[" in text:  # vínculo a otro libro, o referencia a una tabla (Tabla1[Columna])
-            self.report.warn(
-                "external_links" if _EXTERNAL.search(text) else "table_refs", self.sheet_name, item=a1(*key)
-            )
+        if _EXTERNAL.search(text):  # vínculo a otro libro ([1]Hoja!A1; las referencias a tablas son Tabla1[Monto])
+            self.report.warn("external_links", self.sheet_name, item=a1(*key))
         raw = from_excel(text)
         node = parse_formula(raw, ".")
         if node is None:

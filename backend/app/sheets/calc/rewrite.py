@@ -106,6 +106,27 @@ def rename_columns(formula: str, decimal: str, table: str, names: dict[str, str]
     return tables(formula, decimal, fn)
 
 
+def short_this_row(formula: str, decimal: str, home: str | None) -> str:
+    """«Esta fila» como la muestra Excel: `Tabla1[[#This Row],[Monto]]` (así va en el archivo) → `[@Monto]` dentro de
+    la tabla `home` y `Tabla1[@Monto]` fuera; también un rango de columnas (`[@[Cantidad]:[Monto]]`) y la fila entera
+    (`[@]`)."""
+    key = home.casefold() if home else None
+
+    def fn(t: Token) -> str | None:
+        s = t.sref
+        if s is None or s.items != frozenset({"this_row"}) or t.text[s.head :].startswith("[@"):
+            return None
+        table = "" if s.table is None or (key is not None and s.table.casefold() == key) else s.table
+        if s.col0 is None:
+            return f"{table}[@]"
+        if s.col1 is None:
+            inner = st.escape(s.col0)
+            return f"{table}[@[{inner}]]" if st.needs_brackets(s.col0) else f"{table}[@{inner}]"
+        return f"{table}[@[{st.escape(s.col0)}]:[{st.escape(s.col1)}]]"
+
+    return tables(formula, decimal, fn)
+
+
 def table_a1(geom: st.TableGeom, s: st.SRef | None, home_sheet: str | None, row: int | None) -> str:
     """Una referencia a la tabla como celdas (al convertirla en rango y al exportar): `$C$2:$C$10`, y «esta fila»
     como `$C5` (la fila relativa, como Excel). `s` None = el nombre de la tabla solo (sus datos); `home_sheet` None
