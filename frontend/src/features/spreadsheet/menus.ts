@@ -8,7 +8,11 @@
 export const CURRENT_PHASE = 3;
 
 export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'ai', 'format', 'tools', 'extensions', 'help'] as const;
-export type MenuId = (typeof MENU_IDS)[number];
+/** Menús que aparecen solo en contexto, como las pestañas contextuales de Excel: «Diseño de tabla» con la celda activa
+ * dentro de una tabla. */
+export const CONTEXT_MENU_IDS = ['tableDesign'] as const;
+export type ContextMenuId = (typeof CONTEXT_MENU_IDS)[number];
+export type MenuId = (typeof MENU_IDS)[number] | ContextMenuId;
 export type MenuItem = { id: string; phase: number; shortcut?: string } | { sep: true };
 
 const sep = { sep: true } as const;
@@ -102,12 +106,22 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   tools: [...at(6, 'spelling'), ...at(11, 'notifications', 'protectSheet'), ...at(4, 'accessibility'), ...at(1, 'settings')],
   extensions: [...at(10, 'addins', 'runMacro', 'manageScripts')],
   help: [...at(1, 'helpLink', 'shortcuts'), ...at(2, 'functionList'), ...at(1, 'reportProblem')],
+  // Diseño de tabla (contextual): propiedades, herramientas, opciones de estilo (casillas) y estilos, como en Excel.
+  // El botón de filtro y la segmentación llegan con los filtros de tabla.
+  tableDesign: [
+    ...at(4, 'renameTable', 'resizeTable'), sep,
+    ...at(4, 'summarizePivot'), ...at(5, 'removeDuplicates'), ...at(4, 'convertToRange', 'slicers'), sep,
+    ...at(4, 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol', 'tableBandedCols', 'tableFilterButton'), sep,
+    ...at(4, 'tableStyles'),
+  ],
 };
 
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
 export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter', 'validation', 'dropdown', 'circleInvalid', 'clearCircles',
   'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable',
+  'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
+  'tableBandedCols', 'tableStyles',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

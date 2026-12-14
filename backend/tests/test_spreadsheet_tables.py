@@ -426,16 +426,79 @@ def test_style_options_resize_and_convert_to_range(client):
     assert snap[1][(4, 2)][0] == "=SUBTOTALES(109,Tabla1[Monto])"
     assert values(client, wb, s1, (4, 2, 4, 2)) == {(4, 2): n(405.5)}
     gone = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
-    # Convertir en rango deja las celdas igual; las fórmulas que nombraban la tabla pasan a direcciones normales.
+    # Convertir en rango deja lo escrito igual (las celdas toman el aspecto de la tabla como formato: ver la prueba
+    # siguiente); las fórmulas que nombraban la tabla pasan a direcciones normales.
     after = snapshot(client, wb, s1)
+    written = {k: v[0] for k, v in after[1].items() if k != (4, 2) and v[0] is not None}
     assert tables(client, wb, s1) == [] and after[0] == snap[0]
-    assert {k: v for k, v in after[1].items() if k != (4, 2)} == {k: v for k, v in snap[1].items() if k != (4, 2)}
+    assert written == {k: v[0] for k, v in snap[1].items() if k != (4, 2) and v[0] is not None}
     assert after[1][(4, 2)][0] == "=SUBTOTALES(109,$C$2:$C$4)"
     assert values(client, wb, s1, (4, 2, 4, 2)) == {(4, 2): n(405.5)}
     undo(client, wb, gone)
     assert tables(client, wb, s1)[0]["id"] == tid and snapshot(client, wb, s1) == snap
     missing = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": "nada"}, status=404)
     assert missing["error"]["code"] == "sheet.table_not_found"
+
+
+def test_converting_to_a_range_keeps_the_look_of_the_table_as_cell_formatting(client):
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(
+        client,
+        wb,
+        sales(s1),
+        {"type": "style", "sheet": s1, "ranges": [[2, 0, 2, 0]], "patch": {"i": True, "bg": "#FF0000"}},
+    )
+    apply(client, wb, add(s1, (0, 0, 3, 2)))
+    tid = tables(client, wb, s1)[0]["id"]
+    before = state(client, wb, s1)
+    gone = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
+    assert "table_plain" not in gone["info"]
+    got = {k: v[1] for k, v in snapshot(client, wb, s1)[1].items()}
+    line = {"s": "thin", "c": "#8FAADC"}
+    # Estilo medio 2, como lo dibuja la hoja: encabezados azules con letra blanca en negrita, bandas azul claro con
+    # letra negra y líneas de un azul más claro (cada una una sola vez: abajo y a la derecha; arriba e izquierda en la orilla).
+    assert got[(0, 0)] == {"b": True, "bg": "#4472C4", "fc": "#FFFFFF", "bt": line, "bb": line, "bl": line}
+    assert got[(0, 2)] == {"b": True, "bg": "#4472C4", "fc": "#FFFFFF", "bt": line, "bb": line, "br": line}
+    assert got[(1, 1)] == {"bg": "#DAE3F3", "fc": "#000000", "bb": line}
+    # La fila sin banda no lleva relleno ni letra negra (en la hoja oscura queda la automática).
+    assert got[(2, 1)] == {"bb": line}
+    # Lo que la celda ya tenía va encima del estilo.
+    assert got[(2, 0)] == {"i": True, "bg": "#FF0000", "bb": line, "bl": line}
+    assert got[(3, 2)] == {"bg": "#DAE3F3", "fc": "#000000", "bb": line, "br": line}
+    undo(client, wb, gone)
+    assert state(client, wb, s1) == before
+
+    # Sin estilo («Ninguno») no hay nada que conservar; las bandas siguen a las filas que se ven.
+    apply(client, wb, update(s1, tid, style=None))
+    plain = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
+    assert [op["type"] for op in plain["inverse"]] == ["table_restore"]
+    undo(client, wb, plain)
+    apply(
+        client,
+        wb,
+        update(s1, tid, style="TableStyleLight1"),
+        {"type": "hide", "sheet": s1, "axis": "row", "start": 1, "end": 1},
+    )
+    apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
+    got = {k: v[1] for k, v in snapshot(client, wb, s1)[1].items()}
+    # Claro 1: la fila 3 es la primera que se ve, así que lleva la banda gris; las líneas negras se quedan negras.
+    assert got[(2, 1)]["bg"] == "#D9D9D9" and got[(3, 1)].get("bg") is None
+    assert got[(0, 1)] == {"b": True, "bt": {"s": "thin", "c": "#000000"}, "bb": {"s": "thin", "c": "#000000"}}
+
+
+def test_a_huge_table_becomes_a_range_without_its_look(client, monkeypatch):
+    from app.sheets import ops
+
+    monkeypatch.setattr(ops, "MAX_STYLE_AREA", 6)
+    client.register("ana@example.com")
+    wb, s1 = new_book(client)
+    apply(client, wb, sales(s1), add(s1, (0, 0, 3, 2)))
+    tid = tables(client, wb, s1)[0]["id"]
+    snap = snapshot(client, wb, s1)
+    gone = apply(client, wb, {"type": "table_delete", "sheet": s1, "id": tid})
+    assert gone["info"]["table_plain"] is True
+    assert tables(client, wb, s1) == [] and snapshot(client, wb, s1) == snap
 
 
 def test_table_restore_is_validated(client):

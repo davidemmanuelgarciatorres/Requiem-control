@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { TABLE_STYLE_DATA } from './tableStyleData';
 import {
-  absRange, dataRect, parseTableRange, shownAxis, styleParts, TABLE_STYLE_GROUPS, tableAt, tableLook, themeColor, tint, underTable, type Table,
+  absRange, dataRect, escapeColumn, parseTableRange, shownAxis, styleParts, subtotalFormula, TABLE_STYLE_GROUPS, tableAt, tableLook, themeColor, tint,
+  totalChoiceOf, totalsCellAt, underTable, type Table,
 } from './tables';
 
 const table = (over: Partial<Table> = {}): Table => ({
@@ -116,5 +117,34 @@ describe('tableLook', () => {
     expect(tableAt([t], 2, 1)).toBe(t);
     expect(tableAt([t], 7, 1)).toBeUndefined();
     expect(dataRect(t)).toEqual({ r0: 3, c0: 1, r1: 5, c1: 3 });
+  });
+});
+
+describe('fila de totales', () => {
+  it('writes the SUBTOTAL formula Excel puts in the total row', () => {
+    expect(subtotalFormula('Ventas', 'Importe', 'sum', 'es', ';')).toBe('=SUBTOTALES(109;Ventas[Importe])');
+    expect(subtotalFormula('Ventas', 'Importe', 'average', 'en', ',')).toBe('=SUBTOTAL(101,Ventas[Importe])');
+    expect(subtotalFormula('T', 'Precio [MXN]', 'count', 'es', ',')).toBe("=SUBTOTALES(103,T[Precio '[MXN']])");
+    expect(escapeColumn("#1 d'Or @x")).toBe("'#1 d''Or '@x");
+  });
+
+  it('recognizes what a total cell shows, like the server', () => {
+    expect(totalChoiceOf('=SUBTOTALES(109;Ventas[Importe])', 'ventas', 'IMPORTE')).toBe('sum');
+    expect(totalChoiceOf('=subtotal(104, [Importe])', 'Ventas', 'Importe')).toBe('max');
+    expect(totalChoiceOf("=SUBTOTAL(103,T[Precio '[MXN']])", 'T', 'Precio [MXN]')).toBe('count');
+    // Otra tabla, otra columna, los números que cuentan las filas ocultas, un texto o una fórmula propia: no son de la lista.
+    expect(totalChoiceOf('=SUBTOTAL(109,Otra[Importe])', 'Ventas', 'Importe')).toBeNull();
+    expect(totalChoiceOf('=SUBTOTAL(109,Ventas[Otra])', 'Ventas', 'Importe')).toBeNull();
+    expect(totalChoiceOf('=SUBTOTAL(9,Ventas[Importe])', 'Ventas', 'Importe')).toBeNull();
+    expect(totalChoiceOf('Total', 'Ventas', 'Importe')).toBeNull();
+    expect(totalChoiceOf('=SUMA(B2:B9)', 'Ventas', 'Importe')).toBeNull();
+    expect(totalChoiceOf(null, 'Ventas', 'Importe')).toBeNull();
+  });
+
+  it('finds the table and column of a total row cell', () => {
+    const t = table({ range: [0, 0, 4, 2], totals: true });
+    expect(totalsCellAt([t], 4, 1)).toEqual({ table: t, column: t.columns[1] });
+    expect(totalsCellAt([t], 3, 1)).toBeNull();
+    expect(totalsCellAt([table()], 3, 1)).toBeNull();
   });
 });

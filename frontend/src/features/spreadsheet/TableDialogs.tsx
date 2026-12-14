@@ -96,14 +96,15 @@ export function TableStyleGallery({ table, onPick, onClose }: { table: Table | n
   );
 }
 
-/**
- * Insertar → Tabla y el segundo paso de «Dar formato como tabla», como el cuadro «Crear tabla» de Excel: el rango (la
- * región de datos de la celda activa, o la selección) y si su primera fila son encabezados (se adivina como Excel).
- */
-export function CreateTableDialog({ title, range, header, sheetName, rows, cols, describeError, save, onClose }: {
+/** El rango de una tabla, escrito como en Excel («=$A$1:$C$7»), con su error en línea y, si se pide, la casilla de
+ * encabezados. */
+function TableRangeDialog({ title, label, note, range, header, sheetName, rows, cols, describeError, save, onClose }: {
   title: string;
+  label: string;
+  note?: string;
   range: Rect;
-  header: boolean;
+  /** null: sin la casilla «La tabla tiene encabezados». */
+  header: boolean | null;
   sheetName: string;
   rows: number;
   cols: number;
@@ -114,9 +115,10 @@ export function CreateTableDialog({ title, range, header, sheetName, rows, cols,
   const { t } = usePreferences();
   const s = t.sheets.tables;
   const fieldId = useId();
+  const noteId = useId();
   const errorId = useId();
   const [text, setText] = useState(`=${absRange(range)}`);
-  const [headers, setHeaders] = useState(header);
+  const [headers, setHeaders] = useState(header ?? true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -133,19 +135,23 @@ export function CreateTableDialog({ title, range, header, sheetName, rows, cols,
       setBusy(false);
     }
   };
+  const described = [note ? noteId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
   return (
     <Modal title={title} onClose={onClose}>
       <form className="rc-form" noValidate onSubmit={(e) => void submit(e)}>
         <label className="rc-field" htmlFor={fieldId}>
-          <span className="rc-field__label">{s.where}</span>
+          <span className="rc-field__label">{label}</span>
           <input id={fieldId} className="rc-input" value={text} spellCheck={false} autoComplete="off" aria-invalid={!!error || undefined}
-            aria-describedby={error ? errorId : undefined} onChange={(e) => { setText(e.target.value); setError(null); }}
+            aria-describedby={described} onChange={(e) => { setText(e.target.value); setError(null); }}
             onFocus={(e) => e.currentTarget.select()} />
         </label>
-        <label className="rc-sheet-check">
-          <input type="checkbox" checked={headers} onChange={(e) => setHeaders(e.target.checked)} />
-          {s.hasHeaders}
-        </label>
+        {note && <p id={noteId} className="rc-field__hint">{note}</p>}
+        {header !== null && (
+          <label className="rc-sheet-check">
+            <input type="checkbox" checked={headers} onChange={(e) => setHeaders(e.target.checked)} />
+            {s.hasHeaders}
+          </label>
+        )}
         {error && <p id={errorId} className="rc-form__error" role="alert">{error}</p>}
         <div className="rc-row">
           <button type="submit" className="rc-btn rc-btn--primary rc-btn--sm" disabled={busy}>{s.ok}</button>
@@ -154,4 +160,33 @@ export function CreateTableDialog({ title, range, header, sheetName, rows, cols,
       </form>
     </Modal>
   );
+}
+
+type RangeDialogProps = {
+  range: Rect;
+  sheetName: string;
+  rows: number;
+  cols: number;
+  describeError: (e: unknown) => string;
+  onClose: () => void;
+};
+
+/**
+ * Insertar → Tabla y el segundo paso de «Dar formato como tabla», como el cuadro «Crear tabla» de Excel: el rango (la
+ * región de datos de la celda activa, o la selección) y si su primera fila son encabezados (se adivina como Excel).
+ */
+export function CreateTableDialog({ title, header, save, ...rest }: RangeDialogProps & {
+  title: string;
+  header: boolean;
+  save: (range: Rect, header: boolean) => Promise<void>;
+}) {
+  const { t } = usePreferences();
+  return <TableRangeDialog title={title} label={t.sheets.tables.where} header={header} save={save} {...rest} />;
+}
+
+/** Diseño de tabla → Cambiar tamaño de la tabla, como Excel: el rango nuevo, con los encabezados en la misma fila. */
+export function ResizeTableDialog({ save, ...rest }: RangeDialogProps & { save: (range: Rect) => Promise<void> }) {
+  const { t } = usePreferences();
+  const s = t.sheets.tables;
+  return <TableRangeDialog title={s.resizeTitle} label={s.resizeWhere} note={s.resizeNote} header={null} save={(range) => save(range)} {...rest} />;
 }

@@ -27,7 +27,8 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
-    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'), tables: spy('tables'), shiftCells: spy('shiftCells'),
+    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'), tables: spy('tables'), tableOption: spy('tableOption'),
+    shiftCells: spy('shiftCells'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',
@@ -86,6 +87,20 @@ describe('spreadsheet commands', () => {
     h.table!();
     h.formatAsTable!();
     expect((ctx.tables as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['insert', 'format']);
+  });
+
+  it('Diseño de tabla: nombre, tamaño, convertir en rango, estilos y las casillas de opciones de estilo', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    for (const id of ['renameTable', 'resizeTable', 'convertToRange', 'tableStyles']) h[id]!();
+    expect((ctx.tables as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['rename', 'resize', 'convert', 'format']);
+    for (const id of ['tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol', 'tableBandedCols']) h[id]!();
+    expect((ctx.tableOption as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]))
+      .toEqual(['header', 'totals', 'banded_rows', 'first_col', 'last_col', 'banded_cols']);
+    // El botón de filtro y la segmentación de la tabla todavía no están: se ven como «Próximamente», sin comando.
+    expect(h.tableFilterButton).toBeUndefined();
+    expect(h.slicers).toBeUndefined();
+    expect(h.summarizePivot).toBeUndefined();
   });
 
   it('Filtrar, Borrar y Volver a aplicar usan el mismo flujo', () => {

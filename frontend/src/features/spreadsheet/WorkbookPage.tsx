@@ -10,7 +10,7 @@ import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
-import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ShiftChoice, type ShiftMode } from './commands';
+import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ShiftChoice, type ShiftMode, type TableOption } from './commands';
 import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
 import { CondManager } from './CondManager';
 import { CondRuleDialog } from './CondRuleDialog';
@@ -24,7 +24,7 @@ import { OrientationDialog } from './OrientationDialog';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { ShiftCellsDialog } from './ShiftCellsDialog';
 import { SortDialog, SortWarningDialog } from './SortDialog';
-import { CreateTableDialog, TableStyleGallery, useStyleName } from './TableDialogs';
+import { CreateTableDialog, ResizeTableDialog, TableStyleGallery, useStyleName } from './TableDialogs';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
@@ -38,7 +38,9 @@ import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, quoteSheet, selectionRef, visibleNames } from './model/names';
 import { fullSetup, paginate, printRange, sizesOf } from './model/print';
-import { DEFAULT_TABLE_STYLE, tableAt, tableRect, tablesOf } from './model/tables';
+import {
+  DEFAULT_TABLE_STYLE, subtotalFormula, TOTAL_CHOICES, tableAt, tableRect, tablesOf, totalChoiceOf, totalsCellAt, type Table,
+} from './model/tables';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import type { Cell, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
@@ -71,6 +73,8 @@ type DialogState =
   | { kind: 'cfManage' }
   | { kind: 'shiftCells'; mode: ShiftMode; sheet: string; rect: Rect; initial: ShiftChoice }
   | { kind: 'tableStyles' }
+  | { kind: 'resizeTable'; sheet: string; id: string }
+  | { kind: 'totalsList'; sheet: string; r: number; c: number; items: ListChoice[]; more: ListChoice; current: string; anchor: ListAnchor | null }
   | CreateTable
   | null;
 /** Formato condicional: la hoja, las celdas donde se aplica la regla y la celda desde la que se escriben sus fórmulas. */
@@ -80,6 +84,14 @@ type CfTarget = { sheet: string; ranges: Rect[]; at: Pos };
 type ValidationEdit = { kind: 'validation'; sheet: string; ranges: Rect[]; at: Pos; initial: RuleSpec; same: Rect[] | null };
 /** Insertar → Tabla o el segundo paso de «Dar formato como tabla»: la hoja, el estilo y lo que propone el cuadro. */
 type CreateTable = { kind: 'createTable'; sheet: string; mode: 'insert' | 'format'; style: string | null; range: Rect; header: boolean };
+
+/** Cada opción de estilo de tabla y el comando de Diseño de tabla que la cambia. */
+const OPTION_COMMANDS: Record<TableOption, string> = {
+  header: 'tableHeaderRow', totals: 'tableTotalRow', banded_rows: 'tableBandedRows', banded_cols: 'tableBandedCols', first_col: 'tableFirstCol', last_col: 'tableLastCol',
+};
+/** Las casillas de Diseño de tabla, marcadas según la tabla activa. */
+const tableChecks = (t: Table): Record<string, boolean> =>
+  Object.fromEntries(Object.entries(OPTION_COMMANDS).map(([option, id]) => [id, t[option as TableOption]]));
 type SortMode = 'asc' | 'desc' | 'dialog';
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
 
@@ -867,9 +879,64 @@ function WorkbookPage({ id }: { id: string }) {
       fail(e);
     }
   };
-  const tableCommand = (action: 'insert' | 'format') => {
-    if (action === 'format') setDialog({ kind: 'tableStyles' });
-    else void openCreateTable('insert', DEFAULT_TABLE_STYLE);
+  const tableCommand = (action: 'insert' | 'format' | 'rename' | 'resize' | 'convert') => {
+    if (action === 'format') return setDialog({ kind: 'tableStyles' });
+    if (action === 'insert') return void openCreateTable('insert', DEFAULT_TABLE_STYLE);
+    const table = activeTable;
+    if (!sheet || !table || readOnly) return;
+    const sh = sheet.id;
+    if (action === 'rename') {
+      setDialog({ kind: 'prompt', label: tt.renamePrompt, initial: table.name, onOk: (v) => {
+        if (!v.trim() || v.trim() === table.name) return;
+        wbs.sendChecked([{ type: 'table_update', sheet: sh, id: table.id, name: v.trim() }])
+          .then(() => notify(interpolate(tt.renamed, { name: v.trim() })), fail);
+      } });
+    } else if (action === 'resize') setDialog({ kind: 'resizeTable', sheet: sh, id: table.id });
+    else {
+      setDialog({ kind: 'confirm', message: interpolate(tt.convertConfirm, { name: table.name }), onOk: () => {
+        wbs.sendChecked([{ type: 'table_delete', sheet: sh, id: table.id }])
+          .then((res) => notify(interpolate(res.info?.table_plain ? tt.convertedPlain : tt.converted, { name: table.name })), fail);
+      } });
+    }
+  };
+  /** Diseño de tabla → Opciones de estilo: cada casilla se activa o se desactiva en la tabla de la celda activa. */
+  const tableOption = (option: TableOption) => {
+    const table = activeTable;
+    if (!sheet || !table || readOnly) return;
+    const on = !table[option];
+    const label = (s.cmd as Record<string, string>)[OPTION_COMMANDS[option]] ?? option;
+    wbs.sendChecked([{ type: 'table_update', sheet: sheet.id, id: table.id, [option]: on }])
+      .then(() => notify(interpolate(tt.option, { option: label, state: on ? tt.on : tt.off, name: table.name })), fail);
+  };
+  const resizeTable = async (sh: string, tableId: string, range: Rect) => {
+    const res = await wbs.sendChecked([{ type: 'table_update', sheet: sh, id: tableId, range: toList(range) }]);
+    const table = res.sheets.find((x) => x.id === sh)?.tables?.find((x) => x.id === tableId);
+    if (table) notify(interpolate(tt.resized, { name: table.name, ref: rectLabel(tableRect(table), rows, cols) }));
+  };
+
+  /** La fila de totales: en cada celda, la flecha (o Alt+↓) abre la lista de funciones de Excel, que escribe la fórmula
+   * SUBTOTALES de su columna (o la borra con «Ninguno»). */
+  const totalsHere = sheet ? totalsCellAt(tablesOf(sheet), target.r, target.c) : null;
+  const totalsAvailable = !!totalsHere && !readOnly && !wbs.busy;
+  const openTotals = () => {
+    if (!sheet || !totalsHere || !totalsAvailable || !wb) return;
+    if (editing) commit('none');
+    const { table, column } = totalsHere;
+    const sep = wb.settings.decimal === ',' ? ';' : ',';
+    const items: ListChoice[] = [
+      { text: tt.totalFns.none, input: '' },
+      ...TOTAL_CHOICES.map((fn) => ({ text: tt.totalFns[fn], input: subtotalFormula(table.name, column.name, fn, fnLang, sep) })),
+    ];
+    const more: ListChoice = { text: tt.totalFns.more, input: '' };
+    const input = cellOf(sheet.id, target.r, target.c)?.i ?? '';
+    const fn = totalChoiceOf(input, table.name, column.name);
+    const el = document.getElementById(`cell-${sheet.id}-${key(target.r, target.c)}`);
+    const box = el?.getBoundingClientRect();
+    setDialog({
+      kind: 'totalsList', sheet: sheet.id, r: target.r, c: target.c, items: [...items, more], more,
+      current: fn ? tt.totalFns[fn] : input ? '' : tt.totalFns.none,
+      anchor: box ? { left: box.left, top: box.top, bottom: box.bottom, width: box.width } : null,
+    });
   };
   /** Un estilo de la galería: se aplica a la tabla de la celda activa o, si no hay, se pregunta dónde están los datos. */
   const pickTableStyle = (style: string | null) => {
@@ -927,6 +994,7 @@ function WorkbookPage({ id }: { id: string }) {
     validation: validationCommand,
     condFormat: () => setDialog({ kind: 'cfMenu' }),
     tables: tableCommand,
+    tableOption,
     shiftCells,
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
@@ -957,6 +1025,10 @@ function WorkbookPage({ id }: { id: string }) {
     if (!sheet) return false;
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (e.altKey && e.key === 'ArrowDown' && totalsAvailable) {
+      openTotals();
+      return true;
+    }
     if (e.altKey && e.key === 'ArrowDown') {
       // Como Excel: Alt+↓ abre la lista desplegable de la celda (el filtro de un título lo atiende la cuadrícula antes).
       if (listAvailable) void openList();
@@ -1145,7 +1217,7 @@ function WorkbookPage({ id }: { id: string }) {
           {readOnly ? wb.name : <button type="button" className="rc-sheet-title__btn" title={s.cmd.rename} onClick={handlers.rename}>{wb.name}</button>}
         </h1>
       </header>
-      <MenuBar handlers={handlers} readOnly={readOnly} />
+      <MenuBar handlers={handlers} readOnly={readOnly} contextual={activeTable ? ['tableDesign'] : []} checked={activeTable ? tableChecks(activeTable) : {}} />
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
       {view.formulaBar && (
@@ -1197,11 +1269,14 @@ function WorkbookPage({ id }: { id: string }) {
             label: (c, on) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(filter, c) }),
           } : null}
           onFilterMenu={(c, box) => void openFilterMenu(c, box)}
-          validation={activeRule ? {
-            list: listAvailable ? interpolate(vt.listButton, { cell: a1(target.r, target.c) }) : null,
-            tip: dialog ? null : inputTip(activeRule),
+          validation={activeRule || totalsHere ? {
+            // En la fila de totales de una tabla, la flecha abre las funciones de totales (como Excel).
+            list: totalsHere
+              ? totalsAvailable ? interpolate(tt.totalsButton, { cell: a1(target.r, target.c) }) : null
+              : listAvailable ? interpolate(vt.listButton, { cell: a1(target.r, target.c) }) : null,
+            tip: dialog || !activeRule ? null : inputTip(activeRule),
           } : null}
-          onValidationList={() => void openList()} circles={circles && circles.sheet === sheet.id ? circles.cells : null}
+          onValidationList={() => (totalsHere ? openTotals() : void openList())} circles={circles && circles.sheet === sheet.id ? circles.cells : null}
           getMark={condMarks.getMark} onVisible={condMarks.view} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
@@ -1319,6 +1394,15 @@ function WorkbookPage({ id }: { id: string }) {
             typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, item.input, 'all');
           }} />
       )}
+      {dialog?.kind === 'totalsList' && dialog.sheet === sheet.id && (
+        <ValidationList label={tt.totalsList} items={dialog.items} truncated={false} current={dialog.current} anchor={dialog.anchor} onClose={closeDialog}
+          onPick={(item) => {
+            closeDialog();
+            // «Más funciones…» abre «Insertar función» en la misma celda, como Excel.
+            if (item === dialog.more) handlers.insertFunction?.();
+            else typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, item.input, 'all');
+          }} />
+      )}
       {dialog?.kind === 'cfMenu' && (
         <CondFormatMenu onClose={closeDialog} onManage={() => setDialog({ kind: 'cfManage' })} onClear={cfClear}
           onNewRule={(type) => cfNewRule(type)}
@@ -1357,6 +1441,13 @@ function WorkbookPage({ id }: { id: string }) {
           sheetName={sheet.name} rows={rows} cols={cols} describeError={errorText} onClose={closeDialog}
           save={(range, header) => createTable(dialog, range, header)} />
       )}
+      {dialog?.kind === 'resizeTable' && dialog.sheet === sheet.id && (() => {
+        const table = tablesOf(sheet).find((x) => x.id === dialog.id);
+        return table && (
+          <ResizeTableDialog range={tableRect(table)} sheetName={sheet.name} rows={rows} cols={cols} describeError={errorText} onClose={closeDialog}
+            save={(range) => resizeTable(dialog.sheet, dialog.id, range)} />
+        );
+      })()}
       {dialog?.kind === 'numberFormat' && (
         <NumberFormatDialog value={activeCell?.v ?? null} current={activeCell?.s?.nf} settings={wb.settings} onApply={(nf) => applyStyle({ nf })} onClose={closeDialog} />
       )}

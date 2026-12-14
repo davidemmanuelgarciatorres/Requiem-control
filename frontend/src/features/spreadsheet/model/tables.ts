@@ -88,6 +88,47 @@ export function parseTableRange(text: string, sheetName: string, rows: number, c
   return parseRange(ref.split('$').join(''), rows, cols);
 }
 
+// --------------------------------------------------------------------------- fila de totales
+
+/** Las funciones de la lista de la fila de totales, en el orden de Excel. */
+export const TOTAL_CHOICES = ['average', 'count', 'countNums', 'max', 'min', 'sum', 'stdDev', 'var'] as const;
+export type TotalChoice = (typeof TOTAL_CHOICES)[number];
+/** Función → número de SUBTOTALES; los de 101 en adelante no cuentan las filas ocultas (igual que el servidor). */
+const SUBTOTAL_CODES: Record<TotalChoice, number> = { average: 101, countNums: 102, count: 103, max: 104, min: 105, stdDev: 107, sum: 109, var: 110 };
+
+/** Un nombre de columna dentro de una referencia de tabla: los caracteres especiales llevan «'» antes, como en Excel
+ * (Tabla1[Precio '[MXN']]). */
+export function escapeColumn(name: string): string {
+  let out = '';
+  for (const ch of name) out += "'[]#@".includes(ch) ? `'${ch}` : ch;
+  return out;
+}
+
+/** La fórmula que Excel pone en la fila de totales: =SUBTOTALES(109;Tabla1[Ventas]) (en inglés, SUBTOTAL). */
+export function subtotalFormula(table: string, column: string, fn: TotalChoice, lang: 'es' | 'en', separator: string): string {
+  return `=${lang === 'es' ? 'SUBTOTALES' : 'SUBTOTAL'}(${SUBTOTAL_CODES[fn]}${separator}${table}[${escapeColumn(column)}])`;
+}
+
+const SUBTOTAL_INPUT = /^=\s*SUBTOTAL(?:ES)?\s*\(\s*(\d{3})\s*[,;]\s*([^[\]]*)\[((?:[^[\]']|'.)+)\]\s*\)\s*$/i;
+
+/** La función de la lista que muestra una celda de la fila de totales (como la reconoce el servidor) o null si muestra
+ * otra cosa: nada, un texto o una fórmula propia. */
+export function totalChoiceOf(input: string | null | undefined, table: string, column: string): TotalChoice | null {
+  const m = SUBTOTAL_INPUT.exec(input ?? '');
+  if (!m) return null;
+  const named = m[2]!.trim();
+  const col = m[3]!.replace(/'(.)/g, '$1');
+  if ((named && named.toLowerCase() !== table.toLowerCase()) || col.toLowerCase() !== column.toLowerCase()) return null;
+  return TOTAL_CHOICES.find((k) => SUBTOTAL_CODES[k] === Number(m[1])) ?? null;
+}
+
+/** La tabla y la columna de una celda de la fila de totales (null si la celda no está en una). */
+export function totalsCellAt(tables: readonly Table[], r: number, c: number): { table: Table; column: TableColumn } | null {
+  const t = tableAt(tables, r, c);
+  const column = t?.totals && r === t.range[2] ? t.columns[c - t.range[1]] : undefined;
+  return t && column ? { table: t, column } : null;
+}
+
 // --------------------------------------------------------------------------- colores del tema
 
 /** Tema de Office (2013–2022), el mismo que usa el servidor cuando un archivo no trae el suyo: fondo 1, texto 1,

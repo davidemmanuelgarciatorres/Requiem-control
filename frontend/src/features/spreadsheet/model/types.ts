@@ -61,8 +61,9 @@ export type OpsResult = {
   revision: number; op_id: number; inverse: Op[]; stale: boolean; new_sheet: string | null; refetch: string[];
   cells: (Cell & { sheet: string })[]; sheets: SheetMeta[]; names: DefinedName[];
   /** Datos extra de algunas operaciones (Reemplazar: cuántas veces, en cuántas celdas y cuántas se saltaron;
-   * Ordenar: cuántas filas o columnas cambiaron de lugar; Insertar → Tabla: la tabla nueva). */
-  info?: { replaced?: number; cells?: number; skipped?: number; moved?: number; table?: { id: string; name: string } };
+   * Ordenar: cuántas filas o columnas cambiaron de lugar; Insertar → Tabla: la tabla nueva; Convertir en rango: si la
+   * tabla era demasiado grande para conservar su estilo como formato de las celdas). */
+  info?: { replaced?: number; cells?: number; skipped?: number; moved?: number; table?: { id: string; name: string }; table_plain?: boolean };
 };
 
 export type HistoryEntry = { id: number; revision: number; kind: string; by: string | null; at: string; summary: Record<string, number> };

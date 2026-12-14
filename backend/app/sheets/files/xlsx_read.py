@@ -7,7 +7,6 @@ la validación de datos (`validations.py`) y el formato condicional (`condformat
 informe para que la persona sepa qué no se importó.
 """
 
-import colorsys
 import io
 import math
 import re
@@ -41,6 +40,7 @@ from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, r
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
 from app.sheets.refs import MAX_COLS, MAX_ROWS, a1, col_index
 from app.sheets.styles import FONTS, StylePatch, from_excel_rotation, validate_style
+from app.sheets.theme import OFFICE_THEME, tint
 
 MAX_ZIP_ENTRIES = 5000
 MAX_COMPRESSION_RATIO = 200
@@ -92,8 +92,7 @@ _THEME_ORDER = (
     "hlink",
     "folHlink",
 )
-_DEFAULT_THEME = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47"]
-_DEFAULT_THEME += ["0563C1", "954F72"]
+_DEFAULT_THEME = OFFICE_THEME
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 
 
@@ -480,7 +479,7 @@ class _Reader:
                 return None
             if not _HEX.match(hexv):
                 return None
-            return "#" + _tint(hexv, float(c.tint or 0)).upper()
+            return "#" + tint(hexv, float(c.tint or 0)).upper()
         except (AttributeError, TypeError, ValueError, IndexError):
             return None
 
@@ -566,17 +565,6 @@ def _theme_colors(xml: bytes | str | None) -> list[str]:
             hexv = child.get("val") if child.tag == f"{_A}srgbClr" else child.get("lastClr")
         out.append(hexv if hexv and _HEX.match(hexv) else fallback)
     return out
-
-
-def _tint(hexv: str, tint: float) -> str:
-    """Aclara (tint > 0) u oscurece (tint < 0) un color como Excel: sobre la luminosidad en HLS."""
-    if not tint:
-        return hexv
-    r, g, b = (int(hexv[i : i + 2], 16) / 255 for i in (0, 2, 4))
-    h, lum, s = colorsys.rgb_to_hls(r, g, b)
-    lum = lum * (1 + tint) if tint < 0 else lum * (1 - tint) + tint
-    r, g, b = colorsys.hls_to_rgb(h, min(1.0, max(0.0, lum)), s)
-    return "".join(f"{round(x * 255):02X}" for x in (r, g, b))
 
 
 def _typed(v: Any, *, error: bool = False) -> dict[str, Any] | None:

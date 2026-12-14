@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import {
-  AlignCenter, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Eye, FoldVertical, Grid3x3, Italic,
+  AlignCenter, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, Check, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Eye, FoldVertical, Grid3x3, Italic,
   PaintBucket, Paintbrush, Percent, Plus, Redo2, Strikethrough, TableCellsMerge, Underline, Undo2, WrapText, X,
 } from 'lucide-react';
 import { usePreferences } from '../../app/preferences';
 import { interpolate } from '../../lib/format';
 import { useFormulaAssist } from './FormulaAssist';
-import { isAvailable, MENU_IDS, MENUS, type MenuId } from './menus';
+import { isAvailable, MENU_IDS, MENUS, type ContextMenuId, type MenuId } from './menus';
 import type { FunctionInfo } from './model/formula';
 import { NUMBER_FORMATS } from './model/numfmt';
 import type { CellStyle, DefinedName, SheetMeta, StylePatch } from './model/types';
@@ -72,12 +72,12 @@ function usePopup(up = false) {
 }
 
 function focusFirst(panel: RefObject<HTMLElement | null>) {
-  requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('[role=menuitem]:not([disabled]), button:not([disabled])')?.focus());
+  requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('[role^=menuitem]:not([disabled]), button:not([disabled])')?.focus());
 }
 
 /** Flechas arriba/abajo recorren las opciones; Escape cierra y devuelve el foco al botón. */
 function listKeys(e: KeyboardEvent<HTMLDivElement>, close: () => void, anchor: RefObject<HTMLElement | null>) {
-  const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not([disabled])')];
+  const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^=menuitem]:not([disabled])')];
   const i = items.indexOf(document.activeElement as HTMLButtonElement);
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -90,9 +90,9 @@ function listKeys(e: KeyboardEvent<HTMLDivElement>, close: () => void, anchor: R
   }
 }
 
-function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSwitch, buttonRef }: {
+function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSwitch, buttonRef, contextual, checked }: {
   id: MenuId; open: boolean; style: CSSProperties; onOpen: () => void; onClose: () => void; handlers: Handlers; readOnly: boolean;
-  onSwitch: (dir: 1 | -1) => void; buttonRef: (el: HTMLButtonElement | null) => void;
+  onSwitch: (dir: 1 | -1) => void; buttonRef: (el: HTMLButtonElement | null) => void; contextual: boolean; checked: Record<string, boolean>;
 }) {
   const { t } = usePreferences();
   const s = t.sheets;
@@ -108,7 +108,8 @@ function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSw
       <button ref={(el) => {
         anchor.current = el;
         buttonRef(el);
-      }} type="button" data-menu={id} aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? onClose() : onOpen())}>
+      }} type="button" data-menu={id} className={contextual ? 'is-contextual' : undefined} aria-haspopup="menu" aria-expanded={open}
+        onClick={() => (open ? onClose() : onOpen())}>
         {s.menu[id]}
       </button>
       {open && (
@@ -123,13 +124,19 @@ function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSw
             if ('sep' in item) return <div key={`sep-${i}`} role="separator" className="rc-sheet-menu__sep" />;
             const pending = !isAvailable(item);
             const blocked = pending || (readOnly && !READ_ONLY_OK.has(item.id));
+            // Una casilla (p. ej. «Fila de totales»): se marca o desmarca, como en las opciones de estilo de Excel.
+            const box = !pending && item.id in checked;
             return (
-              <button key={item.id} type="button" role="menuitem" disabled={blocked} title={pending ? interpolate(s.pendingHint, { n: item.phase }) : undefined}
+              <button key={item.id} type="button" role={box ? 'menuitemcheckbox' : 'menuitem'} aria-checked={box ? checked[item.id] : undefined}
+                disabled={blocked} title={pending ? interpolate(s.pendingHint, { n: item.phase }) : undefined}
                 onClick={() => {
                   onClose();
                   handlers[item.id]?.();
                 }}>
-                <span>{cmd[item.id] ?? item.id}</span>{' '}
+                <span className={box ? 'rc-sheet-menu__box' : undefined}>
+                  {box && <Check size={14} aria-hidden="true" className={checked[item.id] ? undefined : 'is-off'} />}
+                  {cmd[item.id] ?? item.id}
+                </span>{' '}
                 {pending ? <span className="rc-sheet-phase">{interpolate(s.phase, { n: item.phase })}</span> : item.shortcut && <kbd>{item.shortcut}</kbd>}
               </button>
             );
@@ -140,20 +147,29 @@ function MenuButton({ id, open, style, onOpen, onClose, handlers, readOnly, onSw
   );
 }
 
-export function MenuBar({ handlers, readOnly }: { handlers: Handlers; readOnly: boolean }) {
+/**
+ * La barra de menús. `contextual`: los menús que aparecen solo en contexto (al final, resaltados, como las pestañas
+ * contextuales de Excel); `checked`: el estado de las opciones que son casillas.
+ */
+export function MenuBar({ handlers, readOnly, contextual = [], checked = {} }: {
+  handlers: Handlers; readOnly: boolean; contextual?: ContextMenuId[]; checked?: Record<string, boolean>;
+}) {
   const { t } = usePreferences();
   const [open, setOpen] = useState<{ id: MenuId; style: CSSProperties } | null>(null);
   const buttons = useRef<Partial<Record<MenuId, HTMLButtonElement | null>>>({});
   const close = useCallback(() => setOpen(null), []);
   const show = (id: MenuId) => setOpen({ id, style: anchoredStyle(buttons.current[id] ?? null) });
+  const ids: MenuId[] = [...MENU_IDS, ...contextual];
+  // Si el menú abierto deja de estar (la celda activa salió de la tabla), queda cerrado.
+  const openId = open && ids.includes(open.id) ? open.id : null;
   return (
     <nav className="rc-sheet-menubar" aria-label={t.sheets.menus}>
-      {MENU_IDS.map((id, i) => (
-        <MenuButton key={id} id={id} open={open?.id === id} style={open?.style ?? {}} onOpen={() => show(id)} onClose={close} handlers={handlers}
-          readOnly={readOnly} buttonRef={(el) => {
+      {ids.map((id, i) => (
+        <MenuButton key={id} id={id} open={openId === id} style={open?.style ?? {}} onOpen={() => show(id)} onClose={close} handlers={handlers}
+          readOnly={readOnly} contextual={i >= MENU_IDS.length} checked={checked} buttonRef={(el) => {
             buttons.current[id] = el;
           }}
-          onSwitch={(dir) => show(MENU_IDS[(i + dir + MENU_IDS.length) % MENU_IDS.length] ?? id)} />
+          onSwitch={(dir) => show(ids[(i + dir + ids.length) % ids.length] ?? id)} />
       ))}
     </nav>
   );

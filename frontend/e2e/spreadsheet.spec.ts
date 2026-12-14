@@ -1247,6 +1247,158 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('tables: create one, restyle and undo, table design (resize, rename, totals row and its list, bands), convert to a range that keeps its look, and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    for (const [j, values] of [['Producto', 'Lapiz', 'Cuaderno', 'Goma'], ['Cantidad', '3', '5', '2'], ['Precio', '10', '40', '5']].entries()) {
+      await goTo(page, `${'ABC'[j]}1`);
+      for (const v of values) {
+        await page.keyboard.type(v);
+        await page.keyboard.press('Enter');
+      }
+    }
+    const bar = page.getByRole('textbox', { name: 'Barra de fórmulas' });
+    const toast = (text: string) => page.getByRole('status').filter({ hasText: text });
+    const HEADER = 'rgb(68, 114, 196)'; // Estilo de tabla medio 2: encabezado #4472C4 y bandas #DAE3F3
+    const BAND = 'rgb(218, 227, 243)';
+
+    // Insertar → Tabla desde una celda: propone la región de datos que la rodea y ve que la primera fila son encabezados.
+    await goTo(page, 'B2');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Tabla', exact: true }).click();
+    const create = page.getByRole('dialog', { name: 'Crear tabla' });
+    await expect(create.getByLabel('¿Dónde están los datos de la tabla?')).toHaveValue('=$A$1:$C$4');
+    await expect(create.getByRole('checkbox', { name: 'La tabla tiene encabezados' })).toBeChecked();
+    await create.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(toast('Se creó la tabla Tabla1 en A1:C4.')).toBeVisible();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEADER);
+    await expect(cell(page, 'A1')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(cell(page, 'A2')).toHaveCSS('background-color', BAND);
+    await expect(cell(page, 'A3')).not.toHaveCSS('background-color', BAND);
+    await typeIn(page, 'A8', '=SUMA(Tabla1[Cantidad])');
+    await expect(cell(page, 'A8')).toHaveText('10');
+
+    // Inicio → Dar formato como tabla, dentro de la tabla: cambia su estilo (y deshacer lo regresa).
+    await goTo(page, 'B3');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Dar formato como tabla', exact: true }).click();
+    const gallery = page.getByRole('dialog', { name: 'Dar formato como tabla' });
+    await expect(gallery.getByText('El estilo se aplica a la tabla Tabla1.')).toBeVisible();
+    await expect(gallery.getByRole('button', { name: 'Estilo de tabla medio 2', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await gallery.getByRole('button', { name: 'Estilo de tabla medio 3', exact: true }).click();
+    await expect(gallery).toHaveCount(0);
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', 'rgb(237, 125, 49)');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEADER);
+
+    // «Diseño de tabla» solo aparece con la celda activa dentro de una tabla.
+    const design = menu(page, 'Diseño de tabla');
+    await goTo(page, 'E1');
+    await expect(design).toHaveCount(0);
+    const designItem = async (name: string) => {
+      await goTo(page, 'B2');
+      await design.click();
+      await page.getByRole('menuitem', { name, exact: true }).click();
+    };
+
+    // Cambiar tamaño: el importe de al lado entra a la tabla y la columna toma su encabezado.
+    for (const [i, v] of ['Importe', '=B2*C2', '=B3*C3', '=B4*C4'].entries()) await typeIn(page, `D${i + 1}`, v);
+    await designItem('Cambiar tamaño de la tabla…');
+    const resize = page.getByRole('dialog', { name: 'Cambiar el tamaño de la tabla' });
+    const where = resize.getByLabel('Selecciona el nuevo rango de datos de la tabla');
+    await expect(where).toHaveValue('=$A$1:$C$4');
+    await expect(where).toHaveAccessibleDescription('Los encabezados deben quedarse en la misma fila y el rango nuevo debe incluir parte de la tabla.');
+    await where.fill('=$A$2:$D$4');
+    await resize.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(resize.getByRole('alert')).toHaveText('Los encabezados deben quedarse en la misma fila y el rango nuevo debe incluir parte de la tabla.');
+    await where.fill('=$A$1:$D$4');
+    await resize.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(resize).toHaveCount(0);
+    await expect(toast('La tabla Tabla1 ahora ocupa A1:D4.')).toBeVisible();
+    await expect(cell(page, 'D1')).toHaveCSS('background-color', HEADER);
+
+    // Nombre de la tabla: las fórmulas que la usan cambian con ella.
+    await designItem('Nombre de la tabla…');
+    const naming = page.getByRole('dialog', { name: 'Nombre de la tabla' });
+    await expect(naming.getByRole('textbox')).toHaveValue('Tabla1');
+    await naming.getByRole('textbox').fill('Ventas');
+    await naming.getByRole('button', { name: 'Aplicar' }).click();
+    await expect(toast('La tabla ahora se llama Ventas.')).toBeVisible();
+    await goTo(page, 'A8');
+    await expect(bar).toHaveValue('=SUMA(Ventas[Cantidad])');
+
+    // Las opciones de estilo son casillas: la fila de totales pone «Total» y la suma de la última columna.
+    await goTo(page, 'B2');
+    await design.click();
+    const totalsBox = page.getByRole('menuitemcheckbox', { name: 'Fila de totales', exact: true });
+    await expect(totalsBox).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Filas con bandas', exact: true })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('menuitem', { name: 'Segmentaciones Próximamente', exact: true })).toBeDisabled();
+    const axe = await new AxeBuilder({ page }).include('[role="menu"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await totalsBox.click();
+    await expect(toast('Fila de totales: activado en la tabla Ventas.')).toBeVisible();
+    await expect(cell(page, 'A5')).toHaveText('Total');
+    await expect(cell(page, 'D5')).toHaveText('240');
+
+    // La lista de la fila de totales: la flecha de la celda (o Alt+↓) elige la función de esa columna.
+    await goTo(page, 'B5');
+    await page.getByRole('button', { name: 'Función de la fila de totales en B5' }).click();
+    const fns = page.getByRole('listbox', { name: 'Funciones de la fila de totales' });
+    await expect(fns.getByRole('option', { name: 'Ninguno' })).toHaveAttribute('aria-selected', 'true');
+    await fns.getByRole('option', { name: 'Máx.' }).click();
+    await expect(fns).toHaveCount(0);
+    await expect(cell(page, 'B5')).toHaveText('5');
+    await goTo(page, 'B5');
+    await expect(bar).toHaveValue('=SUBTOTALES(104,Ventas[Cantidad])');
+    await goTo(page, 'D5');
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(fns.getByRole('option', { name: 'Suma' })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await expect(fns).toHaveCount(0);
+
+    // La tabla (con su fila de totales) queda guardada.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEADER);
+    await expect(cell(page, 'B5')).toHaveText('5');
+    await expect(cell(page, 'D5')).toHaveText('240');
+
+    // Filas con bandas: se quitan y deshacer las regresa.
+    await goTo(page, 'B2');
+    await design.click();
+    await page.getByRole('menuitemcheckbox', { name: 'Filas con bandas', exact: true }).click();
+    await expect(cell(page, 'A2')).not.toHaveCSS('background-color', BAND);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A2')).toHaveCSS('background-color', BAND);
+
+    // Convertir en rango: las celdas conservan el aspecto y las fórmulas pasan a usar las celdas.
+    await designItem('Convertir en rango');
+    const confirm = page.getByRole('dialog', { name: 'Confirmar' });
+    await expect(confirm).toContainText('¿Quieres convertir la tabla Ventas en un rango normal?');
+    await confirm.getByRole('button', { name: 'Confirmar' }).click();
+    await expect(toast('La tabla Ventas ahora es un rango normal.')).toBeVisible();
+    await expect(design).toHaveCount(0);
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEADER);
+    await expect(cell(page, 'A2')).toHaveCSS('background-color', BAND);
+    await goTo(page, 'A8');
+    await expect(bar).toHaveValue('=SUMA($B$2:$B$4)');
+    await goTo(page, 'B5');
+    await expect(bar).toHaveValue('=SUBTOTALES(104,$B$2:$B$4)');
+    await expect(page.getByRole('button', { name: 'Función de la fila de totales en B5' })).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEADER);
+    await expect(cell(page, 'A1')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(cell(page, 'A2')).toHaveCSS('background-color', BAND);
+    await expect(cell(page, 'D5')).toHaveText('240');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

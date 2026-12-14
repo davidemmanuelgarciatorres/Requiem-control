@@ -283,7 +283,7 @@ sigue a las celdas lo hace con una sola implementación. El subíndice y el supe
 girado y vertical como una sola propiedad, igual que el `textRotation` de Excel); cada lector y escritor de archivos
 las traduce, y en el navegador las dibujan `CellText.tsx` y `measure.ts`, que comparten la cuadrícula y la impresión
 (la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Las tablas con
-formato (en desarrollo; hoy solo en el servidor) se guardan por hoja en `workbook_sheets.tables`
+formato (en desarrollo: faltan XLSX/ODS y el filtro de cada tabla) se guardan por hoja en `workbook_sheets.tables`
 (`app/sheets/tables.py`: nombre, rango, encabezado, totales, estilo y columnas) y se cambian con operaciones de
 estructura (`table_add` / `table_update` / `table_delete`, inversa `table_restore`); insertar y eliminar filas,
 columnas o celdas las mueve con el mismo `_dims` (`tables.shift` con la franja), y al final de cada lote
@@ -293,7 +293,14 @@ de revisar la validación. Las referencias a tablas (`Tabla1[Monto]`, `[@Monto]`
 como un nombre definido, y el lote compara la forma de las tablas al empezar y al terminar: las que cambiaron se
 tratan como nombres cambiados (se vuelven a indexar y recalcular sus fórmulas). Renombrar una tabla o una columna,
 convertirla en rango, copiar fuera de ella o duplicar la hoja reescriben el texto de las fórmulas y de los nombres a
-nivel de tokens (`rewrite.py`), con su inversa. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+nivel de tokens (`rewrite.py`), con su inversa. El estilo de una tabla no se guarda celda por celda: el navegador lo
+calcula al dibujar (`model/tables.ts`, con los 60 estilos de Excel generados desde el estándar ECMA-376 por
+`scripts/table_styles.py` y la misma regla de contraste para la pantalla oscura; en papel, colores exactos) y queda
+debajo del formato propio de la celda. Solo «Convertir en rango» lo escribe en las celdas, en el servidor
+(`app/sheets/table_looks.py` con los mismos datos en `table_style_data.py` y el tema de Office de `theme.py`, que también
+usa el importador de XLSX), dentro de la misma operación `table_delete` y con su inversa `restore_cells`. El menú
+«Diseño de tabla» es un menú contextual de la barra: aparece solo con la celda activa dentro de una tabla. Detalle, los
+14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
-from app.sheets import condformat, display, filtering, page, ranged, search, sorting, validation, values
+from app.sheets import condformat, display, filtering, page, ranged, search, sorting, table_looks, validation, values
 from app.sheets import tables as tbl
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
@@ -2566,13 +2566,44 @@ class Applier:
         return found is not None
 
     def _op_table_delete(self, op: TableDelete) -> list[dict[str, Any]]:
-        """Convertir en rango: las celdas se quedan como están y las fórmulas que leían la tabla leen sus celdas."""
+        """Convertir en rango, como Excel: las fórmulas que leían la tabla leen sus celdas y las celdas se quedan con
+        el aspecto de la tabla como formato propio (lo que ya tenían va encima)."""
         sheet = self.sheet(op.sheet)
         items = tbl.load(sheet.tables)
         index = tbl.find(items, op.id)
         inverse = self._unstructure_refs(items[index].name)
+        baked = self._bake_table_look(sheet, items[index])
         del items[index]
-        return [*inverse, *self._save_tables(sheet, items)]
+        # Deshacer: primero el formato, luego las fórmulas y al final las tablas (como estaban).
+        return [*baked, *inverse, *self._save_tables(sheet, items)]
+
+    def _bake_table_look(self, sheet: WorkbookSheet, table: tbl.Table) -> list[dict[str, Any]]:
+        """Escribe el aspecto de la tabla en sus celdas, como lo dibuja la hoja (las bandas siguen a las filas que se
+        ven). Una tabla de más de MAX_STYLE_AREA celdas se convierte sin él (y se avisa en `info`). Devuelve la
+        inversa."""
+        if not table.style:
+            return []
+        if table.rect.area > MAX_STYLE_AREA:
+            self.info["table_plain"] = True
+            return []
+        hidden_rows = [*(sheet.hidden_rows or []), *([r, r] for r in filtering.hidden_set(sheet.auto_filter))]
+        looks = table_looks.looks(table, hidden_rows, sheet.hidden_cols or [])
+        existing = {(x.row, x.col): x for x in self._cells_in(sheet, table.rect)}
+        states, prev = [], []
+        for (r, c), look in looks.items():
+            before = existing.get((r, c))
+            own = before.style if before else None
+            style = validate_style({**look, **(own or {})})
+            if style == own:
+                continue
+            value = before.value if before else None
+            states.append({"r": r, "c": c, "input": before.input if before else None, "value": value, "style": style})
+            prev.append(self._prev(r, c, before))
+        if not states:
+            return []
+        self._budget(len(states))
+        self._write(sheet, states, values_changed=False)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
     def _op_table_restore(self, op: TableRestore) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)

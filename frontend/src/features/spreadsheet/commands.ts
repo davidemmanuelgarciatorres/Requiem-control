@@ -55,8 +55,11 @@ export type CommandContext = {
   validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
   /** Inicio → Formato condicional (reglas rápidas, galerías, nueva regla, borrar y administrar). */
   condFormat: () => void;
-  /** Insertar → Tabla (el cuadro «Crear tabla») e Inicio → Dar formato como tabla (la galería de estilos). */
-  tables: (action: 'insert' | 'format') => void;
+  /** Insertar → Tabla (el cuadro «Crear tabla»), Inicio → Dar formato como tabla (la galería de estilos) y, en Diseño de
+   * tabla, cambiar el nombre o el tamaño de la tabla activa o convertirla en rango. */
+  tables: (action: 'insert' | 'format' | 'rename' | 'resize' | 'convert') => void;
+  /** Diseño de tabla → Opciones de estilo: activa o desactiva una opción de la tabla activa. */
+  tableOption: (option: TableOption) => void;
   /** Inicio → Insertar celdas o Eliminar celdas (el diálogo; con filas o columnas completas, directo). */
   shiftCells: (mode: ShiftMode) => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
@@ -70,6 +73,8 @@ export type CommandContext = {
 const MAX_BANDS = 150;
 
 export type ShiftMode = 'insert' | 'delete';
+/** Las casillas de «Opciones de estilo de tabla» que ya funcionan (el botón de filtro llega con los filtros de tabla). */
+export type TableOption = 'header' | 'totals' | 'banded_rows' | 'banded_cols' | 'first_col' | 'last_col';
 /** Lo que se elige en «Insertar celdas» o «Eliminar celdas»: hacia dónde se desplazan las demás, o filas o columnas
  * completas. */
 export type ShiftChoice = 'down' | 'right' | 'up' | 'left' | 'row' | 'col';
@@ -263,6 +268,17 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     conditionalFormat: () => ctx.condFormat(),
     formatAsTable: () => ctx.tables('format'),
     table: () => ctx.tables('insert'),
+    // Diseño de tabla (menú contextual)
+    renameTable: () => ctx.tables('rename'),
+    resizeTable: () => ctx.tables('resize'),
+    convertToRange: () => ctx.tables('convert'),
+    tableStyles: () => ctx.tables('format'),
+    tableHeaderRow: () => ctx.tableOption('header'),
+    tableTotalRow: () => ctx.tableOption('totals'),
+    tableBandedRows: () => ctx.tableOption('banded_rows'),
+    tableBandedCols: () => ctx.tableOption('banded_cols'),
+    tableFirstCol: () => ctx.tableOption('first_col'),
+    tableLastCol: () => ctx.tableOption('last_col'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

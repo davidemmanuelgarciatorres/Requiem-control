@@ -55,6 +55,8 @@
 }
 .rc-sheet-menu > button:hover, .rc-sheet-menu > button[aria-expanded='true'] { background: var(--rc-glass-bg-hover); color: var(--rc-text); }
 .rc-sheet-menu > button:focus-visible { outline: none; box-shadow: var(--rc-focus-ring); }
+/* Menú contextual (como la pestaña «Diseño de tabla» de Excel): solo aparece en contexto y se distingue con el acento. */
+.rc-sheet-menu > button.is-contextual { color: var(--rc-accent); font-weight: 600; }
 
 .rc-sheet-menu__list, .rc-sheet-pop__panel {
   z-index: 60;
@@ -64,16 +66,18 @@
   background: var(--rc-bg-elevated); border: 1px solid var(--rc-glass-border-strong); box-shadow: var(--rc-shadow-2);
 }
 .rc-sheet-context { position: fixed; }
-.rc-sheet-menu__list [role='menuitem'], .rc-sheet-pop__item {
+.rc-sheet-menu__list [role^='menuitem'], .rc-sheet-pop__item {
   display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px;
   padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: var(--rc-text);
   font: inherit; font-size: var(--rc-fs-sm); text-align: left; cursor: pointer; min-height: 32px;
 }
-.rc-sheet-menu__list [role='menuitem']:hover:not(:disabled), .rc-sheet-menu__list [role='menuitem']:focus-visible,
+.rc-sheet-menu__list [role^='menuitem']:hover:not(:disabled), .rc-sheet-menu__list [role^='menuitem']:focus-visible,
 .rc-sheet-pop__item:hover:not(:disabled), .rc-sheet-pop__item:focus-visible, .rc-sheet-pop__item.is-on {
   background: var(--rc-glass-bg-hover); outline: none;
 }
-.rc-sheet-menu__list [role='menuitem']:disabled, .rc-sheet-pop__item:disabled { color: var(--rc-text-faint); cursor: default; }
+.rc-sheet-menu__list [role^='menuitem']:disabled, .rc-sheet-pop__item:disabled { color: var(--rc-text-faint); cursor: default; }
+.rc-sheet-menu__box { display: inline-flex; align-items: center; gap: 8px; }
+.rc-sheet-menu__box .is-off { visibility: hidden; }
 .rc-sheet-pop__item--danger { color: var(--rc-danger); }
 .rc-sheet-menu__list kbd { font: inherit; font-size: var(--rc-fs-xs); color: var(--rc-text-muted); }
 .rc-sheet-menu__sep { height: 1px; margin: 4px 6px; background: var(--rc-glass-border); }
