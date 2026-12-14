@@ -1,5 +1,6 @@
 """El aspecto de cada celda de una tabla con su estilo, para Diseño de tabla → Convertir en rango: como en Excel, las
-celdas se quedan con el aspecto de la tabla como formato propio (lo que ya tenían va encima).
+celdas se quedan con el aspecto de la tabla como formato propio (lo que ya tenían va encima). También al descargar en
+los formatos sin tablas (ODS, XML de Excel 2003, HTML), con los colores exactos (`exact`), como al imprimir.
 
 Es el mismo cálculo con el que la hoja dibuja las tablas (`tableLook` en
 frontend/src/features/spreadsheet/model/tables.ts): las partes del estilo se aplican en orden, las bandas alternan entre
@@ -79,8 +80,8 @@ class _Looks:
     """El aspecto de las celdas de una tabla. Las celdas de la misma clase de fila y de columna (y con vecinos de la
     misma clase) se ven igual, así que cada aspecto se calcula una sola vez aunque la tabla tenga miles de filas."""
 
-    def __init__(self, t: Table, rows: Shown, cols: Shown):
-        self.t, self.rows, self.cols = t, rows, cols
+    def __init__(self, t: Table, rows: Shown, cols: Shown, exact: bool = False):
+        self.t, self.rows, self.cols, self.exact = t, rows, cols, exact
         self.style = STYLES.get(t.style or "")
         r0, _, r1, _ = t.range
         self.dr0, self.dr1 = r0 + int(t.header), r1 - int(t.totals)
@@ -182,7 +183,7 @@ class _Looks:
                 out["bg"] = theme_color(str(look["bg"]))
         if fc:
             color = theme_color(str(fc))
-            if contrast(color, out.get("bg", PAGE)) >= 3:
+            if self.exact or contrast(color, out.get("bg", PAGE)) >= 3:
                 out["fc"] = color
         lines = {
             "bb": self.edge((r, c), (down, c) if self.inside(down, c) else None, False),
@@ -198,10 +199,11 @@ class _Looks:
 
 
 def looks(
-    t: Table, hidden_rows: Iterable[Iterable[int]], hidden_cols: Iterable[Iterable[int]]
+    t: Table, hidden_rows: Iterable[Iterable[int]], hidden_cols: Iterable[Iterable[int]], exact: bool = False
 ) -> dict[Cell, dict[str, Any]]:
-    """El aspecto de cada celda de la tabla con su estilo (solo las que tienen alguno; nada si no tiene estilo)."""
-    calc = _Looks(t, Shown(hidden_rows), Shown(hidden_cols))
+    """El aspecto de cada celda de la tabla con su estilo (solo las que tienen alguno; nada si no tiene estilo).
+    `exact`: el color de letra del estilo siempre (en papel o en otro programa), no solo cuando se lee en la hoja."""
+    calc = _Looks(t, Shown(hidden_rows), Shown(hidden_cols), exact)
     if not calc.style:
         return {}
     r0, c0, r1, c1 = t.range

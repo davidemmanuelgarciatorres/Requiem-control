@@ -578,16 +578,15 @@ menú Formato). Son propiedades del formato de la celda, como en Excel («Format
   HTML: `<sup>`/`<sub>`, el texto girado con `transform` y el vertical con `writing-mode`. Un ODS con texto de cabeza
   (más de 90°, que Excel y REQUIEM no tienen) se avisa y queda horizontal.
 
-### 2.16 Tablas con formato (Fase 4, migración `0026_spreadsheet_tables`) — 🔧 en desarrollo (faltan ODS y el filtro de la tabla)
+### 2.16 Tablas con formato (Fase 4, migración `0026_spreadsheet_tables`) — 🔧 en desarrollo (falta el filtro de la tabla)
 
 Las tablas de Excel («Dar formato como tabla» e «Insertar › Tabla») se construyen por partes. **Listas:** el modelo y
 sus operaciones en el servidor, con todo lo que hace que la tabla siga a sus celdas; las referencias estructuradas
 (`Tabla1[Monto]`, `[@Monto]`) con SUBTOTALES; y la interfaz: el cuadro «Crear tabla», la galería con los 60 estilos de
 Excel, el dibujo del estilo en la cuadrícula y al imprimir, el menú «Diseño de tabla», la lista de funciones de la
-fila de totales y «Convertir en rango» que conserva el aspecto; y las tablas dentro de los XLSX, al importar y al
-descargar. **Siguen:** las tablas al descargar en ODS (hoy salen como celdas con su formato propio, sin el aspecto de
-la tabla, y sus referencias escritas como celdas, con los mismos resultados) y el botón de filtro de cada tabla con las
-segmentaciones; esas opciones se ven como «Próximamente».
+fila de totales y «Convertir en rango» que conserva el aspecto; las tablas dentro de los XLSX, al importar y al
+descargar; y en los formatos sin tablas (ODS, XML de Excel 2003, HTML), el aspecto de la tabla en sus celdas. **Siguen:**
+el botón de filtro de cada tabla, el filtro avanzado y las segmentaciones; esas opciones se ven como «Próximamente».
 
 - **Modelo** (`app/sheets/tables.py`, columna `workbook_sheets.tables`). Cada tabla tiene un identificador, su nombre,
   su rango, si muestra la fila de encabezado y la de totales, su estilo (los 60 de Excel: `TableStyleLight1` a `21`,
@@ -645,8 +644,8 @@ segmentaciones; esas opciones se ven como «Próximamente».
 - **Fuera de la celda.** INDIRECTO lee una referencia a una tabla escrita como texto (`INDIRECTO("Tabla1[Monto]")`).
   Las reglas de validación y de formato condicional rechazan las referencias a tablas, como Excel (con INDIRECTO sí
   se puede). «Rastrear precedentes» muestra cada referencia a una tabla con sus celdas, o «Tabla o columna
-  inexistente». Mientras los archivos no lleven tablas, exportar a XLSX, ODS o XML de Excel 2003 escribe esas
-  referencias como celdas para que el archivo dé los mismos resultados (lo guardado en REQUIEM no cambia).
+  inexistente». Al descargar en ODS o XML de Excel 2003, que no tienen tablas, esas referencias se escriben como
+  celdas para que el archivo dé los mismos resultados (lo guardado en REQUIEM no cambia); en XLSX viajan como tablas.
 - **Los 60 estilos** (`frontend/src/features/spreadsheet/model/tableStyleData.ts` y `backend/app/sheets/
   table_style_data.py`, generados; no se editan a mano). Vienen del estándar ECMA-376 (Office Open XML, parte 1:
   `presetTableStyles.xml`, el archivo que trae Apache POI con licencia Apache 2.0) y los escribe
@@ -706,6 +705,16 @@ segmentaciones; esas opciones se ven como «Próximamente».
   → `Tabla1[#Data]`); al abrirlo, Excel las muestra en su forma corta. El archivo lleva el tema de Office de Excel 2013
   en adelante (antes, el de 2007 que trae openpyxl), así los 60 estilos se ven en Excel con los mismos colores que en
   REQUIEM. Lo comprueba LibreOffice: calcula las referencias con su propio motor y da los mismos resultados.
+- **Descargar en ODS, XML de Excel 2003 y HTML** (`_with_looks` en `app/sheets/files/service.py`, con
+  `table_looks.looks(..., exact=True)`). Estos formatos no tienen tablas: cada tabla sale como celdas con el aspecto de
+  su estilo, con los colores exactos (como al imprimir; también el color de letra que en la hoja oscura se deja
+  automático) y el formato propio de la celda encima, como «Convertir en rango»; las bandas siguen a las filas que se
+  ven. Sus referencias se escriben como celdas. En el ODS cada tabla además es un rango de base de datos con su nombre
+  (`table:database-range` con encabezados y datos, sin la fila de totales ni botones de filtro, que en un ODS son el
+  filtro de la hoja): LibreOffice lo muestra en Datos → Seleccionar rango y, al guardar ese ODS como XLSX, lo escribe
+  como tabla (sin estilo), que REQUIEM vuelve a leer como tabla. Al importar un ODS esos rangos con nombre no se
+  vuelven tablas (no dicen si eran tabla ni su estilo): llegan como celdas con su formato. Hasta 200,000 celdas de
+  tablas por descarga llevan el aspecto; una tabla que ya no cabe sale con el formato propio de sus celdas.
 
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
@@ -731,7 +740,7 @@ segmentaciones; esas opciones se ven como «Próximamente».
 | Ordenar | ✅ en el servidor, con el orden de Excel: de A a Z / de Z a A, varios niveles, por valores, color de celda o de fuente y listas personalizadas, con encabezados y deshacer exacto |
 | Insertar y eliminar celdas | ✅ desplazando hacia abajo, arriba, la derecha o la izquierda, o filas y columnas completas; las fórmulas, los nombres, las combinaciones, el filtro, la validación y el formato condicional siguen a las celdas, como Excel; deshacer exacto |
 | Formato condicional | ✅ los tipos de regla de Excel (valor, texto, fechas, vacías y errores, duplicados, superiores e inferiores, promedio, fórmula, escalas, barras e iconos), prioridad y «Detener si es verdad», calculado en el servidor, con deshacer exacto; viaja en XLSX (con la extensión de Excel 2010+) y ODS |
-| Tablas con formato | 🔧 crear desde «Insertar › Tabla» o la galería con los 60 estilos de Excel (dibujados en la cuadrícula y al imprimir), nombres de tabla y de columna como Excel, menú «Diseño de tabla» (nombre, cambiar tamaño, opciones de estilo, convertir en rango conservando el aspecto), fila de totales con su lista de funciones; siguen a sus celdas al insertar, eliminar, cortar y duplicar; referencias estructuradas (`Tabla1[Monto]`, `[@Monto]`) que siguen a la tabla y SUBTOTALES, con deshacer exacto (ver 2.16). Falta: XLSX y ODS, botón de filtro y segmentaciones |
+| Tablas con formato | 🔧 crear desde «Insertar › Tabla» o la galería con los 60 estilos de Excel (dibujados en la cuadrícula y al imprimir), nombres de tabla y de columna como Excel, menú «Diseño de tabla» (nombre, cambiar tamaño, opciones de estilo, convertir en rango conservando el aspecto), fila de totales con su lista de funciones; siguen a sus celdas al insertar, eliminar, cortar y duplicar; referencias estructuradas (`Tabla1[Monto]`, `[@Monto]`) que siguen a la tabla y SUBTOTALES, con deshacer exacto; viajan en XLSX (al importar y al descargar) y salen con su aspecto en ODS, XML de Excel 2003 y HTML (ver 2.16). Falta: botón de filtro y segmentaciones |
 | Filtrar | ✅ filtro automático en el servidor: por valores, por condición (texto, número, fecha, 10 mejores, promedio, periodos respecto a hoy), por color; varias columnas, conteo de registros, borrar y eliminar solo lo visible, deshacer exacto; viaja en XLSX y ODS (filtro avanzado y segmentaciones: 🔧 Fase 4; vistas de filtro, personales mientras otros trabajan en la hoja: ⏳ Fase 11) |
 
 ## 4. Registro de funciones (menús)
@@ -748,12 +757,12 @@ Opciones en menús: 316 (contando repetidas en varios menús) · ✅ 179 · 🟡
 | Archivo | Nuevo libro | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Abrir | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Recientes | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Archivo | Importar | ✅ Implementada | pytest (XLSX con formatos, colores del tema, fórmulas, combinadas y tamaños; XLSM sin macros; XLS 97-2003 con xlrd; ODS; XML de Excel 2003; páginas web con tablas; CSV, TSV y «.xls» que son HTML, XML o texto; archivos rechazados; límite del plan; permisos) + LibreOffice + unitaria + e2e (escritorio y teléfono) |
+| Archivo | Importar | ✅ Implementada | pytest (XLSX con formatos, colores del tema, fórmulas, combinadas, tamaños y tablas de Excel; XLSM sin macros; XLS 97-2003 con xlrd; ODS; XML de Excel 2003; páginas web con tablas; CSV, TSV y «.xls» que son HTML, XML o texto; archivos rechazados; límite del plan; permisos) + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Guardar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Archivo | Guardar como | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Guardar una copia | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
 | Archivo | Cambiar nombre | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
-| Archivo | Exportar | ✅ Implementada | pytest (XLSX, ODS y XML de Excel 2003: fórmulas al formato de cada uno, resultado guardado, formatos, nombres; CSV/TSV/TXT con protección contra inyección; JSON con tipos; SQL ejecutado en SQLite y PostgreSQL; HTML escapado) + LibreOffice abre y recalcula igual + unitaria + e2e (escritorio y teléfono) (descarga real y reimportación) |
+| Archivo | Exportar | ✅ Implementada | pytest (XLSX, ODS y XML de Excel 2003: fórmulas al formato de cada uno, resultado guardado, formatos, nombres, tablas —en XLSX como tablas de Excel; en ODS, XML y HTML con su aspecto—; CSV/TSV/TXT con protección contra inyección; JSON con tipos; SQL ejecutado en SQLite y PostgreSQL; HTML escapado) + LibreOffice abre y recalcula igual + unitaria + e2e (escritorio y teléfono) (descarga real y reimportación) |
 | Archivo | Descargar | ✅ Implementada | mismo diálogo que «Exportar»: pytest + LibreOffice + unitaria + e2e (escritorio y teléfono) |
 | Archivo | Compartir | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Archivo | Publicar | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -1103,12 +1112,16 @@ Parciales:
 | pytest | `backend/tests/test_formula_parser.py` (26) | Tokens que conservan cada carácter, precedencia de Excel, fórmulas inválidas, referencias a tablas (cada forma de Excel, en español e inglés, y las inválidas), renombrar tablas y columnas y escribirlas como celdas, comillas en nombres de hoja, normalización, desplazamiento al copiar/rellenar, insertar/eliminar filas y columnas, insertar/eliminar celdas (solo se mueve lo que cabe entero en la franja), mover, renombrar y eliminar hojas, reubicar una fórmula cortada |
 | pytest | `backend/tests/test_spreadsheet_shift_cells.py` (4) | Insertar celdas hacia abajo y eliminarlas hacia arriba: solo se mueven esas columnas, las fórmulas de la hoja y de otra hoja, una fórmula que también se mueve, un nombre definido, `#REF!` y rangos que se encogen, valores recalculados y deshacer exacto; hacia la derecha y la izquierda; combinaciones, validación, formato condicional y filtro que siguen a las celdas, y partir una combinación o el filtro rechazado sin cambiar nada; la hoja crece lo justo; dirección inválida, fuera de la hoja y edición en paralelo (`409`) |
 | pytest | `backend/tests/test_spreadsheet_tables.py` (23) | **Tablas con formato (servidor):** nombres de columna desde los encabezados (vacíos, repetidos, con número o con fórmula) y deshacer y rehacer; crear sin encabezados (inserta la fila desplazando solo esas columnas) o con solo la fila de encabezado; nombres únicos entre tablas y nombres definidos (también al renombrar o cambiar mayúsculas), nombre o estilo inválidos; no encimar con otra tabla, combinadas o el filtro, ni combinar o filtrar dentro; escribir en el encabezado renombra la columna (y deshacer); fila de totales (fórmula por omisión, lo que recuerda al ocultarla, insertar celdas para hacer lugar, libro en inglés con coma decimal); mostrar y ocultar encabezados (fila libre arriba o desplazar); seguir a filas, columnas y celdas insertadas o eliminadas (partirla o dejarla sin datos se rechaza); cortar la tabla completa (en la hoja y a otra) y copiar una parte; duplicar y restaurar hojas y duplicar el libro; estilo, opciones, cambiar tamaño, convertir en rango, tabla inexistente y `table_restore` inválido; **convertir en rango conserva el aspecto** (Estilo medio 2 celda por celda: encabezado, bandas y líneas; el formato propio encima; deshacer exacto; sin estilo no cambia nada; Estilo claro 1 con una fila oculta: las bandas siguen a las filas que se ven) y una tabla enorme se convierte sin su estilo con aviso. **Referencias a tablas:** columna calculada con `[@Cantidad]*[@Monto]`, mayúsculas de la tabla, la tabla que crece al insertar una fila y su fila de totales, con deshacer; renombrar la tabla o una columna cambia las fórmulas y los nombres definidos (y deshacer); convertir en rango las escribe como celdas; copiar fuera de la tabla las califica (también a otra hoja y fuera de las filas de datos); duplicar la hoja apunta a la tabla copiada; una fórmula escrita antes de la tabla; SUBTOTALES con filtro y filas ocultas a mano; reglas que rechazan referencias a tablas (INDIRECTO sí) y «Rastrear precedentes»; descargar en ODS y XML de Excel 2003 (sin tablas) con las referencias como celdas, también en los nombres, y mismos resultados al volver |
-| pytest | `backend/tests/test_spreadsheet_table_files.py` (7) | **Tablas en archivos:** un XLSX como lo deja Excel («esta fila» guardada como `Tabla[[#This Row],[Col]]` se escribe `[@Col]` dentro y `Ventas[@Precio]` fuera; `#Totals`; estilo, primera columna, bandas y botón de filtro; fila de totales con rótulo y suma; tabla sin encabezados con la fila de totales oculta que recuerda su promedio; encabezado con número como texto fijo; estilo propio del libro y filtro dentro de una tabla avisados, con la fila oculta que sigue oculta; mismos resultados que el archivo); tablas que no se pueden guardar (encimadas, con menos columnas que su rango, con celdas combinadas) quedan como celdas con aviso y #REF!; al importar como hojas nuevas un nombre repetido se renombra y las fórmulas lo siguen (con deshacer); en la celda seleccionada las referencias se escriben como celdas; el XLSX que guarda LibreOffice de una tabla vuelve como tabla (sin estilo) con sus fórmulas. **Descargar en
+| pytest | `backend/tests/test_spreadsheet_table_files.py` (9) | **Tablas en archivos:** un XLSX como lo deja Excel («esta fila» guardada como `Tabla[[#This Row],[Col]]` se escribe `[@Col]` dentro y `Ventas[@Precio]` fuera; `#Totals`; estilo, primera columna, bandas y botón de filtro; fila de totales con rótulo y suma; tabla sin encabezados con la fila de totales oculta que recuerda su promedio; encabezado con número como texto fijo; estilo propio del libro y filtro dentro de una tabla avisados, con la fila oculta que sigue oculta; mismos resultados que el archivo); tablas que no se pueden guardar (encimadas, con menos columnas que su rango, con celdas combinadas) quedan como celdas con aviso y #REF!; al importar como hojas nuevas un nombre repetido se renombra y las fórmulas lo siguen (con deshacer); en la celda seleccionada las referencias se escriben como celdas; el XLSX que guarda LibreOffice de una tabla vuelve como tabla (sin estilo) con sus fórmulas. **Descargar en
 XLSX:** dos tablas (con estilo, primera columna, columna calculada, fila de totales con rótulo, máximo, fórmula propia y
 suma; y otra sin encabezados ni estilo con su promedio recordado) leídas con openpyxl (rango, `headerRowCount`,
 totales, estilo y opciones, autofiltro sin la fila de totales, columnas, referencias en la forma del archivo y el
 nombre definido, tema de Office 2013) y de vuelta en REQUIEM con las mismas tablas y resultados; LibreOffice calcula
-el archivo con su motor (mismos resultados) y su XLSX vuelve con la tabla |
+el archivo con su motor (mismos resultados) y su XLSX vuelve con la tabla. **Formatos sin tablas:** ODS y XML de
+Excel 2003 vuelven a REQUIEM con el aspecto del Estilo medio 2 en las celdas (encabezado, bandas, primera columna,
+líneas) y el formato propio encima, sin tablas ni filtro y con los mismos resultados; una tabla sin estilo no cambia;
+el rango de base de datos del ODS (sin la fila de totales); el HTML con los colores; el límite de celdas con aspecto;
+**LibreOffice** abre el ODS con el aspecto y al guardarlo como XLSX escribe la tabla, que REQUIEM vuelve a leer |
 | pytest | `backend/tests/test_spreadsheet_text_layout.py` (14) | Subíndice, superíndice, girado, vertical y reducir hasta ajustar como formato de la celda: girado y vertical se quitan uno al otro, 0° es sin girar, deshacer, y valores fuera de rango o inventados rechazados sin cambios; los códigos `textRotation` de Excel en ambos sentidos (8 casos); XLSX exportado (lo que encuentra Excel) y reimportado igual; un XLSX como los de Excel con texto hacia abajo, vertical, sub/superíndice y reducir; ODS, XML de Excel 2003 y HTML exportados y reimportados igual; un ODS con texto de cabeza (180°) que se avisa y ángulos en radianes; **LibreOffice** abre nuestro XLSX y nuestro ODS y REQUIEM lee lo que guarda (también como `.xls`) |
 | pytest | `backend/tests/test_formula_functions.py` (408) | 383 casos (fórmula → resultado de Excel): operadores, conversiones y **al menos un caso por cada una de las 191 funciones**, en inglés y en español; coma decimal; booleanos en inglés y zona horaria; SUBTOTALES con filas ocultas por un filtro o a mano y con otros SUBTOTALES; referencias a tablas (cada forma, dentro y fuera de la tabla, en la fila de totales, con INDIRECTO y con un filtro) |
 | pytest | `backend/tests/test_spreadsheet_formulas.py` (7) | Cadenas entre hojas, ciclos, un lote que actualiza todo; insertar/eliminar filas y columnas ajusta fórmulas en todas las hojas y se deshace exacto; renombrar y eliminar hojas; rellenar, cortar y pegar con referencias; volátiles, modo manual, recálculo y libros duplicados; límite de recálculo que rechaza el lote entero; catálogo, precedentes/dependientes y celdas con error |
@@ -1133,10 +1146,12 @@ el archivo con su motor (mismos resultados) y su XLSX vuelve con la tabla |
 
 Tablas con formato (en desarrollo, ver 2.16):
 
-- Al descargar el libro en ODS o XML de Excel 2003 las tablas todavía salen como celdas con su propio formato, sin la
-  tabla ni su aspecto, y sus referencias escritas como celdas (mismos resultados); es la siguiente parte. En XLSX
-  viajan completas, al importar y al descargar; las de un ODS (rangos de base de datos con nombre) llegan como celdas
-  normales.
+- ODS, XML de Excel 2003 y HTML no tienen tablas: al descargar, cada tabla sale como celdas con su aspecto y sus
+  referencias escritas como celdas (mismos resultados); en el ODS, además, como rango de base de datos con su nombre.
+  Al importar un ODS, sus rangos con nombre llegan como celdas con su formato, no como tablas. En XLSX las tablas
+  viajan completas, al importar y al descargar.
+- Más de 200,000 celdas de tablas en una descarga a ODS, XML de Excel 2003 o HTML: las tablas que ya no caben salen sin
+  su aspecto (con el formato propio de sus celdas).
 - LibreOffice no dibuja los estilos de tabla de un XLSX (los descarta al abrirlo): ahí la tabla se ve sin estilo,
   aunque conserva la tabla, sus totales y sus referencias.
 - El botón de filtro de cada tabla, el filtro avanzado y las segmentaciones todavía no están (🔧); «Resumir con tabla
@@ -1314,8 +1329,8 @@ La Fase 3 (Compatibilidad) está terminada. La Fase 4 avanza en este orden: ~~bu
 desplegables~~ (✅, ver 2.12, también en XLSX y ODS), ~~formato condicional~~ (✅, ver 2.13, también en XLSX y ODS),
 ~~insertar/eliminar celdas desplazando~~ (✅, ver 2.14), ~~subíndice, superíndice, orientación del texto y reducir
 hasta ajustar~~ (✅, ver 2.15), tablas con formato (🔧 ver 2.16: el servidor, las referencias estructuradas con
-SUBTOTALES y la interfaz están listos; siguen las tablas en XLSX y ODS —con el tema de Office para que los colores
-coincidan y las referencias estructuradas en las fórmulas— y después el botón de filtro de cada tabla, el filtro
+SUBTOTALES, la interfaz y los archivos —XLSX con las tablas, el tema de Office y las referencias como las guarda
+Excel; ODS, XML de Excel 2003 y HTML con el aspecto— están listos; siguen el botón de filtro de cada tabla, el filtro
 avanzado y las segmentaciones), estilos de celda, hipervínculos, agrupar y subtotales, evaluar fórmula y ventana de
 inspección; después gráficos, tablas dinámicas e imágenes. Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).

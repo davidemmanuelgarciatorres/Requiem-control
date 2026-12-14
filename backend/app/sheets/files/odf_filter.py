@@ -344,6 +344,22 @@ def _values(items: list[str], blanks: bool, sheet: SheetData, col: int, r0: int,
 # ---- exportar
 
 
+def table_range(name: str, table: Any) -> str:
+    """Una tabla como rango de base de datos con su nombre (en LibreOffice, Datos → Seleccionar rango; al guardarlo
+    como XLSX, LibreOffice lo escribe como tabla): encabezados y datos, sin la fila de totales (un rango de base de
+    datos no la tiene) y sin botones de filtro (en un ODS esos botones son el filtro de la hoja). Su aspecto va en el
+    formato de las celdas."""
+    r0, c0, r1, c1 = table.range
+    r1 -= int(table.totals)
+    sheet = odf_sheet(name).removeprefix("$")
+    address = f"{sheet}.{col_letters(c0)}{r0 + 1}:{sheet}.{col_letters(c1)}{r1 + 1}"
+    header = "true" if table.header else "false"
+    return (
+        f"<table:database-range table:name={quoteattr(table.name)} table:target-range-address={quoteattr(address)} "
+        f'table:contains-header="{header}"/>'
+    )
+
+
 def write_range(name: str, index: int, state: filtering.FilterState, settings: dict[str, Any]) -> str:
     """El filtro de una hoja como `table:database-range` (las filas que oculta van en las filas, como «filter»)."""
     r0, c0, r1, c1 = state.range

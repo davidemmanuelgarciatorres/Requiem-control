@@ -283,7 +283,7 @@ sigue a las celdas lo hace con una sola implementación. El subíndice y el supe
 girado y vertical como una sola propiedad, igual que el `textRotation` de Excel); cada lector y escritor de archivos
 las traduce, y en el navegador las dibujan `CellText.tsx` y `measure.ts`, que comparten la cuadrícula y la impresión
 (la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Las tablas con
-formato (en desarrollo: faltan XLSX/ODS y el filtro de cada tabla) se guardan por hoja en `workbook_sheets.tables`
+formato (en desarrollo: falta el filtro de cada tabla) se guardan por hoja en `workbook_sheets.tables`
 (`app/sheets/tables.py`: nombre, rango, encabezado, totales, estilo y columnas) y se cambian con operaciones de
 estructura (`table_add` / `table_update` / `table_delete`, inversa `table_restore`); insertar y eliminar filas,
 columnas o celdas las mueve con el mismo `_dims` (`tables.shift` con la franja), y al final de cada lote
@@ -298,7 +298,11 @@ calcula al dibujar (`model/tables.ts`, con los 60 estilos de Excel generados des
 `scripts/table_styles.py` y la misma regla de contraste para la pantalla oscura; en papel, colores exactos) y queda
 debajo del formato propio de la celda. Solo «Convertir en rango» lo escribe en las celdas, en el servidor
 (`app/sheets/table_looks.py` con los mismos datos en `table_style_data.py` y el tema de Office de `theme.py`, que también
-usa el importador de XLSX), dentro de la misma operación `table_delete` y con su inversa `restore_cells`. El menú
+usa el importador de XLSX), dentro de la misma operación `table_delete` y con su inversa `restore_cells`; y al
+descargar en los formatos sin tablas (ODS, XML de Excel 2003, HTML) se calcula con colores exactos y va en el formato de
+las celdas del archivo, sin tocar lo guardado. En XLSX las tablas viajan como partes de tabla de Excel
+(`app/sheets/files/xlsx_tables.py`, en los dos sentidos), con las referencias en la forma del archivo
+(`rewrite.file_form` al escribir, `rewrite.short_this_row` al leer) y el tema de Office 2013 en el archivo. El menú
 «Diseño de tabla» es un menú contextual de la barra: aparece solo con la celda activa dentro de una tabla. Detalle, los
 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 

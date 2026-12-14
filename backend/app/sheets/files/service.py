@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.errors import ApiError
 from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
+from app.sheets import filtering, table_looks
 from app.sheets import service as books
 from app.sheets import tables as tbl
 from app.sheets.calc import rewrite as rw
@@ -48,6 +49,7 @@ from app.sheets.ops import MAX_CAPTURE, MAX_NAMES, Applier, CellState, RestoreCe
 from app.sheets.refs import MAX_COLS, MAX_ROWS, a1
 
 MAX_EXPORT_CELLS = 1_000_000  # celdas con contenido por exportación a XLSX u ODS
+MAX_LOOK_CELLS = 200_000  # celdas de tablas que salen con el aspecto de su estilo (ODS, XML de Excel 2003 y HTML)
 MAX_DELIMITED_FIELDS = 5_000_000  # filas × columnas de una hoja exportada a CSV/TSV
 _EXTENSIONS = {
     "xlsx": "xlsx",
@@ -578,6 +580,8 @@ def export(
         names = list(wb.names or [])
         if fmt != "xlsx":  # XLSX guarda las tablas; ODS y XML de Excel 2003 no las tienen
             cells, names = _without_tables(sheets, cells, names, str(settings["decimal"]))
+            budget = [MAX_LOOK_CELLS]
+            cells = {s.id: _with_looks(s, cells[s.id], budget) for s in sheets}
         rows = [xlsx_write.SheetRows(s, cells[s.id]) for s in sheets]
         build = {"xlsx": xlsx_write.build_xlsx, "ods": ods_write.build_ods, "xml": xml2003.build_xml}[fmt]
         data = build(wb.name, settings, rows, names)
@@ -597,7 +601,10 @@ def export(
         elif fmt == "sql":
             data = data_write.build_sql(wb.name, _table(db, sheet))
         else:
-            data = html_write.build_html(wb.name, sheet, _table(db, sheet), settings)
+            table = _table(db, sheet)
+            looked = _with_looks(sheet, [(r, c, *cell) for (r, c), cell in table.cells.items()], [MAX_LOOK_CELLS])
+            table.cells = {(r, c): (i, v, st) for r, c, i, v, st in looked if r < table.rows and c < table.cols}
+            data = html_write.build_html(wb.name, sheet, table, settings)
         name = f"{wb.name} - {sheet.name}"
     audit.record(
         db,
@@ -644,6 +651,30 @@ def _without_tables(
         for item in names
     ]
     return out, fixed
+
+
+def _with_looks(sheet: WorkbookSheet, rows: list[_Row], budget: list[int]) -> list[_Row]:
+    """Para los formatos sin tablas: el aspecto de cada tabla con estilo queda en el formato de sus celdas, con los
+    colores exactos del estilo (como al imprimir) y el formato propio de la celda encima, como «Convertir en rango».
+    `budget` son las celdas que aún pueden recibirlo en esta descarga: una tabla que no cabe sale sin su aspecto."""
+    looks: dict[tuple[int, int], dict[str, Any]] = {}
+    hidden: list[Any] | None = None
+    for t in tbl.load(sheet.tables):
+        if not t.style or t.rect.area > budget[0]:
+            continue
+        budget[0] -= t.rect.area
+        if hidden is None:  # las bandas siguen a las filas que se ven, como en la hoja
+            hidden = [*(sheet.hidden_rows or []), *([r, r] for r in filtering.hidden_set(sheet.auto_filter))]
+        looks.update(table_looks.looks(t, hidden, sheet.hidden_cols or [], exact=True))
+    if not looks:
+        return rows
+    out: list[_Row] = []
+    for r, c, raw, value, style in rows:
+        look = looks.pop((r, c), None)
+        out.append((r, c, raw, value, {**look, **(style or {})} if look else style))
+    out.extend((r, c, None, None, look) for (r, c), look in looks.items())
+    out.sort(key=lambda x: (x[0], x[1]))
+    return out
 
 
 def _finder(

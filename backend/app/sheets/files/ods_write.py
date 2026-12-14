@@ -20,6 +20,7 @@ from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
 from app.sheets import condformat, filtering, ranged, validation, values
+from app.sheets import tables as tbl
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
@@ -360,6 +361,11 @@ def build_ods(
         odf_filter.write_range(rows.sheet.name, i, state, settings)
         for i, rows in enumerate(sheets)
         if (state := filtering.load(getattr(rows.sheet, "auto_filter", None))) is not None
+    ]
+    filters += [  # las tablas, con su nombre (el aspecto ya va en las celdas)
+        odf_filter.table_range(rows.sheet.name, t)
+        for rows in sheets
+        for t in tbl.load(getattr(rows.sheet, "tables", None))
     ]
     ranges = f"<table:database-ranges>{''.join(filters)}</table:database-ranges>" if filters else ""
     content = (

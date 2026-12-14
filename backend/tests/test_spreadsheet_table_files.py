@@ -15,7 +15,7 @@ from openpyxl.utils import get_column_letter, range_boundaries
 from openpyxl.worksheet.filters import AutoFilter, FilterColumn, Filters
 from openpyxl.worksheet.table import Table, TableColumn, TableStyleInfo
 
-from tests.test_spreadsheet import apply, new_book, put
+from tests.test_spreadsheet import apply, cells, new_book, put
 from tests.test_spreadsheet_files import SOFFICE, export, libreoffice_convert, upload, warning, xlsx_bytes
 from tests.test_spreadsheet_formats import book_meta, import_into
 from tests.test_spreadsheet_formulas import add_sheet, inputs, n, values
@@ -358,3 +358,72 @@ def test_libreoffice_computes_our_tables_and_keeps_them(client, tmp_path):
     assert [(t["name"], t["range"], t["header"], t["totals"]) for t in sheet["tables"]] == [
         ("Tabla1", [0, 0, 4, 3], True, True)
     ]
+
+
+def test_formats_without_tables_keep_the_look_and_ods_names_the_table(client, monkeypatch):
+    """ODS, XML de Excel 2003 y HTML no tienen tablas: salen como celdas con el aspecto del estilo (colores exactos,
+    como al imprimir) y el formato propio encima; el ODS además nombra cada tabla como rango de base de datos."""
+    import zipfile
+
+    from app.sheets.files import service
+
+    client.register("ana@example.com")
+    wb, s1, s2 = requiem_book(client)
+    apply(client, wb, {"type": "style", "sheet": s1, "ranges": [[2, 0, 2, 0]], "patch": {"i": True, "bg": "#FF0000"}})
+    line = {"s": "thin", "c": "#8FAADC"}
+    for fmt in ("ods", "xml"):
+        content = export(client, wb["id"], fmt).content
+        out = upload(client, f"Aspecto.{fmt}", content)
+        assert out["report"]["mismatch_count"] == 0, fmt
+        sheets = book_meta(client, out["workbook"])["sheets"]
+        assert [s["tables"] for s in sheets] == [[], []] and not sheets[0]["auto_filter"], fmt
+        got = {k: x.get("s") or {} for k, x in cells(client, out["workbook"], sheets[0]["id"]).items()}
+        # Estilo medio 2 con primera columna: encabezados azules con letra blanca en negrita, bandas azul claro.
+        assert {k: got[(0, 1)].get(k) for k in ("b", "bg", "fc", "bb")} == {
+            "b": True,
+            "bg": "#4472C4",
+            "fc": "#FFFFFF",
+            "bb": line,
+        }, fmt
+        assert got[(1, 1)].get("bg") == "#DAE3F3" and got[(2, 1)].get("bg") is None, fmt
+        assert got[(1, 0)].get("b") is True, fmt  # la primera columna va en negrita
+        assert got[(2, 0)].get("i") is True and got[(2, 0)].get("bg") == "#FF0000", fmt  # el formato propio, encima
+        assert values(client, out["workbook"], sheets[0]["id"], (0, 0, 5, 6)) == values(client, wb, s1, (0, 0, 5, 6))
+        # Una tabla sin estilo no cambia nada.
+        plain = {k: x.get("s") for k, x in cells(client, out["workbook"], sheets[1]["id"]).items()}
+        assert all(not style for style in plain.values()), fmt
+        if fmt == "ods":
+            xml = zipfile.ZipFile(io.BytesIO(content)).read("content.xml").decode()
+            assert (
+                "<table:database-range table:name=\"Tabla1\" table:target-range-address=\"'Hoja 1'.A1:'Hoja 1'.D4\" "
+                'table:contains-header="true"/>'
+            ) in xml
+            assert "table:name=\"Gastos\" table:target-range-address=\"'Hoja 2'.A2:'Hoja 2'.B3\" " in xml
+    html = export(client, wb["id"], "html", sheet=s1).content.decode()
+    assert "background:#4472C4" in html and "background:#DAE3F3" in html
+    # Una tabla muy grande para el límite de la descarga sale sin su aspecto.
+    monkeypatch.setattr(service, "MAX_LOOK_CELLS", 10)
+    content = export(client, wb["id"], "ods").content
+    out = upload(client, "Sin aspecto.ods", content)
+    first = book_meta(client, out["workbook"])["sheets"][0]["id"]
+    assert "bg" not in (cells(client, out["workbook"], first)[(0, 1)].get("s") or {})
+
+
+@pytest.mark.skipif(SOFFICE is None, reason="LibreOffice no está instalado")
+def test_libreoffice_turns_our_ods_table_names_into_tables(client, tmp_path):
+    """LibreOffice abre el ODS con el aspecto de la tabla y, al guardarlo como XLSX, escribe el rango con nombre como
+    tabla (sin estilo y sin la fila de totales): de vuelta en REQUIEM es otra vez una tabla, con el aspecto en las
+    celdas y los mismos resultados."""
+    client.register("ana@example.com")
+    wb, s1, _s2 = requiem_book(client)
+    theirs = libreoffice_convert(tmp_path, export(client, wb["id"], "ods").content, "Tablas.ods", "xlsx")
+    book = load_workbook(io.BytesIO(theirs))
+    ws = book["Hoja 1"]
+    assert ws["A1"].fill.fgColor.rgb == "FF4472C4" and ws["A1"].font.b and ws["B2"].fill.fgColor.rgb == "FFDAE3F3"
+    t = ws.tables["Tabla1"]
+    assert (t.ref, t.headerRowCount, t.tableStyleInfo) == ("A1:D4", 1, None)
+    got = upload(client, "LibreOffice.xlsx", theirs)
+    assert got["report"]["mismatch_count"] == 0, got["report"]["mismatches"]
+    sheet = book_meta(client, got["workbook"])["sheets"][0]
+    assert [(x["name"], x["range"], x["style"]) for x in sheet["tables"]] == [("Tabla1", [0, 0, 3, 3], None)]
+    assert values(client, got["workbook"], sheet["id"], (0, 0, 5, 6)) == values(client, wb, s1, (0, 0, 5, 6))
