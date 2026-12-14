@@ -1432,7 +1432,6 @@ export const es = {
       images: "Imágenes ({n}): todavía no se pueden insertar; no se importaron.",
       pivots: "Tablas dinámicas ({n}): no se importaron; sus valores quedaron como celdas normales.",
       table_styles: "Estilos de tabla propios del libro ({n}): REQUIEM todavía no los tiene; esas tablas quedaron sin estilo y sus celdas conservan su formato.",
-      table_filters: "Filtros dentro de tablas ({n}): todavía no se importan; las filas que ocultaban siguen ocultas y se muestran con «Mostrar filas».",
       tables_invalid: "Tablas que no se pudieron importar ({n}): se encimaban con otra tabla o con celdas combinadas, o estaban dañadas; quedaron como celdas normales y las fórmulas que las usan muestran #REF!.",
       table_names: "Tablas con un nombre que ya se usaba en el libro ({n}): se les puso otro nombre y sus fórmulas lo siguen.",
       tables_here: "Tablas ({n}): en la celda seleccionada se traen como celdas normales, con sus referencias escritas como celdas (impórtalo como hojas nuevas para conservarlas).",

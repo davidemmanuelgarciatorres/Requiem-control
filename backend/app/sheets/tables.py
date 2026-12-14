@@ -12,7 +12,10 @@ Reglas, las de Excel:
   repetido lleva un número: «Ventas2»). Escribir en un encabezado cambia el nombre de su columna; una fórmula en un
   encabezado se convierte en su valor, como en Excel;
 - una tabla no se encima con otra tabla, con el filtro de la hoja ni con celdas combinadas, y tiene al menos una fila
-  de datos.
+  de datos;
+- con encabezados y botón de filtro, la tabla tiene su propio filtro (`autofilter`): un criterio por columna, los
+  mismos que el filtro de la hoja (`app.sheets.filtering`), y las filas de datos que oculta. Sin encabezados o sin
+  botón de filtro no hay filtro (y vuelven a verse sus filas), como en Excel.
 
 Se guarda en `workbook_sheets.tables` y se mueve con sus celdas al insertar o eliminar filas, columnas o celdas.
 """
@@ -24,6 +27,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError
+from app.sheets import filtering
 from app.sheets.ranged import shift_span
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 
@@ -62,6 +66,20 @@ class Column(BaseModel):
     formula: str | None = Field(default=None, max_length=8_192)
 
 
+class TableFilter(BaseModel):
+    """El filtro de una tabla (los botones de sus encabezados): el criterio de cada columna (por su número de columna
+    en la hoja, como el filtro de la hoja) y las filas de datos que oculta. Como en Excel, cambiar los datos no vuelve
+    a filtrar: se recalcula al cambiar un criterio o al «Volver a aplicar»."""
+
+    model_config = ConfigDict(extra="forbid")
+    columns: dict[str, filtering.Criteria] = Field(default_factory=dict, max_length=MAX_COLS)
+    hidden: list[list[int]] = Field(default_factory=list, max_length=filtering.MAX_SPANS)
+
+    @property
+    def empty(self) -> bool:
+        return not self.columns and not self.hidden
+
+
 class Table(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1, max_length=32)
@@ -76,6 +94,7 @@ class Table(BaseModel):
     last_col: bool = False
     filter_button: bool = True
     columns: list[Column] = Field(min_length=1, max_length=MAX_COLS)
+    autofilter: TableFilter = Field(default_factory=TableFilter)
 
     @field_validator("range")
     @classmethod
@@ -104,6 +123,16 @@ class Table(BaseModel):
         seen = {c.name.casefold() for c in self.columns}
         if len(seen) != len(self.columns):
             raise ValueError("nombres de columna repetidos")
+        if not self.autofilter.empty:
+            if not self.filters:
+                raise ValueError("el filtro de una tabla necesita sus encabezados y el botón de filtro")
+            data = self.data
+            for k in self.autofilter.columns:
+                if not k.isdigit() or not c0 <= int(k) <= c1:
+                    raise ValueError("columna fuera de la tabla")
+            for span in self.autofilter.hidden:
+                if len(span) != 2 or not data.r0 <= span[0] <= span[1] <= data.r1:
+                    raise ValueError("fila oculta fuera de los datos de la tabla")
         return self
 
     # ---- partes de la tabla
@@ -125,6 +154,22 @@ class Table(BaseModel):
         """Las filas de datos (sin encabezados ni totales)."""
         r0, c0, r1, c1 = self.range
         return Rect(r0 + int(self.header), c0, r1 - int(self.totals), c1)
+
+    @property
+    def filters(self) -> bool:
+        """Si la tabla tiene los botones de filtro en sus encabezados (y con ellos, su filtro)."""
+        return self.header and self.filter_button
+
+    def filter_state(self) -> filtering.FilterState:
+        """El filtro de la tabla como el de una hoja (la fila de encabezados y los datos, sin la de totales), para
+        calcularlo con `app.sheets.filtering`."""
+        r0, c0, _, c1 = self.range
+        f = self.autofilter
+        return filtering.FilterState(range=[r0, c0, self.data.r1, c1], columns=dict(f.columns), hidden=f.hidden)
+
+    def unfiltered(self) -> "Table":
+        """La tabla sin su filtro (vuelven a verse las filas que ocultaba)."""
+        return self.model_copy(update={"autofilter": TableFilter()}) if not self.autofilter.empty else self
 
 
 def _limit(code: str, message: str, **extra: Any) -> ApiError:
@@ -149,6 +194,10 @@ def check_limits(tables: list[Table]) -> None:
     if sum(len(t.columns) for t in tables) > MAX_SHEET_COLUMNS:
         raise _limit(
             "sheet.too_many_tables", "Las tablas de la hoja tienen demasiadas columnas.", limit=MAX_SHEET_COLUMNS
+        )
+    if sum(len(t.autofilter.hidden) for t in tables) > filtering.MAX_SPANS:
+        raise _limit(
+            "sheet.range_too_large", "Los filtros de las tablas ocultan demasiados tramos.", limit=filtering.MAX_SPANS
         )
 
 
@@ -270,14 +319,17 @@ def _in_band(t: Table, axis: str, band: tuple[int, int] | None) -> bool | None:
 
 def shift(
     tables: list[Table], axis: str, at: int, count: int, insert: bool, word: str, band: tuple[int, int] | None = None
-) -> tuple[list[Table], list[tuple[Table, list[int]]]]:
+) -> tuple[list[Table], list[tuple[Table, list[int]]], list[str]]:
     """Las tablas después de insertar o eliminar `count` filas o columnas en `at` (con `band`, solo las celdas de
     esas columnas o filas). Una tabla que pierde todas sus filas o columnas desaparece; la que pierde su fila de
-    encabezados o de totales se queda sin ella. Las columnas insertadas dentro de una tabla son columnas nuevas, con
-    su nombre («Columna3»…). Devuelve también las tablas que ganaron columnas y cuáles, para escribir sus
-    encabezados. Quien llama ya comprobó que ninguna tabla se parte (`splits`) ni se queda sin datos (`emptied`)."""
+    encabezados o de totales se queda sin ella (y sin encabezados, sin su filtro). Las columnas insertadas dentro de
+    una tabla son columnas nuevas, con su nombre («Columna3»…). El filtro de cada tabla se mueve con ella. Devuelve
+    también las tablas que ganaron columnas y cuáles, para escribir sus encabezados, y las que perdieron el criterio
+    de alguna columna (hay que volver a ver qué filas ocultan). Quien llama ya comprobó que ninguna tabla se parte
+    (`splits`) ni se queda sin datos (`emptied`)."""
     out: list[Table] = []
     fresh: list[tuple[Table, list[int]]] = []
+    lost: list[str] = []
     for t in tables:
         if _in_band(t, axis, band) is False:
             out.append(t)
@@ -288,7 +340,13 @@ def shift(
             if span is not None:
                 header = t.header and (insert or not at <= r0 < at + count)
                 totals = t.totals and (insert or not at <= r1 < at + count)
-                update = {"range": [span[0], c0, span[1], c1], "header": header, "totals": totals}
+                f = t.autofilter
+                if not header:
+                    f = TableFilter()
+                elif f.hidden:
+                    spans = (shift_span(a, b, at, count, insert) for a, b in f.hidden)
+                    f = f.model_copy(update={"hidden": [list(x) for x in spans if x]})
+                update = {"range": [span[0], c0, span[1], c1], "header": header, "totals": totals, "autofilter": f}
                 out.append(t.model_copy(update=update))
             continue
         span = shift_span(c0, c1, at, count, insert)
@@ -302,11 +360,32 @@ def shift(
             columns[k:k] = [Column(name=names[k + i]) for i in range(count)]
         elif not insert:
             columns = [col for i, col in enumerate(t.columns) if not at <= c0 + i < at + count]
-        moved = t.model_copy(update={"range": [r0, span[0], r1, span[1]], "columns": columns})
+        criteria = {}
+        for key, crit in t.autofilter.columns.items():
+            moved_to = shift_span(int(key), int(key), at, count, insert)
+            if moved_to is not None:
+                criteria[str(moved_to[0])] = crit
+        f = t.autofilter.model_copy(update={"columns": criteria})
+        moved = t.model_copy(update={"range": [r0, span[0], r1, span[1]], "columns": columns, "autofilter": f})
         out.append(moved)
         if len(columns) > len(t.columns):
             fresh.append((moved, list(range(at, at + count))))
-    return out, fresh
+        if len(criteria) < len(t.autofilter.columns):
+            lost.append(t.id)
+    return out, fresh, lost
+
+
+def moved(t: Table, dr: int, dc: int) -> Table:
+    """La tabla `dr` filas y `dc` columnas más allá (al cortar y pegar), con su filtro: oculta las mismas filas de
+    datos, ahora en su lugar nuevo."""
+    r0, c0, r1, c1 = t.range
+    f = t.autofilter
+    if not f.empty:
+        f = TableFilter(
+            columns={str(int(k) + dc): crit for k, crit in f.columns.items()},
+            hidden=[[a + dr, b + dr] for a, b in f.hidden],
+        )
+    return t.model_copy(update={"range": [r0 + dr, c0 + dc, r1 + dr, c1 + dc], "autofilter": f})
 
 
 def splits(tables: list[Table], axis: str, at: int, band: tuple[int, int]) -> Table | None:

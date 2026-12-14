@@ -183,7 +183,7 @@ def build_xlsx(
             autofilter.write_xlsx(ws, book, state, settings)
         validations.write_xlsx(ws, s, settings, names)
         condformats.write_xlsx(ws, s, settings, names)
-        xlsx_tables.write(ws, tbl.load(s.tables), refs, decimal, names)
+        xlsx_tables.write(ws, book, tbl.load(s.tables), refs, settings, names)
     _defined_names(book, sheets, names, decimal, defined or [], refs)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")

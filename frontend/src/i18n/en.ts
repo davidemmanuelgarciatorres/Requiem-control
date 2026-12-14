@@ -1431,7 +1431,6 @@ export const en: Dictionary = {
       images: "Images ({n}): cannot be inserted yet; not imported.",
       pivots: "Pivot tables ({n}): not imported; their values stayed as regular cells.",
       table_styles: "Custom table styles of the workbook ({n}): REQUIEM doesn't have them yet; those tables have no style and their cells keep their formatting.",
-      table_filters: "Filters inside tables ({n}): not imported yet; the rows they hid are still hidden and come back with «Unhide rows».",
       tables_invalid: "Tables that could not be imported ({n}): they overlapped another table or merged cells, or were damaged; they stayed as regular cells and formulas that use them show #REF!.",
       table_names: "Tables whose name was already used in the workbook ({n}): they got a new name and their formulas follow it.",
       tables_here: "Tables ({n}): at the selected cell they come as regular cells, with their references written as cells (import as new sheets to keep them).",

@@ -33,8 +33,10 @@ from openpyxl.worksheet.filters import (
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.errors import ApiError
 from app.models import WorkbookSheet
 from app.sheets import filtering, values
+from app.sheets import tables as tbl
 from app.sheets.calc import numfmt, xl
 from app.sheets.files.model import Report, SheetData, ranges
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -111,25 +113,27 @@ def read_xlsx(ws: Any, out: SheetData, dxfs: list[Any], color: Callable[[Any], s
         col = c0 + int(fc.colId or 0)
         if not c0 <= col <= c1:
             continue
-        criteria = _criteria_in(fc, out, col, r0, r1, dxfs, color)
+        criteria = criteria_in(fc, out, col, r0, r1, dxfs, color)
         if criteria is None:
-            if _has_criteria(fc):
+            if has_criteria(fc):
                 report.warn("filter_criteria", ws.title)
             continue
         columns[str(col)] = criteria
     out.auto_filter = {"range": [r0, c0, r1, c1], "columns": columns}
 
 
-def _has_criteria(fc: Any) -> bool:
+def has_criteria(fc: Any) -> bool:
     return any(
         getattr(fc, k, None) is not None
         for k in ("filters", "customFilters", "top10", "dynamicFilter", "colorFilter", "iconFilter")
     )
 
 
-def _criteria_in(
+def criteria_in(
     fc: Any, out: SheetData, col: int, r0: int, r1: int, dxfs: list[Any], color: Callable[[Any], str | None]
 ) -> dict[str, Any] | None:
+    """El criterio de REQUIEM para una columna del filtro del archivo (`filterColumn`; `r0` es la fila de títulos y
+    `r1` la última de datos), o None si REQUIEM no lo tiene."""
     if fc.filters is not None:
         f = fc.filters
         items = [str(x)[: filtering.MAX_ITEM_CHARS] for x in (f.filter or []) if x is not None]
@@ -220,18 +224,27 @@ def date_column(out: SheetData, col: int, r0: int, r1: int) -> bool:
 
 def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str, Any], report: Report) -> None:
     """Guarda el filtro leído en la hoja ya creada (con sus celdas calculadas). Si el archivo no dice qué filas oculta
-    el filtro (XLSX), reparte sus filas ocultas entre el filtro y las ocultas a mano; si lo dice (ODS), se respeta."""
-    raw = data.auto_filter
-    if not raw:
-        return
+    el filtro (XLSX), reparte sus filas ocultas entre el filtro y las ocultas a mano; si lo dice (ODS), se respeta.
+    Después, lo mismo con los filtros de sus tablas (`place_tables`)."""
     settings = filtering.full(settings)
-    try:
-        state = filtering.FilterState(range=raw["range"], columns={})
-    except ValidationError:
-        report.warn("filters", data.name)
-        return
+    _place_sheet(db, sheet, data, settings, report)
+    place_tables(db, sheet, data, settings, report)
+
+
+def _criteria(
+    db: Session,
+    sheet: WorkbookSheet,
+    state: filtering.FilterState,
+    raw: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+    report: Report,
+    name: str,
+) -> None:
+    """Los criterios leídos del archivo (`raw`, por columna) en `state.columns`, ya revisados: los números de una
+    condición con el separador decimal del libro y las fechas agrupadas de «Filtrar por valores» como los textos de
+    las fechas de la columna. El que no es válido se avisa."""
     comma = settings["decimal"] == ","
-    for key, crit in raw["columns"].items():
+    for key, crit in raw.items():
         crit = dict(crit)
         if comma and crit.get("kind") == "custom":  # Excel escribe los números con punto
             crit["rules"] = [
@@ -245,7 +258,19 @@ def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str
         try:
             state.columns[key] = filtering.FilterState(range=state.range, columns={key: crit}).columns[key]
         except ValidationError:
-            report.warn("filter_criteria", data.name)
+            report.warn("filter_criteria", name)
+
+
+def _place_sheet(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str, Any], report: Report) -> None:
+    raw = data.auto_filter
+    if not raw:
+        return
+    try:
+        state = filtering.FilterState(range=raw["range"], columns={})
+    except ValidationError:
+        report.warn("filters", data.name)
+        return
+    _criteria(db, sheet, state, raw["columns"], settings, report, data.name)
     known = raw.get("hidden")
     if known is not None:  # ODS: las filas que el archivo marca como filtradas (las demás ya quedaron a mano)
         state.hidden = [list(x) for x in known]
@@ -272,6 +297,48 @@ def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str
     sheet.hidden_rows = sorted([*outside, *ranges(sorted(inside - ours))])
 
 
+def place_tables(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str, Any], report: Report) -> None:
+    """Los filtros de las tablas del archivo (XLSX), en las tablas ya guardadas en la hoja: sus criterios y, de las
+    filas ocultas del archivo dentro de los datos de cada tabla, las que su filtro oculta (las demás quedan ocultas a
+    mano, como con el filtro de la hoja). Una tabla que no se pudo guardar ya se avisó."""
+    if not data.table_filters:
+        return
+    items = tbl.load(sheet.tables)
+    claimed: list[list[int]] = []
+    for raw in data.table_filters:
+        i = next((k for k, t in enumerate(items) if t.range == list(raw["range"])), None)
+        if i is None or not items[i].filters:
+            continue
+        table = items[i]
+        if table.data.rows > filtering.MAX_LINES:  # demasiado grande para filtrarla aquí: sus filas quedan ocultas
+            report.warn("filter_criteria", data.name)
+            continue
+        state = table.filter_state()
+        _criteria(db, sheet, state, raw["columns"], settings, report, data.name)
+        if not state.columns:
+            continue
+        r0, r1 = state.range[0], state.range[2]
+        inside = {r for a, b in data.hidden_rows for r in range(max(a, r0 + 1), min(b, r1) + 1)}
+        ours: set[int] = set()
+        if inside:
+            for a, b in filtering.hidden_rows(db, sheet, state, settings):
+                ours.update(r for r in range(a, b + 1) if r in inside)
+        found = tbl.TableFilter(columns=state.columns, hidden=ranges(sorted(ours)))
+        try:
+            items[i] = tbl.Table.model_validate(
+                {**table.model_dump(mode="json"), "autofilter": found.model_dump(mode="json")}
+            )
+            tbl.check_limits(items)
+        except (ValidationError, ApiError):
+            items[i] = table
+            report.warn("filter_criteria", data.name)
+            continue
+        claimed.extend(found.hidden)
+    sheet.tables = tbl.dump(items)
+    if claimed:
+        sheet.hidden_rows = subtract_spans(sheet.hidden_rows or [], claimed)
+
+
 # ---- exportar
 
 
@@ -279,10 +346,19 @@ def write_xlsx(ws: Any, book: Any, state: filtering.FilterState, settings: dict[
     """El filtro de la hoja en `ws.auto_filter` (las filas que oculta las escribe quien llama, con las demás)."""
     r0, c0, r1, c1 = state.range
     ws.auto_filter.ref = f"{get_column_letter(c0 + 1)}{r0 + 1}:{get_column_letter(c1 + 1)}{r1 + 1}"
-    for key in sorted(state.columns, key=int):
-        fc = _column_out(state.columns[key], int(key) - c0, book, filtering.full(settings))
+    ws.auto_filter.filterColumn.extend(columns_out(state.columns, c0, book, settings))
+
+
+def columns_out(columns: dict[str, Any], c0: int, book: Any, settings: dict[str, Any]) -> list[FilterColumn]:
+    """Los criterios de un filtro (el de la hoja o el de una tabla que empieza en la columna `c0`) como los guarda
+    Excel (`filterColumn`, con la columna contada desde la primera del filtro)."""
+    full = filtering.full(settings)
+    out = []
+    for key in sorted(columns, key=int):
+        fc = _column_out(columns[key], int(key) - c0, book, full)
         if fc is not None:
-            ws.auto_filter.filterColumn.append(fc)
+            out.append(fc)
+    return out
 
 
 def _column_out(crit: Any, col_id: int, book: Any, settings: dict[str, Any]) -> FilterColumn | None:
@@ -335,8 +411,29 @@ def _rule_out(rule: filtering.Rule, settings: dict[str, Any]) -> CustomFilter:
 
 
 def merged_hidden(sheet: Any) -> list[list[int]]:
-    """Las filas ocultas a mano y las que oculta el filtro, unidas en tramos (Excel las guarda juntas)."""
-    return merge_spans(sheet.hidden_rows or [], (sheet.auto_filter or {}).get("hidden") or [])
+    """Las filas ocultas a mano y las que ocultan los filtros (el de la hoja y los de sus tablas), unidas en tramos
+    (Excel las guarda juntas)."""
+    return merge_spans(sheet.hidden_rows or [], filtering.filtered_spans(sheet))
+
+
+def subtract_spans(spans: list[list[int]], cut: list[list[int]]) -> list[list[int]]:
+    """Los tramos de `spans` sin las filas de `cut` (los dos, listas de tramos [desde, hasta])."""
+    cuts = merge_spans(cut)
+    out: list[list[int]] = []
+    j = 0
+    for s, e in merge_spans(spans):
+        while j < len(cuts) and cuts[j][1] < s:
+            j += 1
+        cur, k = s, j
+        while k < len(cuts) and cuts[k][0] <= e:
+            a, b = cuts[k]
+            if a > cur:
+                out.append([cur, a - 1])
+            cur = max(cur, b + 1)
+            k += 1
+        if cur <= e:
+            out.append([cur, e])
+    return out
 
 
 def merge_spans(*lists: Any) -> list[list[int]]:

@@ -7,11 +7,14 @@ revisa después el servicio con las mismas reglas que una tabla creada en REQUIE
 Excel guarda «esta fila» en el archivo como `Tabla1[[#This Row],[Monto]]`; en la hoja se ve como `[@Monto]` (dentro
 de la tabla) o `Tabla1[@Monto]` (fuera). Al importar se escribe así, como lo muestra Excel.
 
+El filtro de cada tabla (los botones de sus encabezados) se lee y se escribe como el de la hoja (`autofilter.py`):
+los mismos criterios, en la parte de la tabla, y sus filas ocultas junto con las demás de la hoja.
+
 Al exportar, cada tabla vuelve a ser una parte de tabla del archivo con su estilo, y las referencias de las fórmulas
 se escriben como las guarda Excel: siempre con el nombre de la tabla y en inglés (`rewrite.file_form`).
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE as ILLEGAL_RE
@@ -24,6 +27,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from app.sheets import tables as tbl
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.lexer import is_formula
+from app.sheets.files import autofilter
 from app.sheets.files.formulas import from_excel, to_excel
 from app.sheets.files.model import Report, SheetData
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -32,8 +36,9 @@ from app.sheets.refs import MAX_COLS, MAX_ROWS
 FILE_TOTALS = frozenset({"sum", "min", "max", "average", "count", "countNums", "stdDev", "var", "custom"})
 
 
-def read(ws: Worksheet, out: SheetData, report: Report) -> None:
-    """Las tablas de la hoja, en `out.tables` (sin identificador: lo pone el servicio al guardarlas)."""
+def read(ws: Worksheet, out: SheetData, report: Report, dxfs: list[Any], color: Callable[[Any], str | None]) -> None:
+    """Las tablas de la hoja, en `out.tables` (sin identificador: lo pone el servicio al guardarlas), y sus filtros,
+    en `out.table_filters` (`dxfs` y `color`: para los filtros por color, como en el filtro de la hoja)."""
     for t in ws.tables.values():
         name = str(t.displayName or t.name or "")
         item = _table(t, name, out, report)
@@ -41,8 +46,38 @@ def read(ws: Worksheet, out: SheetData, report: Report) -> None:
             report.warn("tables_invalid", out.name, item=name[:40] or None)
             continue
         out.tables.append(item)
+        if item["header"] and t.autoFilter is not None:
+            columns = _filter_in(t.autoFilter, item, out, dxfs, color, report)
+            if columns:
+                out.table_filters.append({"range": item["range"], "columns": columns})
     if out.tables:
         _short_this_row(out)
+
+
+def _filter_in(
+    af: Any,
+    item: dict[str, Any],
+    out: SheetData,
+    dxfs: list[Any],
+    color: Callable[[Any], str | None],
+    report: Report,
+) -> dict[str, dict[str, Any]]:
+    """Los criterios del filtro de una tabla (por columna de la hoja). El orden guardado (`sortState`) no hace falta:
+    las filas ya están en ese orden."""
+    r0, c0, r1, c1 = item["range"]
+    last = r1 - int(item["totals"])  # el filtro no incluye la fila de totales
+    columns: dict[str, dict[str, Any]] = {}
+    for fc in af.filterColumn or []:
+        col = c0 + int(fc.colId or 0)
+        if not c0 <= col <= c1:
+            continue
+        criteria = autofilter.criteria_in(fc, out, col, r0, last, dxfs, color)
+        if criteria is None:
+            if autofilter.has_criteria(fc):
+                report.warn("filter_criteria", out.name)
+            continue
+        columns[str(col)] = criteria
+    return columns
 
 
 def _table(t: Any, name: str, out: SheetData, report: Report) -> dict[str, Any] | None:
@@ -62,8 +97,6 @@ def _table(t: Any, name: str, out: SheetData, report: Report) -> dict[str, Any] 
     if style is not None and style not in tbl.STYLES:
         report.warn("table_styles", out.name, item=style[:40])  # un estilo propio del libro: REQUIEM no lo tiene
         style = None
-    if t.autoFilter is not None and (t.autoFilter.filterColumn or t.autoFilter.sortState is not None):
-        report.warn("table_filters", out.name, item=name[:40] or None)
     return {
         "name": name,
         "range": [r0 - 1, c0 - 1, r1 - 1, c1 - 1],
@@ -127,9 +160,13 @@ class FileRefs:
         return rw.file_form(raw, decimal, home.name if home else None, self.known)
 
 
-def write(ws: Worksheet, tables: list[tbl.Table], refs: FileRefs, decimal: str, sheets: dict[str, str]) -> None:
+def write(
+    ws: Worksheet, book: Any, tables: list[tbl.Table], refs: FileRefs, settings: dict[str, Any], sheets: dict[str, str]
+) -> None:
     """Las tablas de la hoja como partes de tabla de Excel (después de escribir las celdas: los encabezados ya tienen
-    el nombre de su columna como texto)."""
+    el nombre de su columna como texto), con su filtro (las filas que oculta las escribe quien llama, con las
+    demás)."""
+    decimal = str(settings.get("decimal", "."))
     for t in tables:
         r0, c0, r1, c1 = t.range
         x = Table(displayName=t.name, name=t.name, ref=_a1(r0, c0, r1, c1), headerRowCount=int(t.header))
@@ -145,8 +182,9 @@ def write(ws: Worksheet, tables: list[tbl.Table], refs: FileRefs, decimal: str, 
             showColumnStripes=t.banded_cols,
         )
         x.tableColumns = [_column_out(i + 1, col, t.name, refs, decimal, sheets) for i, col in enumerate(t.columns)]
-        if t.header and t.filter_button:  # los botones van en los encabezados; el filtro no incluye los totales
+        if t.filters:  # los botones van en los encabezados; el filtro no incluye los totales
             x.autoFilter = AutoFilter(ref=_a1(r0, c0, r1 - int(t.totals), c1))
+            x.autoFilter.filterColumn.extend(autofilter.columns_out(t.autofilter.columns, c0, book, settings))
         ws.add_table(x)
 
 

@@ -197,7 +197,7 @@ class _Reader:
         self.panes(ws, out)
         out.page_setup = self.page_setup(ws)
         autofilter.read_xlsx(ws, out, self.dxfs, self.color, self.report)
-        xlsx_tables.read(ws, out, self.report)
+        xlsx_tables.read(ws, out, self.report, self.dxfs, self.color)
         out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
         out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))
         self.sheet_warnings(ws, comments, links)

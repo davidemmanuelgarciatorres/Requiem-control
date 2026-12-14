@@ -62,7 +62,7 @@ STRUCTURAL = {
     "table_restore",
 }
 TABLE_OPS = {"table_add", "table_update", "table_delete", "table_restore"}
-FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore"}
+FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore", "table_filter_restore"}
 VALIDATION_OPS = {"validation", "validation_restore"}
 CONDFORMAT_OPS = {"cf_add", "cf_edit", "cf_delete", "cf_move", "cf_clear", "cf_restore"}
 
@@ -410,19 +410,23 @@ class FilterSet(_SheetOp):
 
 
 class FilterColumn(_SheetOp):
-    """El criterio de una columna del filtro (None = «Borrar filtro de…»). Vuelve a ver qué filas se ocultan."""
+    """El criterio de una columna del filtro (None = «Borrar filtro de…»). Vuelve a ver qué filas se ocultan. Con
+    `table` (su id), el de una columna del filtro de esa tabla (los botones de sus encabezados)."""
 
     type: Literal["filter_column"]
     col: int = Field(ge=0, lt=MAX_COLS)
     criteria: filtering.Criteria | None = None
+    table: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 class FilterApply(_SheetOp):
     """«Volver a aplicar» el filtro (con los datos de ahora y los nuevos de justo debajo) o «Borrar» (`clear`: quita
-    todos los criterios; el filtro y sus botones se quedan)."""
+    todos los criterios; el filtro y sus botones se quedan). Con `table`, el filtro de esa tabla (no crece: su rango
+    es el de la tabla)."""
 
     type: Literal["filter_apply"]
     clear: bool = False
+    table: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 class FilterRestore(_SheetOp):
@@ -557,6 +561,15 @@ class TableRestore(_SheetOp):
     tables: list[tbl.Table] = Field(max_length=tbl.MAX_TABLES)
 
 
+class TableFilterRestore(_SheetOp):
+    """El filtro de una tabla tal como estaba: la inversa de los cambios de su filtro (no mueve celdas ni cambia la
+    tabla, así que cuenta como un cambio de filtro, no de estructura)."""
+
+    type: Literal["table_filter_restore"]
+    id: str = Field(min_length=1, max_length=32)
+    autofilter: tbl.TableFilter
+
+
 class RecalcOp(BaseModel):
     """Recalcular: todo el libro («Calcular ahora») o solo las funciones volátiles (al abrir el libro)."""
 
@@ -608,6 +621,7 @@ Op = Annotated[
     | TableUpdate
     | TableDelete
     | TableRestore
+    | TableFilterRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -1071,8 +1085,8 @@ class Applier:
         hidden: set[int] = set()
         for a, b in (sheet.hidden_rows if rows else sheet.hidden_cols) or []:
             hidden.update(range(max(a, first), min(b, last) + 1))
-        if rows:  # las filas que oculta el filtro tampoco
-            hidden.update(filtering.hidden_set(sheet.auto_filter))
+        if rows:  # las filas que ocultan los filtros (el de la hoja y los de las tablas) tampoco
+            hidden.update(filtering.filtered(sheet))
         visible = [i for i in range(first, last + 1) if i not in hidden]  # lo oculto no se mueve (como Excel)
         cells = self._cells_in(sheet, used, limit=MAX_SHEET_CELLS)
         lines = {i: sorting.Line(i) for i in visible}
@@ -1180,7 +1194,7 @@ class Applier:
             checks = [*self._clear_cond_formats(sheet, Rect.from_list(op.range), op.visible), *checks]
         existing = self._cells_in(sheet, rect)
         if op.visible and existing:
-            skip = filtering.hidden_set(sheet.auto_filter)
+            skip = filtering.filtered(sheet)
             existing = [x for x in existing if x.row not in skip]
         if not existing:
             return checks
@@ -1217,7 +1231,7 @@ class Applier:
         r1 = MAX_ROWS - 1 if rect.r0 == 0 and rect.r1 >= sheet.row_count - 1 else rect.r1
         c1 = MAX_COLS - 1 if rect.c0 == 0 and rect.c1 >= sheet.col_count - 1 else rect.c1
         holes, start = [], rect.r0
-        hidden = (sheet.auto_filter or {}).get("hidden") or [] if visible else []
+        hidden = filtering.filtered_spans(sheet) if visible else []
         for a, b in sorted(hidden):
             if b < start or a > r1:
                 continue
@@ -1238,7 +1252,7 @@ class Applier:
         existing: dict[tuple[int, int], Any] = {}
         for rect in rects:
             existing.update({(x.row, x.col): x for x in self._cells_in(sheet, rect)})
-        skip = filtering.hidden_set(sheet.auto_filter) if op.visible else set()
+        skip = filtering.filtered(sheet) if op.visible else set()
         coords = list(dict.fromkeys(rc for rect in rects for rc in rect.cells() if rc[0] not in skip))
         states, prev = [], []
         for r, c in coords:
@@ -1560,10 +1574,11 @@ class Applier:
         sheet.cond_formats = condformat.dump(
             ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
         )
-        shifted, fresh = tbl.shift(tables, axis, at, count, insert, tbl.words(self.settings)[1], band)
+        shifted, fresh, refilter = tbl.shift(tables, axis, at, count, insert, tbl.words(self.settings)[1], band)
         sheet.tables = tbl.dump(shifted)
         for table, cols in fresh:  # columnas nuevas dentro de una tabla: su encabezado (deshacer elimina esas celdas)
             self._header_cells(sheet, table, cols)
+        self._refilter_tables(sheet, refilter)  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
         make = rw.insert if insert else rw.delete
         readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
         readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
@@ -1637,6 +1652,14 @@ class Applier:
         if state is not None and state.hidden:  # como Excel, mostrar filas también muestra las que ocultaba el filtro
             state.hidden = _intervals_remove(state.hidden, start, end)
             sheet.auto_filter = filtering.dump(state)
+        if not hide and op.axis == "row" and filtering.table_spans(sheet):  # (y los filtros de las tablas)
+            items = []
+            for t in tbl.load(sheet.tables):
+                if t.autofilter.hidden:
+                    spans = _intervals_remove([list(x) for x in t.autofilter.hidden], start, end)
+                    t = t.model_copy(update={"autofilter": t.autofilter.model_copy(update={"hidden": spans})})
+                items.append(t)
+            sheet.tables = tbl.dump(items)
         return inverse
 
     def _op_merge(self, op: MergeOp) -> list[dict[str, Any]]:
@@ -2132,6 +2155,16 @@ class Applier:
 
     def _op_filter_column(self, op: FilterColumn) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
+        if op.table is not None:
+            table = self._filtered_table(sheet, op.table)
+            if not table.range[1] <= op.col <= table.range[3]:
+                raise _limit("sheet.filter_column", "Esa columna no está en el filtro.", col=op.col)
+            columns = dict(table.autofilter.columns)
+            if op.criteria is None:
+                columns.pop(str(op.col), None)
+            else:
+                columns[str(op.col)] = op.criteria
+            return self._set_table_filter(sheet, table.id, self._refiltered(sheet, table, columns))
         state = self._filter_of(sheet)
         if not state.range[1] <= op.col <= state.range[3]:
             raise _limit("sheet.filter_column", "Esa columna no está en el filtro.", col=op.col)
@@ -2144,6 +2177,10 @@ class Applier:
 
     def _op_filter_apply(self, op: FilterApply) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
+        if op.table is not None:
+            table = self._filtered_table(sheet, op.table)
+            columns = {} if op.clear else dict(table.autofilter.columns)
+            return self._set_table_filter(sheet, table.id, self._refiltered(sheet, table, columns))
         state = self._filter_of(sheet)
         if op.clear:
             state.columns, state.hidden = {}, []
@@ -2156,6 +2193,58 @@ class Applier:
         if op.state is not None and (op.state.range[2] >= sheet.row_count or op.state.range[3] >= sheet.col_count):
             raise _limit("sheet.invalid_range", "El filtro queda fuera de la hoja.")
         return self._save_filter(sheet, op.state)
+
+    # ---- filtro de una tabla (los botones de sus encabezados)
+
+    def _filtered_table(self, sheet: WorkbookSheet, table_id: str) -> tbl.Table:
+        table = self._table(sheet, table_id)
+        if not table.filters:
+            raise _limit("sheet.table_no_filter", "La tabla no tiene botones de filtro.", table=table.name)
+        return table
+
+    def _refiltered(self, sheet: WorkbookSheet, table: tbl.Table, columns: dict[str, Any]) -> tbl.TableFilter:
+        """El filtro de la tabla con esos criterios y las filas de datos que ocultan con los datos de ahora."""
+        if not columns:
+            return tbl.TableFilter()
+        if table.data.rows > filtering.MAX_LINES:
+            raise _limit(
+                "sheet.range_too_large", "La tabla es demasiado grande para filtrar.", limit=filtering.MAX_LINES
+            )
+        state = table.filter_state()
+        state.columns = columns
+        hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
+        return tbl.TableFilter(columns=columns, hidden=hidden)
+
+    def _set_table_filter(
+        self, sheet: WorkbookSheet, table_id: str, autofilter: tbl.TableFilter
+    ) -> list[dict[str, Any]]:
+        """Guarda el filtro de una tabla; la inversa es el que tenía (nada, si no cambió)."""
+        items = tbl.load(sheet.tables)
+        i = tbl.find(items, table_id)
+        before = items[i].autofilter.model_dump(mode="json")
+        after = autofilter.model_dump(mode="json")
+        if after == before:
+            return []
+        try:
+            items[i] = tbl.Table.model_validate({**items[i].model_dump(mode="json"), "autofilter": after})
+        except ValidationError as e:
+            raise _limit("sheet.invalid_range", "El filtro queda fuera de la tabla.") from e
+        tbl.check_limits(items)
+        sheet.tables = tbl.dump(items)
+        return [{"type": "table_filter_restore", "sheet": str(sheet.id), "id": table_id, "autofilter": before}]
+
+    def _op_table_filter_restore(self, op: TableFilterRestore) -> list[dict[str, Any]]:
+        return self._set_table_filter(self.sheet(op.sheet), op.id, op.autofilter)
+
+    def _refilter_tables(self, sheet: WorkbookSheet, ids: list[str]) -> None:
+        """Vuelve a ver qué filas ocultan los filtros de esas tablas (sin inversa: quien llama ya guardó las tablas de
+        antes)."""
+        for table_id in ids:
+            table = self._table(sheet, table_id)
+            self._put_table(
+                sheet,
+                table.model_copy(update={"autofilter": self._refiltered(sheet, table, dict(table.autofilter.columns))}),
+            )
 
     # ---- validación de datos (Datos → Validación de datos)
 
@@ -2481,6 +2570,8 @@ class Applier:
         for key in ("banded_rows", "banded_cols", "first_col", "last_col", "filter_button"):
             if getattr(op, key) is not None:
                 changes[key] = getattr(op, key)
+        if changes.get("filter_button") is False:  # sin botones no hay filtro: vuelven a verse sus filas (como Excel)
+            changes["autofilter"] = tbl.TableFilter()
         if changes:
             self._put_table(sheet, table.model_copy(update=changes))
         # Las partes que mueven celdas van después; deshacer las regresa y al final deja las tablas como estaban.
@@ -2521,7 +2612,13 @@ class Applier:
         keep = {c - rect.c0: old[c].name for c in range(rect.c0, rect.c1 + 1) if c in old}
         names = tbl.column_names(texts, tbl.words(self.settings)[1], keep)
         columns = [old.get(c) or tbl.Column(name=names[c - rect.c0]) for c in range(rect.c0, rect.c1 + 1)]
-        resized = table.model_copy(update={"range": rect.to_list(), "columns": columns})
+        resized = table.model_copy(
+            update={"range": rect.to_list(), "columns": columns, "autofilter": tbl.TableFilter()}
+        )
+        # El filtro se queda con los criterios de las columnas que siguen en la tabla y se vuelve a aplicar.
+        criteria = {k: v for k, v in table.autofilter.columns.items() if rect.c0 <= int(k) <= rect.c1}
+        if criteria and resized.filters:
+            resized = resized.model_copy(update={"autofilter": self._refiltered(sheet, resized, criteria)})
         self._put_table(sheet, resized)
         return self._header_cells(sheet, resized, added)
 
@@ -2530,9 +2627,10 @@ class Applier:
         se recuerdan); al mostrarla usa la fila de arriba si está libre y, si no, la tabla baja una fila."""
         table = self._table(sheet, table_id)
         r0, c0, r1, c1 = table.range
-        if not on:
+        if not on:  # sin encabezados tampoco hay filtro: vuelven a verse sus filas (como Excel)
             cleared = self._clear_row(sheet, r0, c0, c1)
-            self._put_table(sheet, table.model_copy(update={"header": False, "range": [r0 + 1, c0, r1, c1]}))
+            update = {"header": False, "range": [r0 + 1, c0, r1, c1], "autofilter": tbl.TableFilter()}
+            self._put_table(sheet, table.model_copy(update=update))
             return cleared
         inverse: list[dict[str, Any]] = []
         top = r0 - 1
@@ -2627,7 +2725,9 @@ class Applier:
         if table.rect.area > MAX_STYLE_AREA:
             self.info["table_plain"] = True
             return []
-        hidden_rows = [*(sheet.hidden_rows or []), *([r, r] for r in filtering.hidden_set(sheet.auto_filter))]
+        # Las bandas siguen a las filas que se verán: las que ocultaba el filtro de esta tabla vuelven a verse.
+        others = [span for t in tbl.load(sheet.tables) if t.id != table.id for span in t.autofilter.hidden]
+        hidden_rows = [*(sheet.hidden_rows or []), *((sheet.auto_filter or {}).get("hidden") or []), *others]
         looks = table_looks.looks(table, hidden_rows, sheet.hidden_cols or [])
         existing = {(x.row, x.col): x for x in self._cells_in(sheet, table.rect)}
         states, prev = [], []
@@ -2659,11 +2759,7 @@ class Applier:
         if not moving:
             return []
         dr, dc = dst.r0 - src.r0, dst.c0 - src.c0
-        moved = [
-            t.model_copy(update={"range": [t.range[0] + dr, t.range[1] + dc, t.range[2] + dr, t.range[3] + dc]})
-            for t in here
-            if t.id in moving
-        ]
+        moved = [tbl.moved(t, dr, dc) for t in here if t.id in moving]
         staying = [t for t in here if t.id not in moving]
         others = staying if src_sheet.id == dst_sheet.id else tbl.load(dst_sheet.tables)
         if any(m.rect.intersects(o.rect) for m in moved for o in others):

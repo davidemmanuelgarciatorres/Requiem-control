@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError
 from app.sheets import filtering, search, service, sorting
+from app.sheets import tables as tbl
 from app.sheets.calc.functions.catalog import catalog
 from app.sheets.files import service as files
 from app.sheets.ops import OpsIn
@@ -292,22 +293,33 @@ def filter_values(
     workbook_id: UUID,
     sheet_id: UUID,
     col: int = Query(ge=0),
+    table: str | None = Query(default=None, min_length=1, max_length=32),
     ctx: AuthContext = Depends(require_permission("data.read")),
     db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """La lista del botón de una columna del filtro (como Excel): los valores, tal como se ven, de las filas que dejan
     pasar las otras columnas (y de los datos nuevos de justo debajo), si hay vacías, el tipo de dato que más hay y los
-    colores de relleno y de fuente."""
+    colores de relleno y de fuente. Con `table` (su id), la del botón de un encabezado de esa tabla (sus filas de
+    datos, sin la de totales)."""
     wb = service.get(db, ctx.require_org().id, workbook_id)
     sheet = next((s for s in service.live_sheets(db, wb.id) if s.id == sheet_id), None)
     if sheet is None:
         raise ApiError(404, "sheet.not_found", "La hoja no existe.")
-    state = filtering.load(sheet.auto_filter)
-    if state is None:
-        raise ApiError(422, "sheet.no_filter", "La hoja no tiene filtro.")
+    if table is not None:
+        found = next((t for t in tbl.load(sheet.tables) if t.id == table), None)
+        if found is None:
+            raise ApiError(404, "sheet.table_not_found", "La tabla ya no existe.")
+        if not found.filters:
+            raise ApiError(422, "sheet.table_no_filter", "La tabla no tiene botones de filtro.")
+        state = found.filter_state()
+    else:
+        loaded = filtering.load(sheet.auto_filter)
+        if loaded is None:
+            raise ApiError(422, "sheet.no_filter", "La hoja no tiene filtro.")
+        state = loaded
+        state.range = filtering.extend_down(db, sheet, state.rect).to_list()
     if not state.range[1] <= col <= state.range[3]:
         raise ApiError(422, "sheet.filter_column", "Esa columna no está en el filtro.")
-    state.range = filtering.extend_down(db, sheet, state.rect).to_list()
     settings = {**service.DEFAULT_SETTINGS, **(wb.settings or {})}
     return {"revision": wb.revision, **filtering.column_values(db, sheet, state, col, settings)}
 

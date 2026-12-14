@@ -283,8 +283,9 @@ sigue a las celdas lo hace con una sola implementación. El subíndice y el supe
 girado y vertical como una sola propiedad, igual que el `textRotation` de Excel); cada lector y escritor de archivos
 las traduce, y en el navegador las dibujan `CellText.tsx` y `measure.ts`, que comparten la cuadrícula y la impresión
 (la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Las tablas con
-formato (en desarrollo: falta el filtro de cada tabla) se guardan por hoja en `workbook_sheets.tables`
-(`app/sheets/tables.py`: nombre, rango, encabezado, totales, estilo y columnas) y se cambian con operaciones de
+formato (en desarrollo: faltan los botones del filtro de cada tabla en la pantalla) se guardan por hoja en
+`workbook_sheets.tables` (`app/sheets/tables.py`: nombre, rango, encabezado, totales, estilo, columnas y su propio
+filtro, `autofilter`) y se cambian con operaciones de
 estructura (`table_add` / `table_update` / `table_delete`, inversa `table_restore`); insertar y eliminar filas,
 columnas o celdas las mueve con el mismo `_dims` (`tables.shift` con la franja), y al final de cada lote
 `Applier.sync_tables()` vuelve a leer los encabezados y la fila de totales que el lote tocó, antes de recalcular y
@@ -302,7 +303,11 @@ usa el importador de XLSX), dentro de la misma operación `table_delete` y con s
 descargar en los formatos sin tablas (ODS, XML de Excel 2003, HTML) se calcula con colores exactos y va en el formato de
 las celdas del archivo, sin tocar lo guardado. En XLSX las tablas viajan como partes de tabla de Excel
 (`app/sheets/files/xlsx_tables.py`, en los dos sentidos), con las referencias en la forma del archivo
-(`rewrite.file_form` al escribir, `rewrite.short_this_row` al leer) y el tema de Office 2013 en el archivo. El menú
+(`rewrite.file_form` al escribir, `rewrite.short_this_row` al leer) y el tema de Office 2013 en el archivo. El filtro
+de una tabla usa el mismo motor que el de la hoja (`filtering.py`, con `filter_column` / `filter_apply` que llevan el
+identificador de la tabla e inversa `table_filter_restore`); todo lo que salta lo filtrado (SUBTOTALES, bandas,
+ordenar, borrar lo visible, imprimir) lee la unión de los tramos de la hoja y de cada tabla (`filtering.filtered_spans`,
+que lee el JSON de la hoja sin importar `tables.py`, así no hay ciclo de importación). El menú
 «Diseño de tabla» es un menú contextual de la barra: aparece solo con la celda activa dentro de una tabla. Detalle, los
 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 

@@ -41,6 +41,9 @@ class SheetData:
     cond_formats: list[dict[str, Any]] = field(default_factory=list)
     # Tablas (app.sheets.tables, sin identificador): las revisa y guarda el servicio (`Applier.adopt_tables`).
     tables: list[dict[str, Any]] = field(default_factory=list)
+    # Filtros de esas tablas (XLSX): el rango de la tabla y sus criterios, como los del filtro de la hoja; se guardan
+    # con la hoja ya calculada, cuando se sabe qué filas ocultan (`autofilter.place`).
+    table_filters: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

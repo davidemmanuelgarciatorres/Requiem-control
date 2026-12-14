@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from app.errors import ApiError
+from app.sheets import filtering
 from app.sheets.calc import structured as st
 from app.sheets.calc import xl
 from app.sheets.calc.evaluator import Evaluator
@@ -587,7 +588,7 @@ class _Ctx:
         s = self.rc.sheet_named(name)
         if s is None:
             return [], []
-        return list(s.hidden_rows or []), list((s.auto_filter or {}).get("hidden") or [])
+        return list(s.hidden_rows or []), filtering.filtered_spans(s)  # (los filtros de la hoja y de sus tablas)
 
     def formulas(self, name: str, r0: int, c0: int, r1: int, c1: int) -> dict[tuple[int, int], str]:
         s = self.rc.sheet_named(name)

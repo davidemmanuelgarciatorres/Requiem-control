@@ -526,7 +526,9 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
     # filas: solo las que tienen algo se escriben una por una; los huecos van como filas repetidas. Las ocultas a mano
     # van como «collapse» y las que oculta el filtro, como «filter» (así LibreOffice las distingue, igual que REQUIEM).
     heights = {int(k): int(v) for k, v in (s.row_heights or {}).items()}
-    by_hand = merge_spans(s.hidden_rows or [])
+    # Las que ocultan los filtros de las tablas van como ocultas a mano: en ODS una tabla es un rango con nombre, sin
+    # filtro (si fueran «filter», LibreOffice no dejaría mostrarlas).
+    by_hand = merge_spans(s.hidden_rows or [], filtering.table_spans(s))
     by_filter = merge_spans((s.auto_filter or {}).get("hidden") or [])
     hidden_rows = merge_spans(by_hand, by_filter)
     covered: dict[int, list[tuple[int, int]]] = {}

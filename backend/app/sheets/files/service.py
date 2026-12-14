@@ -664,7 +664,7 @@ def _with_looks(sheet: WorkbookSheet, rows: list[_Row], budget: list[int]) -> li
             continue
         budget[0] -= t.rect.area
         if hidden is None:  # las bandas siguen a las filas que se ven, como en la hoja
-            hidden = [*(sheet.hidden_rows or []), *([r, r] for r in filtering.hidden_set(sheet.auto_filter))]
+            hidden = [*(sheet.hidden_rows or []), *filtering.filtered_spans(sheet)]
         looks.update(table_looks.looks(t, hidden, sheet.hidden_cols or [], exact=True))
     if not looks:
         return rows

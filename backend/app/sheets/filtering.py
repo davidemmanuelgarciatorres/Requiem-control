@@ -168,6 +168,26 @@ def hidden_set(raw: dict[str, Any] | None) -> set[int]:
     return out
 
 
+def table_spans(sheet: Any) -> list[list[int]]:
+    """Las filas que ocultan los filtros de las tablas de la hoja (tramos [desde, hasta]; las tablas no se enciman,
+    así que no se pisan)."""
+    return [[int(a), int(b)] for t in sheet.tables or [] for a, b in (t.get("autofilter") or {}).get("hidden") or []]
+
+
+def filtered_spans(sheet: Any) -> list[list[int]]:
+    """Las filas que ocultan los filtros de la hoja: el de la hoja y los de sus tablas (tramos, sin unir). Son las que
+    SUBTOTALES no cuenta y las que dejan fuera ordenar, borrar o dar formato a lo que se ve."""
+    return [*([int(a), int(b)] for a, b in (sheet.auto_filter or {}).get("hidden") or []), *table_spans(sheet)]
+
+
+def filtered(sheet: Any) -> set[int]:
+    """`filtered_spans` como conjunto de filas."""
+    out: set[int] = set()
+    for a, b in filtered_spans(sheet):
+        out.update(range(a, b + 1))
+    return out
+
+
 def today_in(settings: dict[str, Any]) -> date:
     tz = settings.get("timezone") or "America/Mexico_City"
     try:

@@ -2,8 +2,8 @@
 
 Al importar un XLSX, cada tabla del archivo (`xl/tables/tableN.xml`) vuelve a ser una tabla de REQUIEM con su nombre,
 rango, encabezados, fila de totales (también lo que recuerda cuando está oculta), estilo y opciones; sus fórmulas
-siguen funcionando y «esta fila» se escribe como la muestra Excel (`[@Monto]`). Lo que REQUIEM no tiene (un estilo
-propio del libro, los criterios del filtro de una tabla) se avisa.
+siguen funcionando y «esta fila» se escribe como la muestra Excel (`[@Monto]`), y el filtro de cada tabla llega con
+sus criterios y las filas que oculta. Lo que REQUIEM no tiene (un estilo propio del libro) se avisa.
 """
 
 import io
@@ -104,7 +104,7 @@ def test_an_excel_table_comes_with_its_style_totals_and_formulas(client):
     report = out["report"]
     assert warning(report, "tables") is None and warning(report, "table_refs") is None
     assert warning(report, "table_styles")["items"] == ["MiEstiloAzul"]
-    assert warning(report, "table_filters")["items"] == ["Metas"]
+    assert warning(report, "table_filters") is None and warning(report, "filter_criteria") is None
     assert report["mismatch_count"] == 0
     sheets = {s["name"]: s for s in book_meta(client, out["workbook"])["sheets"]}
     found = {t["name"]: t for s in sheets.values() for t in s["tables"]}
@@ -140,10 +140,12 @@ def test_an_excel_table_comes_with_its_style_totals_and_formulas(client):
     assert [c["name"] for c in found["Anual"]["columns"]] == ["Año", "2024"]
     assert got[(0, 8)] == "'2024"
 
-    # El estilo propio no existe en REQUIEM: la tabla queda sin estilo. El filtro de la tabla no se trae: la fila
-    # que ocultaba sigue oculta.
+    # El estilo propio no existe en REQUIEM: la tabla queda sin estilo. El filtro de la tabla llega con su criterio y
+    # la fila que ocultaba es suya: no queda oculta a mano.
     assert found["Metas"]["style"] is None
-    assert sheets["Otra"]["hidden_rows"] == [[2, 2]]
+    norte = {"kind": "values", "items": ["Norte"], "blanks": False}
+    assert found["Metas"]["autofilter"] == {"columns": {"0": norte}, "hidden": [[2, 2]]}
+    assert sheets["Otra"]["hidden_rows"] == []
 
 
 def test_tables_that_cannot_be_kept_stay_as_cells_with_a_warning(client):
