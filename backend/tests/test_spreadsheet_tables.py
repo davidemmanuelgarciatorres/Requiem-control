@@ -749,20 +749,24 @@ def test_rules_refuse_table_references_and_trace_lists_them(client):
     assert client.get(f"/api/workbooks/{wb['id']}/sheets/{s1}/trace?r=0&c=3").json()["precedents"] == []
 
 
-def test_exported_files_write_table_references_as_cells(client):
-    import io
-
-    from openpyxl import load_workbook
+def test_files_without_tables_write_table_references_as_cells(client):
+    """ODS y XML de Excel 2003 no tienen tablas: sus referencias se escriben como celdas, con los mismos resultados (el
+    XLSX sí guarda las tablas: ver test_spreadsheet_table_files.py)."""
+    from tests.test_spreadsheet_files import export, upload
 
     client.register("ana@example.com")
     wb, s1 = new_book(client)
     priced(client, wb, s1)
     apply(client, wb, name_put("Montos", "=Tabla1[Monto]"), put(s1, (0, 5, "=SUMA(Tabla1[Total])")))
-    r = client.get(f"/api/workbooks/{wb['id']}/export?format=xlsx")
-    assert r.status_code == 200, r.text
-    ws = load_workbook(io.BytesIO(r.content)).worksheets[0]
-    assert ws["D2"].value == "=$B2*$C2" and ws["F1"].value == "=SUM($D$2:$D$4)"
-    assert load_workbook(io.BytesIO(r.content)).defined_names["Montos"].attr_text == "'Hoja 1'!$C$2:$C$4"
+    for fmt in ("ods", "xml"):
+        out = upload(client, f"Sin tablas.{fmt}", export(client, wb["id"], fmt).content)
+        assert out["report"]["mismatch_count"] == 0, fmt
+        sheet = client.get(f"/api/workbooks/{out['workbook']['id']}").json()["sheets"][0]
+        assert sheet["tables"] == [], fmt
+        got = inputs(client, out["workbook"], sheet["id"], (0, 0, 3, 5))
+        assert (got[(1, 3)], got[(0, 5)]) == ("=$B2*$C2", "=SUM($D$2:$D$4)"), fmt
+        assert values(client, out["workbook"], sheet["id"], (0, 5, 0, 5)) == values(client, wb, s1, (0, 5, 0, 5))
+        assert defined(client, out["workbook"])["Montos"] == "='Hoja 1'!$C$2:$C$4", fmt
     # Lo que está guardado no cambia.
     assert inputs(client, wb, s1, (0, 5, 0, 5)) == {(0, 5): "=SUMA(Tabla1[Total])"}
 

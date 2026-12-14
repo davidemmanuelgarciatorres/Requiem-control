@@ -576,7 +576,8 @@ def export(
             )
         cells = {s.id: _cells(db, s.id) for s in sheets}
         names = list(wb.names or [])
-        cells, names = _without_tables(sheets, cells, names, str(settings["decimal"]))
+        if fmt != "xlsx":  # XLSX guarda las tablas; ODS y XML de Excel 2003 no las tienen
+            cells, names = _without_tables(sheets, cells, names, str(settings["decimal"]))
         rows = [xlsx_write.SheetRows(s, cells[s.id]) for s in sheets]
         build = {"xlsx": xlsx_write.build_xlsx, "ods": ods_write.build_ods, "xml": xml2003.build_xml}[fmt]
         data = build(wb.name, settings, rows, names)
@@ -616,8 +617,8 @@ _Row = tuple[int, int, str | None, dict[str, Any] | None, Any]
 def _without_tables(
     sheets: list[WorkbookSheet], cells: dict[uuid.UUID, list[_Row]], names: list[dict[str, Any]], decimal: str
 ) -> tuple[dict[uuid.UUID, list[_Row]], list[dict[str, Any]]]:
-    """Los archivos todavía no guardan las tablas: sus referencias (`Tabla1[Monto]`, `[@Monto]`, `SUMA(Tabla1)`) se
-    escriben como celdas (`$C$2:$C$4`, `$C5`), para que el archivo dé los mismos resultados."""
+    """Para los formatos sin tablas (ODS, XML de Excel 2003): sus referencias (`Tabla1[Monto]`, `[@Monto]`,
+    `SUMA(Tabla1)`) se escriben como celdas (`$C$2:$C$4`, `$C5`), para que el archivo dé los mismos resultados."""
     geoms = {g.name.upper(): g for s in sheets for g in (st.geom(t, s.name) for t in s.tables or [])}
     if not geoms:
         return cells, names

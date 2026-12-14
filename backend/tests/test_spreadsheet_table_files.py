@@ -6,17 +6,20 @@ siguen funcionando y «esta fila» se escribe como la muestra Excel (`[@Monto]`)
 propio del libro, los criterios del filtro de una tabla) se avisa.
 """
 
+import io
+
 import pytest
 from openpyxl import Workbook as XWorkbook
+from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter, range_boundaries
 from openpyxl.worksheet.filters import AutoFilter, FilterColumn, Filters
 from openpyxl.worksheet.table import Table, TableColumn, TableStyleInfo
 
 from tests.test_spreadsheet import apply, new_book, put
-from tests.test_spreadsheet_files import SOFFICE, libreoffice_convert, upload, warning, xlsx_bytes
+from tests.test_spreadsheet_files import SOFFICE, export, libreoffice_convert, upload, warning, xlsx_bytes
 from tests.test_spreadsheet_formats import book_meta, import_into
-from tests.test_spreadsheet_formulas import inputs, n, values
-from tests.test_spreadsheet_tables import add, update
+from tests.test_spreadsheet_formulas import add_sheet, inputs, n, values
+from tests.test_spreadsheet_tables import add, name_put, priced, update
 
 THIS_ROW = "=Ventas[[#This Row],[Cantidad]]*Ventas[[#This Row],[Precio]]"  # como lo guarda Excel en el archivo
 
@@ -127,7 +130,7 @@ def test_an_excel_table_comes_with_its_style_totals_and_formulas(client):
 
     # Sin encabezados: los nombres del archivo; la fila de totales oculta recuerda su promedio.
     g = found["Gastos"]
-    assert (g["range"], g["header"], g["totals"], g["filter_button"]) == ([9, 0, 10, 1], False, False, False)
+    assert (g["range"], g["header"], g["totals"], g["filter_button"]) == ([9, 0, 10, 1], False, False, True)
     assert [c["name"] for c in g["columns"]] == ["Concepto", "Monto"]
     assert g["columns"][1]["total"] == "average"
     apply(client, out["workbook"], update(datos, g["id"], totals=True))
@@ -238,3 +241,120 @@ def test_the_xlsx_libreoffice_writes_from_an_excel_table_comes_back_as_a_table(c
     got = inputs(client, out["workbook"], sheet["id"], (0, 0, 5, 5))
     assert got[(1, 3)] == "=[@Cantidad]*[@Precio]" and got[(0, 5)] == "=SUM(Ventas[Cantidad])"
     assert values(client, out["workbook"], sheet["id"], (4, 3, 4, 3))[(4, 3)] == n(240)
+
+
+def requiem_book(client):
+    """Tabla1 (Estilo medio 2 con primera columna, una columna calculada y la fila de totales con rótulo, máximo, una
+    fórmula propia y la suma) con fórmulas que la leen desde fuera; y «Gastos» en la hoja 2, sin encabezados ni
+    estilo, con la fila de totales oculta que recuerda su promedio."""
+    wb, s1 = new_book(client)
+    tid = priced(client, wb, s1)
+    apply(client, wb, update(s1, tid, totals=True, first_col=True))
+    apply(
+        client,
+        wb,
+        put(s1, (4, 1, "=SUBTOTALES(104,Tabla1[Cantidad])"), (4, 2, "=SUMA([Monto])/2")),
+        put(
+            s1,
+            (0, 5, "=SUMA(Tabla1[Total])"),
+            (1, 5, "=Tabla1[[#Totales],[Total]]"),
+            (2, 5, "=Tabla1[@Monto]"),
+            (3, 5, "=FILAS(Tabla1)"),
+        ),
+        name_put("Montos", "=Tabla1[Monto]"),
+    )
+    s2 = add_sheet(client, wb)
+    apply(client, wb, put(s2, (0, 0, "Concepto"), (0, 1, "Monto"), (1, 0, "Renta"), (1, 1, "900"), (2, 0, "Luz")))
+    apply(client, wb, put(s2, (2, 1, "250")), add(s2, (0, 0, 2, 1), name="Gastos", style=None))
+    gid = book_meta(client, wb)["sheets"][1]["tables"][0]["id"]
+    apply(client, wb, update(s2, gid, totals=True))
+    apply(client, wb, put(s2, (3, 1, "=SUBTOTALES(101,Gastos[Monto])")))
+    apply(client, wb, update(s2, gid, totals=False, header=False))
+    return wb, s1, s2
+
+
+def test_xlsx_export_keeps_tables_with_their_style_totals_and_references(client):
+    client.register("ana@example.com")
+    wb, s1, s2 = requiem_book(client)
+    content = export(client, wb["id"]).content
+    book = load_workbook(io.BytesIO(content))
+    ws = book["Hoja 1"]
+    t = ws.tables["Tabla1"]
+    assert (t.ref, t.headerRowCount, t.totalsRowCount, t.autoFilter.ref) == ("A1:D5", 1, 1, "A1:D4")
+    info = t.tableStyleInfo
+    assert (info.name, info.showFirstColumn, info.showLastColumn, info.showRowStripes, info.showColumnStripes) == (
+        "TableStyleMedium2",
+        True,
+        False,
+        True,
+        False,
+    )
+    cols = t.tableColumns
+    assert [c.name for c in cols] == ["Producto", "Cantidad", "Monto", "Total"]
+    assert (cols[0].totalsRowLabel, cols[0].totalsRowFunction) == ("Total", None)
+    assert [c.totalsRowFunction for c in cols[1:]] == ["max", "custom", "sum"]
+    assert cols[2].totalsRowFormula.attr_text == "SUM(Tabla1[Monto])/2"
+    # Las referencias como las guarda Excel: con el nombre de la tabla y en inglés.
+    assert ws["D2"].value == "=Tabla1[[#This Row],[Cantidad]]*Tabla1[[#This Row],[Monto]]"
+    assert (ws["B5"].value, ws["C5"].value) == ("=SUBTOTAL(104,Tabla1[Cantidad])", "=SUM(Tabla1[Monto])/2")
+    assert ws["F1"].value == "=SUM(Tabla1[Total])" and ws["F2"].value == "=Tabla1[[#Totals],[Total]]"
+    assert ws["F3"].value == "=Tabla1[[#This Row],[Monto]]" and ws["F4"].value == "=ROWS(Tabla1[#Data])"
+    assert book.defined_names["Montos"].attr_text == "Tabla1[Monto]"
+    g = book["Hoja 2"].tables["Gastos"]
+    assert (g.ref, g.headerRowCount, g.totalsRowCount, g.autoFilter, g.tableStyleInfo.name) == (
+        "A2:B3",
+        0,
+        None,
+        None,
+        None,
+    )
+    assert g.totalsRowShown is not False and g.tableColumns[1].totalsRowFunction == "average"
+    # El tema de Office de Excel 2013 en adelante: los colores de los estilos de tabla de REQUIEM.
+    assert '<a:srgbClr val="4472C4"/>' in book.loaded_theme.decode() and "Calibri Light" in book.loaded_theme.decode()
+
+    # De vuelta en REQUIEM: las mismas tablas y los mismos resultados; lo que está guardado no cambió.
+    again = upload(client, "Otra vez.xlsx", content)
+    assert again["report"]["mismatch_count"] == 0 and again["report"]["warnings"] == []
+    before = book_meta(client, wb)["sheets"]
+    after = book_meta(client, again["workbook"])["sheets"]
+    # (La fórmula propia de la fila de totales vuelve como la escribe el archivo: en inglés y con la tabla.)
+    assert before[0]["tables"][0]["columns"][2]["formula"] == "=SUMA([Monto])/2"
+    assert after[0]["tables"][0]["columns"][2]["formula"] == "=SUM(Tabla1[Monto])/2"
+    after[0]["tables"][0]["columns"][2]["formula"] = before[0]["tables"][0]["columns"][2]["formula"]
+    for a, b in zip(before, after, strict=True):
+        assert [{**x, "id": ""} for x in b["tables"]] == [{**x, "id": ""} for x in a["tables"]], a["name"]
+        theirs = values(client, again["workbook"], b["id"], (0, 0, 5, 6))
+        assert theirs == values(client, wb, a["id"], (0, 0, 5, 6)), a["name"]
+    got = inputs(client, again["workbook"], after[0]["id"], (0, 0, 5, 6))
+    assert (
+        got[(1, 3)] == "=[@Cantidad]*[@Monto]"
+        and got[(2, 5)] == "=Tabla1[@Monto]"
+        and got[(3, 5)] == "=ROWS(Tabla1[#Data])"
+    )
+    assert inputs(client, wb, s1, (0, 5, 3, 5)) == {
+        (0, 5): "=SUMA(Tabla1[Total])",
+        (1, 5): "=Tabla1[[#Totales],[Total]]",
+        (2, 5): "=Tabla1[@Monto]",
+        (3, 5): "=FILAS(Tabla1)",
+    }
+    assert values(client, wb, s2, (0, 0, 3, 1)) == values(client, again["workbook"], after[1]["id"], (0, 0, 3, 1))
+
+
+@pytest.mark.skipif(SOFFICE is None, reason="LibreOffice no está instalado")
+def test_libreoffice_computes_our_tables_and_keeps_them(client, tmp_path):
+    """LibreOffice abre el XLSX de REQUIEM, calcula las referencias a tablas con su propio motor (mismos resultados) y
+    al guardarlo conserva las tablas, que vuelven a REQUIEM como tablas."""
+    client.register("ana@example.com")
+    wb, s1, _s2 = requiem_book(client)
+    theirs = libreoffice_convert(tmp_path, export(client, wb["id"]).content, "Tablas.xlsx", "xlsx")
+    calc = load_workbook(io.BytesIO(theirs), data_only=True)["Hoja 1"]
+    ours = values(client, wb, s1, (0, 0, 5, 6))
+    for (r, c), v in ours.items():
+        if v.get("t") == "n":
+            assert calc.cell(r + 1, c + 1).value == pytest.approx(v["v"]), (r, c)
+    got = upload(client, "LibreOffice.xlsx", theirs)
+    assert got["report"]["mismatch_count"] == 0, got["report"]["mismatches"]
+    sheet = book_meta(client, got["workbook"])["sheets"][0]
+    assert [(t["name"], t["range"], t["header"], t["totals"]) for t in sheet["tables"]] == [
+        ("Tabla1", [0, 0, 4, 3], True, True)
+    ]

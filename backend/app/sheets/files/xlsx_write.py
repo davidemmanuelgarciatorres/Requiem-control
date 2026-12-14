@@ -2,8 +2,9 @@
 
 Se conservan valores, fórmulas (traducidas al formato de Excel), el resultado de cada fórmula (para que las vistas
 previas que no calculan, como las del teléfono, lo muestren), formatos, combinadas, anchos y altos, filas y columnas
-ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro, la validación de datos y el formato condicional.
-Excel y LibreOffice recalculan al abrir.
+ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro, la validación de datos, el formato condicional y
+las tablas con su estilo. Excel y LibreOffice recalculan al abrir. El archivo lleva el tema de Office de Excel 2013 en
+adelante (el de los colores de los estilos de tabla de REQUIEM).
 """
 
 import io
@@ -22,19 +23,39 @@ from openpyxl.worksheet import _writer as sheet_writer
 from openpyxl.worksheet.page import PageMargins
 from openpyxl.worksheet.pagebreak import Break
 from openpyxl.worksheet.properties import PageSetupProperties
+from openpyxl.writer.theme import theme_xml
 from openpyxl.xml.functions import Element, SubElement
 
 from app.sheets import filtering, page
+from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter, condformats, validations
+from app.sheets.files import autofilter, condformats, validations, xlsx_tables
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 from app.sheets.styles import excel_rotation
+from app.sheets.theme import OFFICE_THEME
 
 DEFAULT_COL_PX = 100
 DEFAULT_ROW_PX = 24
 EXCEL_ERRORS = frozenset({"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"})
 _BASE_FONT = ("Calibri", 11)  # fuente predeterminada de Excel para las celdas con formato propio
 _VA = {"middle": "center", "top": "top", "bottom": "bottom"}
+
+
+def _office_theme() -> str:
+    """El tema de Office de Excel 2013 en adelante, a partir del de Office 2007 que trae openpyxl: sus colores (los de
+    los estilos de tabla, que se ven en Excel como en REQUIEM) y Calibri Light para los títulos."""
+    old = ("1F497D", "EEECE1", "4F81BD", "C0504D", "9BBB59", "8064A2", "4BACC6", "F79646", "0000FF", "800080")
+    new = (OFFICE_THEME[3], OFFICE_THEME[2], *OFFICE_THEME[4:])
+    start, end = theme_xml.index("<a:clrScheme"), theme_xml.index("</a:clrScheme>")
+    colors = theme_xml[start:end]
+    for a, b in zip(old, new, strict=True):
+        colors = colors.replace(f'<a:srgbClr val="{a}"/>', f'<a:srgbClr val="{b}"/>')
+    return (theme_xml[:start] + colors + theme_xml[end:]).replace(
+        '<a:latin typeface="Cambria"/>', '<a:latin typeface="Calibri Light"/>'
+    )
+
+
+OFFICE_THEME_XML = _office_theme()
 
 # ---- resultado guardado de cada fórmula
 #
@@ -111,9 +132,11 @@ def build_xlsx(
 ) -> bytes:
     book = XWorkbook()
     book.remove(book.worksheets[0])
+    book.loaded_theme = OFFICE_THEME_XML
     decimal = settings.get("decimal", ".")
     names = excel_sheet_names([s.sheet.name for s in sheets])
     styles: dict[str, dict[str, Any]] = {}
+    refs = xlsx_tables.FileRefs(rows.sheet for rows in sheets)
     for rows in sheets:
         s = rows.sheet
         ws = book.create_sheet(title=names[s.name])
@@ -127,7 +150,7 @@ def build_xlsx(
         for r, c, raw, value, style in rows.cells:
             cell = ws.cell(row=r + 1, column=c + 1)
             if raw is not None and is_formula(raw):
-                formula = to_excel(raw, decimal, names)
+                formula = to_excel(refs.formula(raw, decimal, s.id, r, c), decimal, names)
                 if formula is None:  # fórmula que REQUIEM no puede leer: se conserva como texto
                     _text(cell, raw)
                 else:
@@ -160,7 +183,8 @@ def build_xlsx(
             autofilter.write_xlsx(ws, book, state, settings)
         validations.write_xlsx(ws, s, settings, names)
         condformats.write_xlsx(ws, s, settings, names)
-    _defined_names(book, sheets, names, decimal, defined or [])
+        xlsx_tables.write(ws, tbl.load(s.tables), refs, decimal, names)
+    _defined_names(book, sheets, names, decimal, defined or [], refs)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")
     if all(ws.sheet_state != "visible" for ws in book.worksheets):
@@ -212,12 +236,17 @@ def _page_setup(ws: Any, setup: page.PageSetup) -> None:
 
 
 def _defined_names(
-    book: XWorkbook, sheets: list[SheetRows], names: dict[str, str], decimal: str, defined: list[dict[str, Any]]
+    book: XWorkbook,
+    sheets: list[SheetRows],
+    names: dict[str, str],
+    decimal: str,
+    defined: list[dict[str, Any]],
+    refs: xlsx_tables.FileRefs,
 ) -> None:
     """Nombres definidos: los del libro en el libro y los de una hoja en esa hoja (localSheetId)."""
     by_scope = {str(rows.sheet.id): book[names[rows.sheet.name]] for rows in sheets}
     for item in defined:
-        formula = to_excel(str(item["formula"]), decimal, names)
+        formula = to_excel(refs.formula(str(item["formula"]), decimal), decimal, names)
         scope = item.get("scope")
         if formula is None or (scope and scope not in by_scope):
             continue

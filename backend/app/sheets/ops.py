@@ -2336,7 +2336,7 @@ class Applier:
                 if table.header:
                     r0, c0, _, c1 = table.range
                     heads = self._cells_at(sheet, [(r0, c) for c in range(c0, c1 + 1)])
-                    texts = [
+                    texts: list[str | None] = [
                         self._cell_text(sheet, r0, c, heads.get((r0, c))) or table.columns[c - c0].name
                         for c in range(c0, c1 + 1)
                     ]

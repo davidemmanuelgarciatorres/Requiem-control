@@ -127,6 +127,37 @@ def short_this_row(formula: str, decimal: str, home: str | None) -> str:
     return tables(formula, decimal, fn)
 
 
+_FILE_ITEMS = ("all", "headers", "data", "totals", "this_row")  # el orden en que los escribe Excel
+
+
+def file_form(formula: str, decimal: str, home: str | None, known: set[str]) -> str:
+    """Las referencias a tablas como las guarda Excel en el archivo: siempre con el nombre de la tabla y los
+    especificadores en inglés. `[@Monto]` → `Tabla1[[#This Row],[Monto]]`, `Tabla1[#Totales]` → `Tabla1[#Totals]` y
+    el nombre de la tabla escrito solo → `Tabla1[#Data]` (sus datos, lo mismo). `home` es la tabla donde está la
+    fórmula; `known`, los nombres de las tablas del libro en mayúsculas. Sin tabla, la referencia es `#REF!`."""
+
+    def fn(t: Token) -> str | None:
+        if t.kind == "name":
+            return f"{t.text}[#Data]" if t.text.upper() in known else None
+        s = t.sref
+        if s is None:
+            return None
+        table = s.table if s.table is not None else home
+        if table is None:
+            return "#REF!"
+        specs = [f"[{st.ITEM_TEXT[False][k]}]" for k in _FILE_ITEMS if k in s.items]
+        if s.col0 is not None:
+            col = f"[{st.escape(s.col0)}]"
+            specs.append(col if s.col1 is None else f"{col}:[{st.escape(s.col1)}]")
+        if not specs:
+            return f"{table}[#Data]"
+        if len(specs) == 1 and (s.col0 is None or (s.col1 is None and not st.needs_brackets(s.col0))):
+            return f"{table}{specs[0]}"  # Tabla1[Monto], Tabla1[#Totals]
+        return f"{table}[{','.join(specs)}]"
+
+    return tables(formula, decimal, fn)
+
+
 def table_a1(geom: st.TableGeom, s: st.SRef | None, home_sheet: str | None, row: int | None) -> str:
     """Una referencia a la tabla como celdas (al convertirla en rango y al exportar): `$C$2:$C$10`, y «esta fila»
     como `$C5` (la fila relativa, como Excel). `s` None = el nombre de la tabla solo (sus datos); `home_sheet` None

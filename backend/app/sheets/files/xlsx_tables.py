@@ -6,17 +6,25 @@ revisa después el servicio con las mismas reglas que una tabla creada en REQUIE
 
 Excel guarda «esta fila» en el archivo como `Tabla1[[#This Row],[Monto]]`; en la hoja se ve como `[@Monto]` (dentro
 de la tabla) o `Tabla1[@Monto]` (fuera). Al importar se escribe así, como lo muestra Excel.
+
+Al exportar, cada tabla vuelve a ser una parte de tabla del archivo con su estilo, y las referencias de las fórmulas
+se escriben como las guarda Excel: siempre con el nombre de la tabla y en inglés (`rewrite.file_form`).
 """
 
+from collections.abc import Iterable
 from typing import Any
 
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE as ILLEGAL_RE
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
+from openpyxl.worksheet.filters import AutoFilter
+from openpyxl.worksheet.table import Table, TableColumn, TableFormula, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.sheets import tables as tbl
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files.formulas import from_excel
+from app.sheets.files.formulas import from_excel, to_excel
 from app.sheets.files.model import Report, SheetData
 from app.sheets.refs import MAX_COLS, MAX_ROWS
 
@@ -42,7 +50,7 @@ def _table(t: Any, name: str, out: SheetData, report: Report) -> dict[str, Any] 
         c0, r0, c1, r1 = range_boundaries(str(t.ref))
     except (TypeError, ValueError):
         return None
-    if None in (c0, r0, c1, r1) or r1 > MAX_ROWS or c1 > MAX_COLS:
+    if c0 is None or r0 is None or c1 is None or r1 is None or r1 > MAX_ROWS or c1 > MAX_COLS:
         return None
     header = t.headerRowCount is None or int(t.headerRowCount) != 0
     totals = bool(t.totalsRowCount)
@@ -66,7 +74,8 @@ def _table(t: Any, name: str, out: SheetData, report: Report) -> dict[str, Any] 
         "banded_cols": bool(info is not None and info.showColumnStripes),
         "first_col": bool(info is not None and info.showFirstColumn),
         "last_col": bool(info is not None and info.showLastColumn),
-        "filter_button": header and t.autoFilter is not None,
+        # Sin encabezados el archivo no guarda el filtro: al volver a mostrarlos, Excel pone los botones.
+        "filter_button": t.autoFilter is not None if header else True,
         "columns": [_column(col) for col in columns],
     }
 
@@ -97,3 +106,63 @@ def _short_this_row(out: SheetData) -> None:
         new = rw.short_this_row(raw, ".", home)
         if new != raw:
             out.cells[(r, c)] = (new, value, style)
+
+
+# --------------------------------------------------------------------------- escribir
+
+
+class FileRefs:
+    """Las tablas del libro, para escribir las fórmulas con referencias a tablas como las guarda Excel."""
+
+    def __init__(self, sheets: Iterable[Any]) -> None:
+        self.by_sheet = {s.id: tbl.load(s.tables) for s in sheets}
+        self.known = {t.name.upper() for items in self.by_sheet.values() for t in items}
+
+    def formula(self, raw: str, decimal: str, sheet_id: Any = None, r: int = -1, c: int = -1) -> str:
+        """`raw` con sus referencias a tablas en la forma del archivo; la tabla de la celda (r, c) es la de las
+        referencias sin nombre (`[@Monto]`)."""
+        if not self.known or ("[" not in raw and not any(k in raw.upper() for k in self.known)):
+            return raw
+        home = tbl.at(self.by_sheet.get(sheet_id, []), r, c)
+        return rw.file_form(raw, decimal, home.name if home else None, self.known)
+
+
+def write(ws: Worksheet, tables: list[tbl.Table], refs: FileRefs, decimal: str, sheets: dict[str, str]) -> None:
+    """Las tablas de la hoja como partes de tabla de Excel (después de escribir las celdas: los encabezados ya tienen
+    el nombre de su columna como texto)."""
+    for t in tables:
+        r0, c0, r1, c1 = t.range
+        x = Table(displayName=t.name, name=t.name, ref=_a1(r0, c0, r1, c1), headerRowCount=int(t.header))
+        if t.totals:
+            x.totalsRowCount = 1
+        elif not any(col.total or col.label for col in t.columns):
+            x.totalsRowShown = False  # como Excel: la fila de totales nunca se mostró
+        x.tableStyleInfo = TableStyleInfo(
+            name=t.style,
+            showFirstColumn=t.first_col,
+            showLastColumn=t.last_col,
+            showRowStripes=t.banded_rows,
+            showColumnStripes=t.banded_cols,
+        )
+        x.tableColumns = [_column_out(i + 1, col, t.name, refs, decimal, sheets) for i, col in enumerate(t.columns)]
+        if t.header and t.filter_button:  # los botones van en los encabezados; el filtro no incluye los totales
+            x.autoFilter = AutoFilter(ref=_a1(r0, c0, r1 - int(t.totals), c1))
+        ws.add_table(x)
+
+
+def _column_out(idx: int, col: tbl.Column, table: str, refs: FileRefs, decimal: str, sheets: dict[str, str]) -> Any:
+    x = TableColumn(id=idx, name=ILLEGAL_RE.sub("", col.name))
+    if col.total == "custom":
+        text = to_excel(rw.file_form(col.formula, decimal, table, refs.known), decimal, sheets) if col.formula else None
+        if text is not None:
+            x.totalsRowFunction = "custom"
+            x.totalsRowFormula = TableFormula(attr_text=ILLEGAL_RE.sub("", text))
+    elif col.total is not None:
+        x.totalsRowFunction = col.total
+    elif col.label:
+        x.totalsRowLabel = ILLEGAL_RE.sub("", col.label)
+    return x
+
+
+def _a1(r0: int, c0: int, r1: int, c1: int) -> str:
+    return f"{get_column_letter(c0 + 1)}{r0 + 1}:{get_column_letter(c1 + 1)}{r1 + 1}"
