@@ -31,7 +31,8 @@ import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { neededHeight, neededWidth } from './measure';
 import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, rectLabel, toList } from './model/a1';
 import {
-  filterApplyOp, filterColumnOp, filterCounts, filterOf, filteredOut, filterRect, filterToggleOp, isFiltering, type AutoFilter, type FilterValues,
+  filterApplyOp, filterColumnOp, filterCounts, filteredOut, filteredRowsOf, filterOf, filterRect, filterToggleOp, isFiltering, type AutoFilter,
+  type FilterValues,
 } from './model/filter';
 import { blankSpec, rulesIn as cfRulesIn, rulesOf as cfRulesOf, specOf as cfSpecOf, type CfRule, type CfSpec } from './model/condformat';
 import { autosumRange, setAllRefs, type FunctionInfo } from './model/formula';
@@ -39,7 +40,8 @@ import { formatValue } from './model/numfmt';
 import { findName, isValidName, nameTarget, quoteSheet, selectionRef, visibleNames } from './model/names';
 import { fullSetup, paginate, printRange, sizesOf } from './model/print';
 import {
-  DEFAULT_TABLE_STYLE, subtotalFormula, TOTAL_CHOICES, tableAt, tableRect, tablesOf, totalChoiceOf, totalsCellAt, type Table,
+  DEFAULT_TABLE_STYLE, filtersOf, hasFilterButtons, subtotalFormula, TOTAL_CHOICES, tableAt, tableFilterOf, tableRect, tablesOf, totalChoiceOf,
+  totalsCellAt, type Table,
 } from './model/tables';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
@@ -62,7 +64,8 @@ type DialogState =
   | { kind: 'functions'; family?: string }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
-  | { kind: 'filter'; sheet: string; col: number; name: string; values: FilterValues; anchor: { x: number; y: number } | null }
+  /** La ventana de una columna del filtro de la hoja (`table` null) o del de una tabla. */
+  | { kind: 'filter'; sheet: string; table: string | null; col: number; name: string; values: FilterValues; anchor: { x: number; y: number } | null }
   | ValidationEdit
   | { kind: 'validationConfirm'; text: string; okLabel: string; onOk: () => void }
   | { kind: 'validationAlert'; sheet: string; r: number; c: number; value: string; style: ErrorStyle; title: string | null; text: string | null }
@@ -88,10 +91,11 @@ type CreateTable = { kind: 'createTable'; sheet: string; mode: 'insert' | 'forma
 /** Cada opción de estilo de tabla y el comando de Diseño de tabla que la cambia. */
 const OPTION_COMMANDS: Record<TableOption, string> = {
   header: 'tableHeaderRow', totals: 'tableTotalRow', banded_rows: 'tableBandedRows', banded_cols: 'tableBandedCols', first_col: 'tableFirstCol', last_col: 'tableLastCol',
+  filter_button: 'tableFilterButton',
 };
-/** Las casillas de Diseño de tabla, marcadas según la tabla activa. */
+/** Las casillas de Diseño de tabla, marcadas según la tabla activa (el botón de filtro solo se ve con encabezados). */
 const tableChecks = (t: Table): Record<string, boolean> =>
-  Object.fromEntries(Object.entries(OPTION_COMMANDS).map(([option, id]) => [id, t[option as TableOption]]));
+  Object.fromEntries(Object.entries(OPTION_COMMANDS).map(([option, id]) => [id, option === 'filter_button' ? hasFilterButtons(t) : t[option as TableOption]]));
 type SortMode = 'asc' | 'desc' | 'dialog';
 type TabAction = 'rename' | 'duplicate' | 'delete' | 'hide' | 'left' | 'right' | 'show' | 'color';
 
@@ -155,7 +159,9 @@ function WorkbookPage({ id }: { id: string }) {
   const sheetId = sheet?.id ?? '';
   const rows = sheet?.row_count ?? 1;
   const cols = sheet?.col_count ?? 1;
-  const filter = filterOf(sheet);
+  // Los filtros de la hoja (el de Datos → Filtrar y el de cada tabla con botones) y las filas que ocultan entre todos.
+  const filters = useMemo(() => filtersOf(sheet), [sheet]);
+  const filtered = useMemo(() => filteredRowsOf(sheet), [sheet]);
   const selection = useMemo(() => {
     const raw = cur.sheet === sheetId ? cur.sel : saved[sheetId] ?? single({ r: 0, c: 0 });
     // La selección nunca queda fuera de la hoja (por ejemplo, después de eliminar filas).
@@ -280,9 +286,9 @@ function WorkbookPage({ id }: { id: string }) {
   const applyStyle = useCallback(
     (patch: StylePatch) => {
       if (!sheet || readOnly) return;
-      // Como Excel: con el filtro ocultando filas, el formato solo cambia lo que se ve.
-      const f = filterOf(sheet);
-      const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(f, x.r));
+      // Como Excel: con un filtro ocultando filas, el formato solo cambia lo que se ve.
+      const spans = filteredRowsOf(sheet);
+      const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
       void send([{ type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch, visible: true }], 'edit', cells && { sheet: sheet.id, cells });
     },
     [sheet, readOnly, rect, cellOf, send],
@@ -620,7 +626,7 @@ function WorkbookPage({ id }: { id: string }) {
     }
   };
 
-  // ---- filtro (Datos → Filtrar; como Excel, uno por hoja)
+  // ---- filtro (Datos → Filtrar; como Excel, uno por hoja y el de cada tabla con botones de filtro)
 
   /** Título de una columna del filtro (o «Columna B» si está vacío). */
   const filterName = (f: AutoFilter, col: number) => {
@@ -628,27 +634,32 @@ function WorkbookPage({ id }: { id: string }) {
     const text = cell?.v && wb ? formatValue(cell.v, cell.s?.nf, wb.settings) : cell?.i ?? '';
     return text.trim() || `${s.sortDialog.column} ${colLetters(col)}`;
   };
+  /** El filtro de la hoja (`table` null) o el de esa tabla, si todavía tiene botones. */
+  const filterBy = (table: string | null) => filters.find((x) => (x.table?.id ?? null) === table);
   /** Abre la ventana de filtro de una columna junto a su botón (antes trae sus valores del servidor). */
-  const openFilterMenu = async (col: number, box: DOMRect) => {
+  const openFilterMenu = async (table: string | null, col: number, box: DOMRect) => {
     if (!sheet || readOnly) return;
-    const f = filterOf(sheet);
-    if (!f) return;
+    const found = filterBy(table);
+    if (!found) return;
     if (editing) commit('none');
     const sh = sheet.id;
     try {
-      const values = await sheetsApi.filterValues(id, sh, col);
+      const values = await sheetsApi.filterValues(id, sh, col, table ?? undefined);
       const w = 360;
       // Debajo del título de la columna y alineada a su borde izquierdo (sin salirse de la pantalla).
       const anchor = { x: clamp(box.left, 16, Math.max(16, window.innerWidth - w - 16)), y: clamp(box.bottom + 2, 16, Math.max(16, window.innerHeight - 460)) };
-      setDialog({ kind: 'filter', sheet: sh, col, name: filterName(f, col), values, anchor });
+      setDialog({ kind: 'filter', sheet: sh, table, col, name: filterName(found.filter, col), values, anchor });
     } catch (e) {
       fail(e);
     }
   };
-  /** Filtrar (activar o quitar), Borrar (los criterios) y Volver a aplicar. */
+  /** Filtrar (activar o quitar), Borrar (los criterios) y Volver a aplicar. Como Excel, con la celda activa en una tabla
+   * son de la tabla: Filtrar pone o quita sus botones de filtro. */
   const filterCommand = (action: 'toggle' | 'clear' | 'reapply') => {
     if (!sheet || readOnly) return;
     const sh = sheet.id;
+    const table = tableAt(tablesOf(sheet), target.r, target.c);
+    if (table) return tableFilterCommand(sh, table, action);
     const f = filterOf(sheet);
     if (action !== 'toggle' && !f) return notify(s.filterMenu.noFilter);
     const op = action === 'toggle' ? filterToggleOp(sh, f ? null : rect) : filterApplyOp(sh, action === 'clear');
@@ -659,6 +670,18 @@ function WorkbookPage({ id }: { id: string }) {
       else notify(now ? interpolate(s.filterMenu.on, { ref: rectLabel(filterRect(now), rows, cols) }) : s.filterMenu.off);
     }, fail);
   };
+  const tableFilterCommand = (sh: string, table: Table, action: 'toggle' | 'clear' | 'reapply') => {
+    if (action === 'toggle') return setTableOption(sh, table, 'filter_button');
+    if (!hasFilterButtons(table)) return notify(interpolate(s.filterMenu.tableNoFilter, { name: table.name }));
+    wbs.sendChecked([filterApplyOp(sh, action === 'clear', table.id)]).then((res) => {
+      const now = res.sheets.find((x) => x.id === sh)?.tables?.find((x) => x.id === table.id);
+      const f = now && tableFilterOf(now);
+      if (action === 'clear') notify(s.filterMenu.cleared);
+      else notify(f ? interpolate(s.filterMenu.reapplied, filterCounts(f)) : interpolate(s.filterMenu.tableNoFilter, { name: table.name }));
+    }, fail);
+  };
+  /** Ordenar desde el botón de una columna: el rango del filtro sin la fila de títulos (en una tabla, sus filas de
+   * datos, sin la de totales). */
   const filterSort = async (sheetTo: string, f: AutoFilter, col: number, descending: boolean) => {
     const spec: SortSpec = {
       range: filterRect(f), header: true, orientation: 'rows', caseSensitive: false,
@@ -667,6 +690,10 @@ function WorkbookPage({ id }: { id: string }) {
     const res = await wbs.sendChecked([sortOp(sheetTo, spec)]);
     notify(sortedText(res, spec));
   };
+  /** «X de Y registros» en la barra de estado: el filtro de la celda activa si filtra; si no, el primero que filtra. */
+  const countedFilter = filters.find((x) => isFiltering(x.filter) && contains(x.table ? tableRect(x.table) : filterRect(x.filter), target.r, target.c))
+    ?? filters.find((x) => isFiltering(x.filter));
+  const dialogFilter = dialog?.kind === 'filter' && dialog.sheet === sheetId ? filterBy(dialog.table) : undefined;
 
   // ---- validación de datos (Datos → Validación de datos; como Excel, una regla por celda y el servidor revisa lo escrito)
 
@@ -903,11 +930,16 @@ function WorkbookPage({ id }: { id: string }) {
   const tableOption = (option: TableOption) => {
     const table = activeTable;
     if (!sheet || !table || readOnly) return;
-    const on = !table[option];
-    const label = (s.cmd as Record<string, string>)[OPTION_COMMANDS[option]] ?? option;
-    wbs.sendChecked([{ type: 'table_update', sheet: sheet.id, id: table.id, [option]: on }])
-      .then(() => notify(interpolate(tt.option, { option: label, state: on ? tt.on : tt.off, name: table.name })), fail);
+    setTableOption(sheet.id, table, option);
   };
+  function setTableOption(sh: string, table: Table, option: TableOption) {
+    // Como Excel, los botones de filtro van en la fila de encabezado: sin ella no hay botones que mostrar.
+    if (option === 'filter_button' && !table.header) return notify(interpolate(tt.filterNeedsHeader, { name: table.name }));
+    const on = option === 'filter_button' ? !hasFilterButtons(table) : !table[option];
+    const label = (s.cmd as Record<string, string>)[OPTION_COMMANDS[option]] ?? option;
+    wbs.sendChecked([{ type: 'table_update', sheet: sh, id: table.id, [option]: on }])
+      .then(() => notify(interpolate(tt.option, { option: label, state: on ? tt.on : tt.off, name: table.name })), fail);
+  }
   const resizeTable = async (sh: string, tableId: string, range: Rect) => {
     const res = await wbs.sendChecked([{ type: 'table_update', sheet: sh, id: tableId, range: toList(range) }]);
     const table = res.sheets.find((x) => x.id === sh)?.tables?.find((x) => x.id === tableId);
@@ -1156,12 +1188,12 @@ function WorkbookPage({ id }: { id: string }) {
     const m = loadedCells(sheetId);
     if (area(rect) <= m.size) {
       for (let r = rect.r0; r <= rect.r1; r++) {
-        if (filteredOut(filter, r)) continue;
+        if (filteredOut(filtered, r)) continue;
         for (let c = rect.c0; c <= rect.c1; c++) visit(m.get(key(r, c)));
       }
-    } else for (const cell of m.values()) if (contains(rect, cell.r, cell.c) && !filteredOut(filter, cell.r)) visit(cell);
+    } else for (const cell of m.values()) if (contains(rect, cell.r, cell.c) && !filteredOut(filtered, cell.r)) visit(cell);
     return { count, nums, sum, avg: nums ? sum / nums : 0, min: nums ? min : 0, max: nums ? max : 0 };
-  }, [sheetId, rect, version, isLoaded, loadedCells, filter]);
+  }, [sheetId, rect, version, isLoaded, loadedCells, filtered]);
 
   const labels = useMemo(
     () => ({
@@ -1264,11 +1296,11 @@ function WorkbookPage({ id }: { id: string }) {
           onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
           readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
           showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines}
-          filter={filter ? {
-            rect: filterRect(filter), active: new Set(Object.keys(filter.columns).map(Number)), filtering: isFiltering(filter), readOnly,
-            label: (c, on) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(filter, c) }),
-          } : null}
-          onFilterMenu={(c, box) => void openFilterMenu(c, box)}
+          filters={filters.map(({ table, filter: f }) => ({
+            key: table?.id ?? null, rect: filterRect(f), active: new Set(Object.keys(f.columns).map(Number)), filtering: isFiltering(f), readOnly,
+            label: (c: number, on: boolean) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(f, c) }),
+          }))}
+          onFilterMenu={(table, c, box) => void openFilterMenu(table, c, box)}
           validation={activeRule || totalsHere ? {
             // En la fila de totales de una tabla, la flecha abre las funciones de totales (como Excel).
             list: totalsHere
@@ -1281,7 +1313,7 @@ function WorkbookPage({ id }: { id: string }) {
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
-        filter={isFiltering(filter) && filter ? interpolate(s.filterMenu.records, filterCounts(filter)) : null} />
+        filter={countedFilter ? interpolate(s.filterMenu.records, filterCounts(countedFilter.filter)) : null} />
       {toast && (
         <div className="rc-sheet-toast" role="status">
           <span>{toast}</span>
@@ -1345,16 +1377,16 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'trace' && (
         <TraceDialog workbookId={id} sheetId={sheet.id} r={target.r} c={target.c} onGo={goToRange} onClose={closeDialog} />
       )}
-      {dialog?.kind === 'filter' && filter && dialog.sheet === sheet.id && (
-        <FilterMenu name={dialog.name} values={dialog.values} criteria={filter.columns[String(dialog.col)]} dmy={wb.settings.dmy} anchor={dialog.anchor}
+      {dialog?.kind === 'filter' && dialogFilter && (
+        <FilterMenu name={dialog.name} values={dialog.values} criteria={dialogFilter.filter.columns[String(dialog.col)]} dmy={wb.settings.dmy} anchor={dialog.anchor}
           describeError={errorText} onClose={closeDialog}
           apply={async (criteria) => {
-            await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, criteria)]);
+            await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, criteria, dialog.table ?? undefined)]);
           }}
           clear={async () => {
-            await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, null)]);
+            await wbs.sendChecked([filterColumnOp(dialog.sheet, dialog.col, null, dialog.table ?? undefined)]);
           }}
-          sort={(descending) => filterSort(dialog.sheet, filter, dialog.col, descending)} />
+          sort={(descending) => filterSort(dialog.sheet, dialogFilter.filter, dialog.col, descending)} />
       )}
       {dialog?.kind === 'shiftCells' && sheet && (
         <ShiftCellsDialog mode={dialog.mode} initial={dialog.initial} cells={rectLabel(dialog.rect, sheet.row_count, sheet.col_count)}

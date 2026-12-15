@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { TABLE_STYLE_DATA } from './tableStyleData';
+import type { SheetMeta } from './types';
 import {
-  absRange, dataRect, escapeColumn, parseTableRange, shownAxis, styleParts, subtotalFormula, TABLE_STYLE_GROUPS, tableAt, tableLook, themeColor, tint,
+  absRange, dataRect, escapeColumn, filtersOf, hasFilterButtons, parseTableRange, tableFilterOf, shownAxis, styleParts, subtotalFormula, TABLE_STYLE_GROUPS, tableAt, tableLook, themeColor, tint,
   totalChoiceOf, totalsCellAt, underTable, type Table,
 } from './tables';
 
@@ -117,6 +118,38 @@ describe('tableLook', () => {
     expect(tableAt([t], 2, 1)).toBe(t);
     expect(tableAt([t], 7, 1)).toBeUndefined();
     expect(dataRect(t)).toEqual({ r0: 3, c0: 1, r1: 5, c1: 3 });
+  });
+});
+
+describe('filtro de la tabla', () => {
+  const SHEET: SheetMeta = {
+    id: 's-1', name: 'Hoja 1', position: 0, color: null, hidden: false, row_count: 1000, col_count: 26, frozen_rows: 0, frozen_cols: 0,
+    col_widths: {}, row_heights: {}, hidden_rows: [], hidden_cols: [], merges: [],
+  };
+
+  it('va del encabezado a la última fila de datos (la de totales no se filtra), como Excel', () => {
+    const criteria = { kind: 'values' as const, items: ['a'], blanks: false };
+    const t = table({ range: [2, 1, 9, 3], totals: true, autofilter: { columns: { 2: criteria }, hidden: [[4, 5]] } });
+    expect(hasFilterButtons(t)).toBe(true);
+    expect(tableFilterOf(t)).toEqual({ range: [2, 1, 8, 3], columns: { 2: criteria }, hidden: [[4, 5]] });
+    // Sin `autofilter` (tablas de antes) filtra igual, sin criterios.
+    expect(tableFilterOf(table())).toEqual({ range: [0, 0, 3, 2], columns: {}, hidden: [] });
+    // Sin botón de filtro, o sin fila de encabezado (ahí van los botones), no hay filtro.
+    expect(tableFilterOf(table({ filter_button: false }))).toBeNull();
+    expect(hasFilterButtons(table({ header: false }))).toBe(false);
+    expect(tableFilterOf(table({ header: false }))).toBeNull();
+  });
+
+  it('lista los filtros de la hoja: primero el de Datos → Filtrar y después el de cada tabla con botones', () => {
+    const a = table({ id: 'a', range: [10, 0, 14, 2] });
+    const b = table({ id: 'b', range: [20, 0, 24, 2], filter_button: false });
+    const sheetFilter = { range: [0, 0, 5, 1] as [number, number, number, number], columns: {}, hidden: [] };
+    expect(filtersOf(undefined)).toEqual([]);
+    expect(filtersOf({ ...SHEET, tables: [a, b] }).map((f) => f.table?.id)).toEqual(['a']);
+    const all = filtersOf({ ...SHEET, auto_filter: sheetFilter, tables: [a, b] });
+    expect(all.map((f) => f.table?.id ?? null)).toEqual([null, 'a']);
+    expect(all[0]!.filter).toEqual(sheetFilter);
+    expect(all[1]!.filter.range).toEqual([10, 0, 14, 2]);
   });
 });
 

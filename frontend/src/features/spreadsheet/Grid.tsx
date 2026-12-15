@@ -22,6 +22,8 @@ export type Move = 'down' | 'up' | 'right' | 'left' | 'none';
 export type HeaderHit = { axis: 'row' | 'col'; index: number };
 
 export const selRect = (s: Selection): Rect => norm({ r0: s.anchor.r, c0: s.anchor.c, r1: s.focus.r, c1: s.focus.c });
+/** Un filtro dibujado en la cuadrícula: su rango (la primera fila son los títulos con botón) y qué columnas filtran. */
+export type GridFilter = { key: string | null; rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string };
 
 type Props = {
   sheet: SheetMeta;
@@ -54,10 +56,11 @@ type Props = {
   lang?: 'es' | 'en';
   /** Vista de saltos de página: el área que se imprime y dónde empieza cada página (los manuales, línea continua). */
   pageLines?: { area: Rect; rows: number[]; cols: number[]; manualRows: number[]; manualCols: number[] } | null;
-  /** Filtro de la hoja: un botón en cada título (abre la ventana de su columna; Alt+↓ desde el título) y los números de
-   * fila en color mientras filtra. Quien solo puede ver, ve cuáles columnas filtran pero no las cambia. */
-  filter?: { rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string } | null;
-  onFilterMenu?: (col: number, anchor: DOMRect) => void;
+  /** Los filtros de la hoja (el de Datos → Filtrar, `key` null, y el de cada tabla con botones, `key` su identificador):
+   * un botón en cada título (abre la ventana de su columna; Alt+↓ desde el título) y los números de fila en color
+   * mientras filtran. Quien solo puede ver, ve cuáles columnas filtran pero no las cambia. */
+  filters?: readonly GridFilter[];
+  onFilterMenu?: (key: string | null, col: number, anchor: DOMRect) => void;
   /** Validación de datos de la celda activa: la flecha de su lista desplegable (`list` es su nombre accesible; null, sin
    * flecha) y su mensaje de entrada. */
   validation?: { list: string | null; tip: { title: string | null; text: string | null } | null } | null;
@@ -221,8 +224,16 @@ export function Grid(p: Props) {
   /** Zona de la hoja: inmovilizada arriba/izquierda o la principal (cada celda tiene su id solo en la suya). */
   const regionOf = (r: number, c: number) => `${r < fr ? 't' : 'b'}${c < fc ? 'l' : 'r'}`;
 
-  const filterButton = (c: number): ReactNode => {
-    const f = p.filter!;
+  // La fila de títulos de cada filtro (para saber rápido si una celda lleva botón).
+  const filterHeads = useMemo(() => {
+    const out = new Map<number, GridFilter[]>();
+    for (const f of p.filters ?? []) out.set(f.rect.r0, [...(out.get(f.rect.r0) ?? []), f]);
+    return out;
+  }, [p.filters]);
+  /** El filtro cuyo título es la celda (o undefined). */
+  const filterHeadAt = (r: number, c: number): GridFilter | undefined => filterHeads.get(r)?.find((f) => c >= f.rect.c0 && c <= f.rect.c1);
+
+  const filterButton = (f: GridFilter, c: number): ReactNode => {
     const on = f.active.has(c);
     const Icon = on ? Funnel : ChevronDown;
     const label = f.label(c, on);
@@ -235,7 +246,7 @@ export function Grid(p: Props) {
         onClick={(e) => {
           e.stopPropagation();
           // La ventana se alinea con el título de la columna (la celda que tiene el botón), como Excel.
-          p.onFilterMenu?.(c, (e.currentTarget.parentElement ?? e.currentTarget).getBoundingClientRect());
+          p.onFilterMenu?.(f.key, c, (e.currentTarget.parentElement ?? e.currentTarget).getBoundingClientRect());
         }}>
         <Icon size={11} aria-hidden="true" />
       </button>
@@ -282,8 +293,8 @@ export function Grid(p: Props) {
     const bar = !asFormula ? mark?.bar : undefined;
     const isNumber = !asFormula && (cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i)));
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
-    const f = p.filter;
-    const filterHead = !!f && r === f.rect.r0 && c >= f.rect.c0 && c <= f.rect.c1;
+    const head = filterHeadAt(r, c);
+    const filterHead = !!head;
     // Girado, vertical o reducido hasta ajustar: no invade las celdas vecinas (en «Mostrar fórmulas» se ve normal).
     const layout = asFormula ? null : st;
     const turned = !!(layout?.rot || layout?.vt);
@@ -311,7 +322,7 @@ export function Grid(p: Props) {
           room: { w: width - (icon ? 20 * zoom : st?.ind ? (4 + st.ind * 12) * zoom : 4) - (filterHead ? 22 * zoom : 4) - 1, h: height - 4 },
           style: spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined,
         })}
-        {filterHead && filterButton(c)}
+        {head && filterButton(head, c)}
       </div>
     );
   }
@@ -535,12 +546,12 @@ export function Grid(p: Props) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (p.editing) return;
-    const f = p.filter;
-    if (e.altKey && e.key === 'ArrowDown' && f && !f.readOnly && active.r === f.rect.r0 && active.c >= f.rect.c0 && active.c <= f.rect.c1) {
+    const f = e.altKey && e.key === 'ArrowDown' ? filterHeadAt(active.r, active.c) : undefined;
+    if (f && !f.readOnly) {
       // Como Excel: Alt+↓ en un título abre la ventana de filtro de esa columna.
       e.preventDefault();
       const head = document.getElementById(`cell-${sheet.id}-${key(active.r, active.c)}`);
-      p.onFilterMenu?.(active.c, (head ?? bodyRef.current!).getBoundingClientRect());
+      p.onFilterMenu?.(f.key, active.c, (head ?? bodyRef.current!).getBoundingClientRect());
       return;
     }
     if (p.onKeyCommand(e)) {
@@ -680,15 +691,15 @@ export function Grid(p: Props) {
     }
     return out;
   };
-  // Mientras el filtro oculta filas, los números de las que se ven van en color (como en Excel).
-  const filtering = p.filter?.filtering ? p.filter.rect : null;
+  // Mientras un filtro oculta filas, los números de las que se ven en su rango van en color (como en Excel).
+  const filtering = (p.filters ?? []).filter((f) => f.filtering).map((f) => f.rect);
   const rowHeaders = (from: number, to: number, oy: number) => {
     const out: ReactNode[] = [];
     for (let r = from; r <= to; r++) {
       const h = rows.size(r);
       if (!h) continue;
       const on = r >= sel.r0 && r <= sel.r1;
-      const shown = !!filtering && r > filtering.r0 && r <= filtering.r1;
+      const shown = filtering.some((f) => r > f.r0 && r <= f.r1);
       out.push(
         <div key={r} className={`rc-head rc-head--row${on ? ' is-on' : ''}${shown ? ' is-filtered' : ''}`} style={{ top: rows.start(r) - oy, height: h, width: hw }}>
           {r + 1}

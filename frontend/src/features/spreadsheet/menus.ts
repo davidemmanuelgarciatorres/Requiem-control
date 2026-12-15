@@ -106,8 +106,8 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   tools: [...at(6, 'spelling'), ...at(11, 'notifications', 'protectSheet'), ...at(4, 'accessibility'), ...at(1, 'settings')],
   extensions: [...at(10, 'addins', 'runMacro', 'manageScripts')],
   help: [...at(1, 'helpLink', 'shortcuts'), ...at(2, 'functionList'), ...at(1, 'reportProblem')],
-  // Diseño de tabla (contextual): propiedades, herramientas, opciones de estilo (casillas) y estilos, como en Excel.
-  // El botón de filtro y la segmentación llegan con los filtros de tabla.
+  // Diseño de tabla (contextual): propiedades, herramientas, opciones de estilo (casillas, con el botón de filtro) y
+  // estilos, como en Excel. La segmentación llega con la capa de objetos de dibujo.
   tableDesign: [
     ...at(4, 'renameTable', 'resizeTable'), sep,
     ...at(4, 'summarizePivot'), ...at(5, 'removeDuplicates'), ...at(4, 'convertToRange', 'slicers'), sep,
@@ -121,7 +121,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter', 'validation', 'dropdown', 'circleInvalid', 'clearCircles',
   'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable',
   'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
-  'tableBandedCols', 'tableStyles',
+  'tableBandedCols', 'tableFilterButton', 'tableStyles',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

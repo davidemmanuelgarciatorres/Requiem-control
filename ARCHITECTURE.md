@@ -283,7 +283,7 @@ sigue a las celdas lo hace con una sola implementación. El subíndice y el supe
 girado y vertical como una sola propiedad, igual que el `textRotation` de Excel); cada lector y escritor de archivos
 las traduce, y en el navegador las dibujan `CellText.tsx` y `measure.ts`, que comparten la cuadrícula y la impresión
 (la caja del texto girado se mide con la fuente de la hoja y se alinea en la celda como en Excel). Las tablas con
-formato (en desarrollo: faltan los botones del filtro de cada tabla en la pantalla) se guardan por hoja en
+formato (en desarrollo: faltan las segmentaciones) se guardan por hoja en
 `workbook_sheets.tables` (`app/sheets/tables.py`: nombre, rango, encabezado, totales, estilo, columnas y su propio
 filtro, `autofilter`) y se cambian con operaciones de
 estructura (`table_add` / `table_update` / `table_delete`, inversa `table_restore`); insertar y eliminar filas,
@@ -307,7 +307,8 @@ las celdas del archivo, sin tocar lo guardado. En XLSX las tablas viajan como pa
 de una tabla usa el mismo motor que el de la hoja (`filtering.py`, con `filter_column` / `filter_apply` que llevan el
 identificador de la tabla e inversa `table_filter_restore`); todo lo que salta lo filtrado (SUBTOTALES, bandas,
 ordenar, borrar lo visible, imprimir) lee la unión de los tramos de la hoja y de cada tabla (`filtering.filtered_spans`,
-que lee el JSON de la hoja sin importar `tables.py`, así no hay ciclo de importación). El menú
+que lee el JSON de la hoja sin importar `tables.py`, así no hay ciclo de importación; en el navegador,
+`filteredRowsOf` hace lo mismo y `filtersOf` da a la cuadrícula los botones de todos los filtros). El menú
 «Diseño de tabla» es un menú contextual de la barra: aparece solo con la celda activa dentro de una tabla. Detalle, los
 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 

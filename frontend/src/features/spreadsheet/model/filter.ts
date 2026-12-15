@@ -1,9 +1,9 @@
 import type { Op, Rect, SheetMeta } from './types';
 
 /**
- * Filtro automático (Datos → Filtrar), como Excel: un filtro por hoja, con la fila de títulos (con su botón) y un
- * criterio por columna. El servidor decide qué filas se ocultan (backend/app/sheets/filtering.py); aquí están los
- * tipos, las operaciones y las ayudas de la ventana del filtro.
+ * Filtro automático (Datos → Filtrar), como Excel: uno por hoja y, aparte, el de cada tabla con botones de filtro, con
+ * la fila de títulos (con su botón) y un criterio por columna. El servidor decide qué filas se ocultan
+ * (backend/app/sheets/filtering.py); aquí están los tipos, las operaciones y las ayudas de la ventana del filtro.
  */
 
 export type RuleOp = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'begins' | 'not_begins' | 'ends' | 'not_ends' | 'contains' | 'not_contains';
@@ -23,6 +23,8 @@ export type FilterCriteria =
 
 /** El filtro de una hoja: rango (su primera fila son los títulos), criterios por columna y filas que oculta. */
 export type AutoFilter = { range: [number, number, number, number]; columns: Record<string, FilterCriteria>; hidden: [number, number][] };
+/** El filtro de una tabla (su rango es el de la tabla): criterios por columna (absoluta) y filas de datos que oculta. */
+export type TableFilterState = { columns: Record<string, FilterCriteria>; hidden: [number, number][] };
 
 export type FilterItem = { text: string; count: number };
 export type ValueKind = 'text' | 'number' | 'date';
@@ -63,10 +65,20 @@ export function mergeSpans(...lists: [number, number][][]): [number, number][] {
   return out;
 }
 
-/** Filas que no se ven: las ocultas a mano y las que oculta el filtro. */
-export function hiddenRowsOf(sheet: SheetMeta): [number, number][] {
+/** Filas que ocultan los filtros: el de la hoja y el de cada tabla (ordenadas y unidas), como `filtered_spans` del
+ * servidor. Es lo que saltan la suma de la barra de estado, dar formato y eliminar solo lo visible. */
+export function filteredRowsOf(sheet: SheetMeta | undefined): [number, number][] {
+  const lists: [number, number][][] = [];
   const f = filterOf(sheet);
-  return f && f.hidden.length ? mergeSpans(sheet.hidden_rows, f.hidden) : sheet.hidden_rows;
+  if (f?.hidden.length) lists.push(f.hidden);
+  for (const t of sheet?.tables ?? []) if (t.autofilter?.hidden.length) lists.push(t.autofilter.hidden);
+  return lists.length > 1 ? mergeSpans(...lists) : lists[0] ?? [];
+}
+
+/** Filas que no se ven: las ocultas a mano y las que ocultan los filtros. */
+export function hiddenRowsOf(sheet: SheetMeta): [number, number][] {
+  const filtered = filteredRowsOf(sheet);
+  return filtered.length ? mergeSpans(sheet.hidden_rows, filtered) : sheet.hidden_rows;
 }
 
 /** ¿`i` está en alguno de los tramos? (ordenados y sin encimarse: búsqueda binaria). */
@@ -83,8 +95,8 @@ export function inSpans(spans: [number, number][], i: number): boolean {
   return false;
 }
 
-/** ¿La fila está oculta por el filtro? (el servidor guarda sus tramos en orden). */
-export const filteredOut = (f: AutoFilter | null, r: number): boolean => !!f && inSpans(f.hidden, r);
+/** ¿La fila está oculta por un filtro? (`spans`: los de `filteredRowsOf`, en orden). */
+export const filteredOut = (spans: [number, number][], r: number): boolean => inSpans(spans, r);
 
 /** Registros (filas de datos) que se ven y que hay: «X de Y registros encontrados». */
 export function filterCounts(f: AutoFilter): { shown: number; total: number } {
@@ -93,12 +105,13 @@ export function filterCounts(f: AutoFilter): { shown: number; total: number } {
   return { shown: total - hidden, total };
 }
 
-/** Los tramos de filas de `r0`..`r1` que el filtro deja ver (para eliminar solo filas visibles, como Excel). */
-export function visibleBands(r0: number, r1: number, f: AutoFilter | null): [number, number][] {
-  if (!f || !f.hidden.length) return [[r0, r1]];
+/** Los tramos de filas de `r0`..`r1` que los filtros dejan ver (para eliminar solo filas visibles, como Excel).
+ * `spans`: las filas filtradas, ordenadas y sin encimarse (`filteredRowsOf`). */
+export function visibleBands(r0: number, r1: number, spans: [number, number][]): [number, number][] {
+  if (!spans.length) return [[r0, r1]];
   const out: [number, number][] = [];
   let start = r0;
-  for (const [a, b] of f.hidden) {
+  for (const [a, b] of spans) {
     if (b < start) continue;
     if (a > r1) break;
     if (a > start) out.push([start, a - 1]);
@@ -108,14 +121,17 @@ export function visibleBands(r0: number, r1: number, f: AutoFilter | null): [num
   return out;
 }
 
-/** ¿El rectángulo toca filas que oculta el filtro? */
-export const touchesFiltered = (rect: Rect, f: AutoFilter | null): boolean => !!f && f.hidden.some(([a, b]) => a <= rect.r1 && b >= rect.r0);
+/** ¿El rectángulo toca filas que oculta un filtro? */
+export const touchesFiltered = (rect: Rect, spans: [number, number][]): boolean => spans.some(([a, b]) => a <= rect.r1 && b >= rect.r0);
 
 // ---- operaciones
 
 export const filterToggleOp = (sheet: string, rect: Rect | null): Op => ({ type: 'filter', sheet, range: rect ? [rect.r0, rect.c0, rect.r1, rect.c1] : null });
-export const filterColumnOp = (sheet: string, col: number, criteria: FilterCriteria | null): Op => ({ type: 'filter_column', sheet, col, criteria });
-export const filterApplyOp = (sheet: string, clear = false): Op => ({ type: 'filter_apply', sheet, clear });
+/** El criterio de una columna (`table`: el identificador de la tabla; sin él, el filtro de la hoja). */
+export const filterColumnOp = (sheet: string, col: number, criteria: FilterCriteria | null, table?: string): Op =>
+  ({ type: 'filter_column', sheet, col, criteria, ...(table ? { table } : null) });
+/** Volver a aplicar (o, con `clear`, borrar todos los criterios) del filtro de la hoja o de una tabla. */
+export const filterApplyOp = (sheet: string, clear = false, table?: string): Op => ({ type: 'filter_apply', sheet, clear, ...(table ? { table } : null) });
 
 // ---- la ventana del filtro
 

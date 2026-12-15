@@ -807,6 +807,7 @@ export const es = {
       converted: "La tabla {name} ahora es un rango normal.",
       convertedPlain: "La tabla {name} ahora es un rango normal. Era demasiado grande para conservar su estilo como formato de las celdas.",
       option: "{option}: {state} en la tabla {name}.",
+      filterNeedsHeader: "Para filtrar, la tabla {name} necesita la fila de encabezado.",
       on: "activado",
       off: "desactivado",
       totalsButton: "Función de la fila de totales en {cell}",
@@ -954,6 +955,7 @@ export const es = {
       cleared: "Se borraron los criterios del filtro.",
       reapplied: "Se volvió a aplicar el filtro: {shown} de {total} registros.",
       noFilter: "La hoja no tiene filtro.",
+      tableNoFilter: "La tabla {name} no tiene botones de filtro.",
     },
     validation: {
       title: "Validación de datos",
@@ -1531,6 +1533,7 @@ export const es = {
       "sheet.table_resize": "Los encabezados deben quedarse en la misma fila y el rango nuevo debe incluir parte de la tabla.",
       "sheet.table_resize_totals": "Quita primero la fila de totales para cambiar el tamaño de la tabla.",
       "sheet.table_not_found": "La tabla ya no existe.",
+      "sheet.table_no_filter": "La tabla no tiene botones de filtro. Actívalos en Diseño de tabla → Botón de filtro.",
       "sheet.too_many_tables": "La hoja llegó al máximo de tablas.",
       "table.name_taken": "Ya hay una tabla o un nombre definido que se llama así.",
       "workbook.too_many": "Tu organización llegó al máximo de libros.",

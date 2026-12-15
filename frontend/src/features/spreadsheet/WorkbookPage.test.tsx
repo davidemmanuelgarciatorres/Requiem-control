@@ -524,6 +524,89 @@ describe('workbook page', () => {
     expect(screen.queryByRole('button', { name: /^Filtro de/ })).not.toBeInTheDocument();
   });
 
+  it('Filtro de una tabla: sus botones filtran solo la tabla, Borrar filtro y Ctrl+Mayús+L son de la tabla', async () => {
+    const ops: { kind: string; ops: unknown[] }[] = [];
+    const lists: string[] = [];
+    const text = (r: number, c: number, v: string) => ({ r, c, i: v, v: { t: 's' as const, v }, s: null });
+    const num = (r: number, c: number, v: number) => ({ r, c, i: String(v), v: { t: 'n' as const, v }, s: null });
+    const values = { kind: 'values' as const, items: ['Martillo', 'Pinza'], blanks: true };
+    const table = (over: Partial<NonNullable<SheetMeta['tables']>[number]> = {}) => ({
+      id: 't-1', name: 'Tabla1', range: [0, 0, 3, 1] as [number, number, number, number], header: true, totals: false, style: 'TableStyleMedium2',
+      banded_rows: true, banded_cols: false, first_col: false, last_col: false, filter_button: true,
+      columns: [{ name: 'Producto', total: null, label: null, formula: null }, { name: 'Precio', total: null, label: null, formula: null }],
+      autofilter: { columns: {}, hidden: [] as [number, number][] }, ...over,
+    });
+    // Lo que devuelve el servidor después de cada lote: el filtro va dentro de la tabla.
+    const states = [
+      table({ autofilter: { columns: { 0: values }, hidden: [[2, 2]] } }),
+      table(),
+      table({ filter_button: false }),
+      table(),
+    ];
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, { ...WB, sheets: [{ ...SHEET, tables: [table()] }] }),
+      [BLOCK]: json(200, {
+        revision: 0, used: [3, 1], truncated: false,
+        cells: [text(0, 0, 'Producto'), text(0, 1, 'Precio'), text(1, 0, 'Pinza'), num(1, 1, 12), text(2, 0, 'Clavos'), num(2, 1, 3), text(3, 0, 'Martillo'), num(3, 1, 25)],
+      }),
+      'GET /api/workbooks/wb-1/sheets/s-1/filter/values?col=0&table=t-1': () => {
+        lists.push('0');
+        const body = {
+          revision: 0, items: [{ text: 'Clavos', count: 1 }, { text: 'Martillo', count: 1 }, { text: 'Pinza', count: 1 }], blanks: 0, kind: 'text',
+          colors: { fill: [], font: [] }, truncated: false, rows: 3,
+        };
+        return { status: 200, body };
+      },
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        ops.push(body as { kind: string; ops: unknown[] });
+        const n = ops.length;
+        const res: OpsResult = {
+          revision: n, op_id: n, stale: false, new_sheet: null, refetch: [], names: [], cells: [],
+          sheets: [{ ...SHEET, tables: [states[n - 1]!] }], inverse: [{ type: 'table_filter_restore', sheet: 's-1', id: 't-1', autofilter: {} }],
+        };
+        return { status: 200, body: res };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    expect(await screen.findByText('Clavos')).toBeInTheDocument();
+    const grid = screen.getByRole('grid', { name: 'Cuadrícula de la hoja' });
+    const status = () => document.querySelector('.rc-sheet-status__filter');
+
+    // 1) La tabla ya trae botones en sus encabezados: por valores, sin «Clavos». La lista y el criterio son de la tabla.
+    expect(screen.getByRole('button', { name: 'Filtro de «Precio»' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Filtro de «Producto»' }));
+    const menu = await screen.findByRole('dialog', { name: 'Filtro de «Producto»' });
+    expect(lists).toEqual(['0']);
+    await user.click(within(menu).getByRole('checkbox', { name: /Clavos/ }));
+    await user.click(within(menu).getByRole('button', { name: 'Aceptar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(ops[0]!.ops).toEqual([{ type: 'filter_column', sheet: 's-1', col: 0, criteria: values, table: 't-1' }]);
+    await waitFor(() => expect(screen.queryByText('Clavos')).not.toBeInTheDocument());
+    expect(status()).toHaveTextContent('2 de 3 registros');
+    expect(screen.getByRole('button', { name: 'Filtro de «Producto» (filtrando)' })).toBeInTheDocument();
+
+    // 2) Con la celda activa en la tabla, Datos → Borrar filtro borra los criterios de la tabla.
+    await user.click(screen.getByRole('button', { name: 'Datos' }));
+    await user.click(within(screen.getByRole('menu', { name: 'Datos' })).getByRole('menuitem', { name: 'Borrar filtro' }));
+    expect(await screen.findByText('Se borraron los criterios del filtro.')).toBeInTheDocument();
+    expect(ops[1]!.ops).toEqual([{ type: 'filter_apply', sheet: 's-1', clear: true, table: 't-1' }]);
+    expect(await screen.findByText('Clavos')).toBeInTheDocument();
+    expect(status()).toBeNull();
+
+    // 3) Ctrl+Mayús+L dentro de la tabla quita sus botones (Diseño de tabla → Botón de filtro) y los vuelve a poner.
+    grid.focus();
+    await user.keyboard('{Control>}{Shift>}L{/Shift}{/Control}');
+    expect(await screen.findByText('Botón de filtro: desactivado en la tabla Tabla1.')).toBeInTheDocument();
+    expect(ops[2]!.ops).toEqual([{ type: 'table_update', sheet: 's-1', id: 't-1', filter_button: false }]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Filtro de/ })).not.toBeInTheDocument());
+    grid.focus();
+    await user.keyboard('{Control>}{Shift>}L{/Shift}{/Control}');
+    expect(await screen.findByText('Botón de filtro: activado en la tabla Tabla1.')).toBeInTheDocument();
+    expect(ops[3]!.ops).toEqual([{ type: 'table_update', sheet: 's-1', id: 't-1', filter_button: true }]);
+    expect(await screen.findByRole('button', { name: 'Filtro de «Producto»' })).toBeInTheDocument();
+  });
+
   it('viewers can read but not edit', async () => {
     mockSignedIn(
       { 'GET /api/workbooks/wb-1': json(200, WB), [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }) },

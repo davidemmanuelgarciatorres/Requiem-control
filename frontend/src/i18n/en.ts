@@ -820,6 +820,7 @@ export const en: Dictionary = {
       converted: "Table {name} is now a normal range.",
       convertedPlain: "Table {name} is now a normal range. It was too large to keep its style as cell formatting.",
       option: "{option}: {state} for table {name}.",
+      filterNeedsHeader: "To filter, table {name} needs its header row.",
       on: "on",
       off: "off",
       totalsButton: "Total row function in {cell}",
@@ -953,6 +954,7 @@ export const en: Dictionary = {
       cleared: "The filter criteria were cleared.",
       reapplied: "The filter was reapplied: {shown} of {total} records.",
       noFilter: "The sheet has no filter.",
+      tableNoFilter: "Table {name} has no filter buttons.",
     },
     validation: {
       title: "Data validation",
@@ -1530,6 +1532,7 @@ export const en: Dictionary = {
       "sheet.table_resize": "The headers must stay in the same row and the new range must include part of the table.",
       "sheet.table_resize_totals": "Turn off the total row first to resize the table.",
       "sheet.table_not_found": "The table no longer exists.",
+      "sheet.table_no_filter": "The table has no filter buttons. Turn them on in Table Design → Filter Button.",
       "sheet.too_many_tables": "The sheet reached the maximum number of tables.",
       "table.name_taken": "There is already a table or a defined name with that name.",
       "workbook.too_many": "Your organization reached the maximum number of workbooks.",

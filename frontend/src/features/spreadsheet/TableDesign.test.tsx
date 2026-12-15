@@ -6,7 +6,7 @@ import { ResizeTableDialog } from './TableDialogs';
 
 describe('Diseño de tabla (menú contextual)', () => {
   const open = (contextual: 'tableDesign'[], checked: Record<string, boolean> = {}) => {
-    const handlers = { renameTable: vi.fn(), tableTotalRow: vi.fn(), convertToRange: vi.fn() };
+    const handlers = { renameTable: vi.fn(), tableTotalRow: vi.fn(), tableFilterButton: vi.fn(), convertToRange: vi.fn() };
     render(
       <PreferencesProvider initialLang="es">
         <MenuBar handlers={handlers} readOnly={false} contextual={contextual} checked={checked} />
@@ -22,7 +22,7 @@ describe('Diseño de tabla (menú contextual)', () => {
   });
 
   it('shows the style options as check boxes and the pending tools as «Próximamente»', () => {
-    const handlers = open(['tableDesign'], { tableHeaderRow: true, tableTotalRow: false, tableBandedRows: true });
+    const handlers = open(['tableDesign'], { tableHeaderRow: true, tableTotalRow: false, tableBandedRows: true, tableFilterButton: true });
     const bar = screen.getByRole('navigation', { name: 'Menús' });
     const buttons = within(bar).getAllByRole('button');
     expect(buttons.at(-1)).toHaveAccessibleName('Diseño de tabla');
@@ -31,12 +31,13 @@ describe('Diseño de tabla (menú contextual)', () => {
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de encabezado' })).toHaveAttribute('aria-checked', 'true');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' })).toHaveAttribute('aria-checked', 'false');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Filas con bandas' })).toHaveAttribute('aria-checked', 'true');
-    // Sin filtros de tabla todavía: el botón de filtro y la segmentación no aparentan funcionar.
-    expect(within(menu).getByRole('menuitem', { name: /Botón de filtro/ })).toBeDisabled();
+    expect(within(menu).getByRole('menuitemcheckbox', { name: 'Botón de filtro' })).toHaveAttribute('aria-checked', 'true');
+    // La segmentación y la tabla dinámica todavía no están: no aparentan funcionar.
     expect(within(menu).getByRole('menuitem', { name: /Segmentaciones/ })).toBeDisabled();
     expect(within(menu).getByRole('menuitem', { name: /Resumir con tabla dinámica/ })).toBeDisabled();
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' }));
     expect(handlers.tableTotalRow).toHaveBeenCalledTimes(1);
+    expect(handlers.tableFilterButton).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu', { name: 'Diseño de tabla' })).toBeNull();
   });
 

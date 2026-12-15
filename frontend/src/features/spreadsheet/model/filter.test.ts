@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkedFrom, conditionChoices, conditionCriteria, conditionFrom, emptyCondition, filterApplyOp, filterColumnOp, filterCounts, filteredOut,
-  filterOf, filterToggleOp, fromDateInput, hiddenRowsOf, inSpans, isFiltering, isPeriod, mergeSpans, toDateInput, touchesFiltered, valuesCriteria,
+  filteredRowsOf, filterOf, filterToggleOp, fromDateInput, hiddenRowsOf, inSpans, isFiltering, isPeriod, mergeSpans, toDateInput, touchesFiltered, valuesCriteria,
   visibleBands, type AutoFilter, type ConditionForm, type FilterCriteria,
 } from './filter';
 import type { SheetMeta } from './types';
@@ -34,14 +34,31 @@ describe('filtro: el estado que manda el servidor', () => {
     expect(hiddenRowsOf({ ...SHEET, hidden_rows: [[5, 6]], auto_filter: FILTER })).toEqual([[3, 6], [8, 8]]);
   });
 
+  it('suma las filas que oculta el filtro de cada tabla a las del filtro de la hoja', () => {
+    const table = (id: string, hidden: [number, number][]) => ({
+      id, name: id, range: [20, 0, 30, 2] as [number, number, number, number], header: true, totals: false, style: null, banded_rows: true,
+      banded_cols: false, first_col: false, last_col: false, filter_button: true, columns: [], autofilter: { columns: {}, hidden },
+    });
+    expect(filteredRowsOf(undefined)).toEqual([]);
+    expect(filteredRowsOf(SHEET)).toEqual([]);
+    expect(filteredRowsOf({ ...SHEET, auto_filter: FILTER })).toEqual([[3, 4], [8, 8]]);
+    const both = { ...SHEET, hidden_rows: [[0, 0]] as [number, number][], auto_filter: FILTER, tables: [table('a', [[22, 23]]), table('b', [[5, 7], [25, 25]])] };
+    expect(filteredRowsOf(both)).toEqual([[3, 8], [22, 23], [25, 25]]);
+    // Las ocultas a mano no son del filtro, pero tampoco se ven.
+    expect(hiddenRowsOf(both)).toEqual([[0, 0], [3, 8], [22, 23], [25, 25]]);
+    // Una tabla de antes del filtro de tablas no trae `autofilter`.
+    const old = { ...table('c', []), autofilter: undefined };
+    expect(filteredRowsOf({ ...SHEET, tables: [old] })).toEqual([]);
+  });
+
   it('busca filas en los tramos ocultos', () => {
     const spans: [number, number][] = [[1, 2], [5, 5], [9, 20], [40, 41]];
     const hits = Array.from({ length: 45 }, (_, i) => i).filter((i) => inSpans(spans, i));
     expect(hits).toEqual([1, 2, 5, ...Array.from({ length: 12 }, (_, i) => 9 + i), 40, 41]);
     expect(inSpans([], 3)).toBe(false);
-    expect(filteredOut(FILTER, 4)).toBe(true);
-    expect(filteredOut(FILTER, 5)).toBe(false);
-    expect(filteredOut(null, 4)).toBe(false);
+    expect(filteredOut(FILTER.hidden, 4)).toBe(true);
+    expect(filteredOut(FILTER.hidden, 5)).toBe(false);
+    expect(filteredOut([], 4)).toBe(false);
   });
 
   it('cuenta los registros que se ven (sin la fila de títulos)', () => {
@@ -50,12 +67,12 @@ describe('filtro: el estado que manda el servidor', () => {
   });
 
   it('parte una selección en los tramos que se ven', () => {
-    expect(visibleBands(1, 10, FILTER)).toEqual([[1, 2], [5, 7], [9, 10]]);
-    expect(visibleBands(3, 4, FILTER)).toEqual([]);
-    expect(visibleBands(4, 6, FILTER)).toEqual([[5, 6]]);
-    expect(visibleBands(1, 10, null)).toEqual([[1, 10]]);
-    expect(touchesFiltered({ r0: 4, c0: 0, r1: 4, c1: 0 }, FILTER)).toBe(true);
-    expect(touchesFiltered({ r0: 5, c0: 0, r1: 7, c1: 9 }, FILTER)).toBe(false);
+    expect(visibleBands(1, 10, FILTER.hidden)).toEqual([[1, 2], [5, 7], [9, 10]]);
+    expect(visibleBands(3, 4, FILTER.hidden)).toEqual([]);
+    expect(visibleBands(4, 6, FILTER.hidden)).toEqual([[5, 6]]);
+    expect(visibleBands(1, 10, [])).toEqual([[1, 10]]);
+    expect(touchesFiltered({ r0: 4, c0: 0, r1: 4, c1: 0 }, FILTER.hidden)).toBe(true);
+    expect(touchesFiltered({ r0: 5, c0: 0, r1: 7, c1: 9 }, FILTER.hidden)).toBe(false);
   });
 
   it('arma las operaciones del filtro', () => {
@@ -65,6 +82,9 @@ describe('filtro: el estado que manda el servidor', () => {
     expect(filterColumnOp('s-1', 2, null)).toEqual({ type: 'filter_column', sheet: 's-1', col: 2, criteria: null });
     expect(filterApplyOp('s-1')).toEqual({ type: 'filter_apply', sheet: 's-1', clear: false });
     expect(filterApplyOp('s-1', true)).toEqual({ type: 'filter_apply', sheet: 's-1', clear: true });
+    // El filtro de una tabla lleva su identificador.
+    expect(filterColumnOp('s-1', 2, null, 't-1')).toEqual({ type: 'filter_column', sheet: 's-1', col: 2, criteria: null, table: 't-1' });
+    expect(filterApplyOp('s-1', false, 't-1')).toEqual({ type: 'filter_apply', sheet: 's-1', clear: false, table: 't-1' });
   });
 });
 

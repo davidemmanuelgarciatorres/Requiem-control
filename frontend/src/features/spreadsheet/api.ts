@@ -36,7 +36,9 @@ export const sheetsApi = {
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>
     api<SortRegion>(`${base}/${id}/sheets/${sheet}/region?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}&expand=${expand}`),
   /** La lista del botón de una columna del filtro (valores, vacías, tipo de dato y colores). */
-  filterValues: (id: string, sheet: string, col: number) => api<FilterValues>(`${base}/${id}/sheets/${sheet}/filter/values?col=${col}`),
+  /** La lista «Por valores» de una columna del filtro de la hoja o, con `table`, del filtro de esa tabla. */
+  filterValues: (id: string, sheet: string, col: number, table?: string) =>
+    api<FilterValues>(`${base}/${id}/sheets/${sheet}/filter/values?col=${col}${table ? `&table=${encodeURIComponent(table)}` : ''}`),
   /** Validación de datos: la regla de una celda, con sus fórmulas escritas desde esa celda (como las muestra el diálogo). */
   validationRule: (id: string, sheet: string, r: number, c: number) =>
     api<{ revision: number; rule: ValidationRule | null }>(`${base}/${id}/sheets/${sheet}/validation?r=${r}&c=${c}`),

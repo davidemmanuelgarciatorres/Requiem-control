@@ -1,6 +1,6 @@
 import { interpolate } from '../../lib/format';
 import { a1, rectLabel, toList } from './model/a1';
-import { filterOf, visibleBands } from './model/filter';
+import { filteredRowsOf, visibleBands } from './model/filter';
 import { changeDecimals } from './model/numfmt';
 import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
@@ -74,7 +74,7 @@ const MAX_BANDS = 150;
 
 export type ShiftMode = 'insert' | 'delete';
 /** Las casillas de «Opciones de estilo de tabla» que ya funcionan (el botón de filtro llega con los filtros de tabla). */
-export type TableOption = 'header' | 'totals' | 'banded_rows' | 'banded_cols' | 'first_col' | 'last_col';
+export type TableOption = 'header' | 'totals' | 'banded_rows' | 'banded_cols' | 'first_col' | 'last_col' | 'filter_button';
 /** Lo que se elige en «Insertar celdas» o «Eliminar celdas»: hacia dónde se desplazan las demás, o filas o columnas
  * completas. */
 export type ShiftChoice = 'down' | 'right' | 'up' | 'left' | 'row' | 'col';
@@ -91,10 +91,10 @@ export function wholeLines(sheet: SheetMeta, rect: Rect): 'row' | 'col' | null {
   return null;
 }
 
-/** Eliminar filas: como Excel, con el filtro ocultando filas solo se eliminan las que se ven (de abajo hacia arriba).
- * null: son demasiados tramos para un solo cambio. */
+/** Eliminar filas: como Excel, con un filtro (el de la hoja o el de una tabla) ocultando filas solo se eliminan las
+ * que se ven (de abajo hacia arriba). null: son demasiados tramos para un solo cambio. */
 function deleteRowsOps(sheet: SheetMeta, rect: Rect): Op[] | null {
-  const bands = visibleBands(rect.r0, rect.r1, filterOf(sheet)).reverse();
+  const bands = visibleBands(rect.r0, rect.r1, filteredRowsOf(sheet)).reverse();
   if (bands.length > MAX_BANDS) return null;
   return bands.map(([a, b]) => ({ type: 'delete_rows', sheet: sheet.id, at: a, count: b - a + 1 }));
 }
@@ -279,6 +279,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     tableBandedCols: () => ctx.tableOption('banded_cols'),
     tableFirstCol: () => ctx.tableOption('first_col'),
     tableLastCol: () => ctx.tableOption('last_col'),
+    tableFilterButton: () => ctx.tableOption('filter_button'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),

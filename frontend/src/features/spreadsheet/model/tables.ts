@@ -1,6 +1,6 @@
 import { colLetters, parseRange } from './a1';
 import { contrast } from './color';
-import { mergeSpans } from './filter';
+import { filterOf, mergeSpans, type AutoFilter, type TableFilterState } from './filter';
 import { TABLE_STYLE_DATA } from './tableStyleData';
 import type { BorderSide, CellStyle, Rect, SheetMeta } from './types';
 
@@ -29,6 +29,8 @@ export type Table = {
   last_col: boolean;
   filter_button: boolean;
   columns: TableColumn[];
+  /** Su propio filtro (criterios y filas que oculta); solo filtra con encabezados y botón de filtro. */
+  autofilter?: TableFilterState;
 };
 
 /** Partes de un estilo, en el orden en que se aplican (cada una cambia lo que puso la anterior). */
@@ -67,6 +69,31 @@ export const tableRect = (t: Table): Rect => ({ r0: t.range[0], c0: t.range[1], 
 /** Las filas de datos (sin encabezados ni totales). */
 export function dataRect(t: Table): Rect {
   return { r0: t.range[0] + (t.header ? 1 : 0), c0: t.range[1], r1: t.range[2] - (t.totals ? 1 : 0), c1: t.range[3] };
+}
+
+/** ¿La tabla muestra los botones de filtro? (como Excel, solo con la fila de encabezado). */
+export const hasFilterButtons = (t: Table): boolean => t.header && t.filter_button;
+
+/** El filtro de la tabla visto como el de la hoja: del encabezado a la última fila de datos (la fila de totales no se
+ * filtra), con sus criterios y las filas que oculta. null si la tabla no muestra botones de filtro. */
+export function tableFilterOf(t: Table): AutoFilter | null {
+  if (!hasFilterButtons(t)) return null;
+  return { range: [t.range[0], t.range[1], dataRect(t).r1, t.range[3]], columns: t.autofilter?.columns ?? {}, hidden: t.autofilter?.hidden ?? [] };
+}
+
+/** Un filtro que se ve en la hoja: el de Datos → Filtrar (`table` null) o el de una tabla con botones. */
+export type SheetFilter = { table: Table | null; filter: AutoFilter };
+
+/** Los filtros de la hoja: primero el de la hoja y después el de cada tabla con botones. */
+export function filtersOf(sheet: SheetMeta | undefined): SheetFilter[] {
+  const out: SheetFilter[] = [];
+  const f = filterOf(sheet);
+  if (f) out.push({ table: null, filter: f });
+  for (const t of tablesOf(sheet)) {
+    const tf = tableFilterOf(t);
+    if (tf) out.push({ table: t, filter: tf });
+  }
+  return out;
 }
 
 /** El rango con referencias fijas, como lo muestra Excel en «Crear tabla»: «$A$1:$C$7». */

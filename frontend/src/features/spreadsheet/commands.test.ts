@@ -94,11 +94,10 @@ describe('spreadsheet commands', () => {
     const h = availableHandlers(ctx);
     for (const id of ['renameTable', 'resizeTable', 'convertToRange', 'tableStyles']) h[id]!();
     expect((ctx.tables as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['rename', 'resize', 'convert', 'format']);
-    for (const id of ['tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol', 'tableBandedCols']) h[id]!();
+    for (const id of ['tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol', 'tableBandedCols', 'tableFilterButton']) h[id]!();
     expect((ctx.tableOption as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]))
-      .toEqual(['header', 'totals', 'banded_rows', 'first_col', 'last_col', 'banded_cols']);
-    // El botón de filtro y la segmentación de la tabla todavía no están: se ven como «Próximamente», sin comando.
-    expect(h.tableFilterButton).toBeUndefined();
+      .toEqual(['header', 'totals', 'banded_rows', 'first_col', 'last_col', 'banded_cols', 'filter_button']);
+    // La segmentación de la tabla todavía no está: se ve como «Próximamente», sin comando.
     expect(h.slicers).toBeUndefined();
     expect(h.summarizePivot).toBeUndefined();
   });
