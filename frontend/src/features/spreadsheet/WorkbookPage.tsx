@@ -31,7 +31,8 @@ import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { neededHeight, neededWidth } from './measure';
 import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, rectLabel, toList } from './model/a1';
 import {
-  filterApplyOp, filterColumnOp, filterCounts, filteredOut, filteredRowsOf, filterOf, filterRect, filterToggleOp, isFiltering, type AutoFilter,
+  advancedFilterOp, filterApplyOp, filterColumnOp, filterCounts, filteredOut, filteredRowsOf, filterOf, filterRect, filterToggleOp, isFiltering,
+  sheetRangeText, type AdvancedRequest, type AutoFilter,
   type FilterValues,
 } from './model/filter';
 import { blankSpec, rulesIn as cfRulesIn, rulesOf as cfRulesOf, specOf as cfSpecOf, type CfRule, type CfSpec } from './model/condformat';
@@ -45,6 +46,7 @@ import {
 } from './model/tables';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
+import AdvancedFilterDialog from './AdvancedFilterDialog';
 import type { Cell, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import {
   BLANK_RULE, covers, firstCellIn, hasList, inputTip, ruleAt, ruleRects, rulesIn, rulesOf, specOf, type ErrorStyle, type ListChoice, type RuleSpec,
@@ -66,6 +68,8 @@ type DialogState =
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
   /** La ventana de una columna del filtro de la hoja (`table` null) o del de una tabla. */
   | { kind: 'filter'; sheet: string; table: string | null; col: number; name: string; values: FilterValues; anchor: { x: number; y: number } | null }
+  /** Datos → Filtro avanzado, con lo que se escribe al abrirlo (la lista y los criterios). */
+  | { kind: 'advanced'; sheet: string; list: string; criteria: string; unique: boolean }
   | ValidationEdit
   | { kind: 'validationConfirm'; text: string; okLabel: string; onOk: () => void }
   | { kind: 'validationAlert'; sheet: string; r: number; c: number; value: string; style: ErrorStyle; title: string | null; text: string | null }
@@ -662,10 +666,11 @@ function WorkbookPage({ id }: { id: string }) {
     if (table) return tableFilterCommand(sh, table, action);
     const f = filterOf(sheet);
     if (action !== 'toggle' && !f) return notify(s.filterMenu.noFilter);
-    const op = action === 'toggle' ? filterToggleOp(sh, f ? null : rect) : filterApplyOp(sh, action === 'clear');
+    // Con un filtro avanzado, Filtrar pone el automático (con botones) en su lugar; Borrar lo quita (como Excel).
+    const op = action === 'toggle' ? filterToggleOp(sh, f && !f.advanced ? null : rect) : filterApplyOp(sh, action === 'clear');
     wbs.sendChecked([op]).then((res) => {
       const now = filterOf(res.sheets.find((x) => x.id === sh));
-      if (action === 'clear') notify(s.filterMenu.cleared);
+      if (action === 'clear') notify(f?.advanced ? s.filterMenu.advancedCleared : s.filterMenu.cleared);
       else if (action === 'reapply') notify(now ? interpolate(s.filterMenu.reapplied, filterCounts(now)) : s.filterMenu.noFilter);
       else notify(now ? interpolate(s.filterMenu.on, { ref: rectLabel(filterRect(now), rows, cols) }) : s.filterMenu.off);
     }, fail);
@@ -689,6 +694,38 @@ function WorkbookPage({ id }: { id: string }) {
     };
     const res = await wbs.sendChecked([sortOp(sheetTo, spec)]);
     notify(sortedText(res, spec));
+  };
+  /** Datos → Filtro avanzado: la lista es el filtro avanzado que ya hay o la región de datos de la celda activa (o la
+   * selección), y los criterios, los que ya tenía. */
+  const openAdvanced = async () => {
+    if (!sheet || readOnly) return;
+    if (editing) commit('none');
+    const sh = sheet.id;
+    const f = filterOf(sheet);
+    const spec = f?.advanced;
+    try {
+      let list = f && spec ? filterRect(f) : rect;
+      if (!spec) {
+        const one = rect.r0 === rect.r1 && rect.c0 === rect.c1;
+        const whole = (rect.r0 === 0 && rect.r1 >= rows - 1) || (rect.c0 === 0 && rect.c1 >= cols - 1);
+        const region = one || whole ? await sheetsApi.region(id, sh, rect, one) : null;
+        if (region && !region.empty) list = rectOf(region.range);
+      }
+      const criteria = spec?.criteria ? sheetRangeText({ sheet: spec.criteria_sheet ?? sh, rect: rectOf(spec.criteria) }, sheets, sh) : '';
+      setDialog({ kind: 'advanced', sheet: sh, list: sheetRangeText({ sheet: sh, rect: list }, sheets, sh), criteria, unique: !!spec?.unique });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const saveAdvanced = async (q: AdvancedRequest) => {
+    const res = await wbs.sendChecked([advancedFilterOp(q)]);
+    const info = res.info?.advanced;
+    if (!info) return;
+    if (q.action === 'copy' && info.range) {
+      const out = rectOf(info.range);
+      setSelection({ active: { r: out.r0, c: out.c0 }, anchor: { r: out.r0, c: out.c0 }, focus: { r: out.r1, c: out.c1 } });
+      notify(interpolate(s.advanced.copied, { shown: info.shown, total: info.total, ref: rectLabel(out, rows, cols) }));
+    } else notify(interpolate(s.advanced.filtered, { shown: info.shown, total: info.total }));
   };
   /** «X de Y registros» en la barra de estado: el filtro de la celda activa si filtra; si no, el primero que filtra. */
   const countedFilter = filters.find((x) => isFiltering(x.filter) && contains(x.table ? tableRect(x.table) : filterRect(x.filter), target.r, target.c))
@@ -1023,6 +1060,7 @@ function WorkbookPage({ id }: { id: string }) {
     findReplace: openFind,
     sort: (mode) => void sort(mode),
     filter: filterCommand,
+    advancedFilter: () => void openAdvanced(),
     validation: validationCommand,
     condFormat: () => setDialog({ kind: 'cfMenu' }),
     tables: tableCommand,
@@ -1298,6 +1336,7 @@ function WorkbookPage({ id }: { id: string }) {
           showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines}
           filters={filters.map(({ table, filter: f }) => ({
             key: table?.id ?? null, rect: filterRect(f), active: new Set(Object.keys(f.columns).map(Number)), filtering: isFiltering(f), readOnly,
+            buttons: !f.advanced,
             label: (c: number, on: boolean) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(f, c) }),
           }))}
           onFilterMenu={(table, c, box) => void openFilterMenu(table, c, box)}
@@ -1468,6 +1507,9 @@ function WorkbookPage({ id }: { id: string }) {
           onEdit={(rule) => setDialog({ kind: 'cfRule', mode: 'edit', id: rule.id, initial: cfSpecOf(rule), back: true, sheet: sheet.id, ranges: [], at: target })} />
       )}
       {dialog?.kind === 'tableStyles' && <TableStyleGallery table={activeTable ?? null} onPick={pickTableStyle} onClose={closeDialog} />}
+      {dialog?.kind === 'advanced' && dialog.sheet === sheet.id && (
+        <AdvancedFilterDialog sheets={sheets} current={sheet.id} initial={dialog} describeError={errorText} onClose={closeDialog} save={saveAdvanced} />
+      )}
       {dialog?.kind === 'createTable' && dialog.sheet === sheet.id && (
         <CreateTableDialog title={dialog.mode === 'insert' ? tt.createTitle : tt.formatTitle} range={dialog.range} header={dialog.header}
           sheetName={sheet.name} rows={rows} cols={cols} describeError={errorText} onClose={closeDialog}

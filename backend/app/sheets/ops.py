@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
+from app.sheets import advanced_filter as af
 from app.sheets import condformat, display, filtering, page, ranged, search, sorting, table_looks, validation, values
 from app.sheets import tables as tbl
 from app.sheets.calc import lexer as fx
@@ -62,7 +63,7 @@ STRUCTURAL = {
     "table_restore",
 }
 TABLE_OPS = {"table_add", "table_update", "table_delete", "table_restore"}
-FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore", "table_filter_restore"}
+FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore", "table_filter_restore", "advanced_filter"}
 VALIDATION_OPS = {"validation", "validation_restore"}
 CONDFORMAT_OPS = {"cf_add", "cf_edit", "cf_delete", "cf_move", "cf_clear", "cf_restore"}
 
@@ -436,6 +437,37 @@ class FilterRestore(_SheetOp):
     state: filtering.FilterState | None = None
 
 
+class AdvancedFilter(_SheetOp):
+    """Datos → Avanzadas (como Excel): la lista `range` (su primera fila son los títulos; una sola celda = el bloque de
+    datos que la rodea) filtrada con el rango de criterios `criteria` (en `criteria_sheet`, o en esta hoja; sin él
+    solo cuenta «Solo registros únicos»).
+
+    - `filter`: oculta en el lugar las filas que no cumplen; queda como el filtro de la hoja (sin botones) y «Volver
+      a aplicar» lo recalcula con los criterios de ese momento.
+    - `copy`: copia las filas que cumplen a `copy_to`, en esta hoja (valores y formato; la lista puede estar en
+      `list_sheet`, como en Excel, que copia a la hoja activa). Si la primera fila de `copy_to` tiene títulos, solo se
+      copian esas columnas, en ese orden; si está vacía, todas, con sus títulos. Si `copy_to` es de varias filas, el
+      resultado tiene que caber en ellas. Si copiar reemplazaría celdas con datos, hace falta `overwrite`."""
+
+    type: Literal["advanced_filter"]
+    range: list[int] = Field(min_length=4, max_length=4)
+    criteria: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    criteria_sheet: uuid.UUID | None = None
+    action: Literal["filter", "copy"] = "filter"
+    list_sheet: uuid.UUID | None = None
+    copy_to: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    unique: bool = False
+    overwrite: bool = False
+
+    @model_validator(mode="after")
+    def _action(self) -> Self:
+        if self.action == "copy" and self.copy_to is None:
+            raise ValueError("falta el destino de la copia")
+        if self.action == "filter" and (self.copy_to is not None or self.list_sheet is not None):
+            raise ValueError("filtrar en el lugar no lleva destino")
+        return self
+
+
 class ValidationSet(_SheetOp):
     """Datos → Validación de datos: pone la regla en las celdas de `ranges` (las que tenían otra la pierden, como en
     Excel) o se la quita (`rule` None: «Borrar todos»). Las fórmulas de la regla están escritas desde la celda `at`
@@ -609,6 +641,7 @@ Op = Annotated[
     | FilterColumn
     | FilterApply
     | FilterRestore
+    | AdvancedFilter
     | ValidationSet
     | ValidationRestore
     | CondFormatAdd
@@ -740,6 +773,36 @@ def _shift_filter(
     lost = len(columns) < len(state.columns)
     state.range, state.columns = [r0, span[0], r1, span[1]], columns
     return filtering.dump(state), lost
+
+
+def _shift_criteria(
+    raw: dict[str, Any] | None, axis: str, at: int, count: int, insert: bool, band: rw.Band
+) -> dict[str, Any]:
+    """El filtro avanzado después de insertar o eliminar filas o columnas en la hoja de su rango de criterios: el rango
+    se mueve con sus celdas; si se eliminan sus títulos o todas sus columnas, se pierde (las filas siguen ocultas).
+    Al mover solo unas celdas, los criterios se mueven si caben enteros en ellas."""
+    state = filtering.load(raw)
+    spec = state.advanced if state is not None else None
+    if state is None or spec is None or spec.criteria is None or spec.lost:
+        return dict(raw or {})
+    r0, c0, r1, c1 = spec.criteria
+    if band is not None and not _cross_in_band(spec.criteria, axis, band):
+        return dict(raw or {})
+    if axis == "row":
+        span = _shift_span(r0, r1, at, count, insert)
+        moved = None if span is None or _shift_index(r0, at, count, insert) is None else [span[0], c0, span[1], c1]
+    else:
+        span = _shift_span(c0, c1, at, count, insert)
+        moved = None if span is None else [r0, span[0], r1, span[1]]
+    if moved is None:
+        spec.criteria, spec.lost = None, True
+    elif moved[2] < MAX_ROWS and moved[3] < MAX_COLS:
+        spec.criteria = moved
+    return filtering.dump(state)
+
+
+def _box(rect: Rect) -> tuple[int, int, int, int]:
+    return (rect.r0, rect.c0, rect.r1, rect.c1)
 
 
 def check_sheet_name(name: str) -> str:
@@ -1563,6 +1626,9 @@ class Applier:
         sheet.merges = merges
         sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, at, count, insert, band)
         sheet.auto_filter = auto_filter
+        if (sheet.auto_filter or {}).get("advanced") and not sheet.auto_filter["advanced"].get("criteria_sheet"):
+            sheet.auto_filter = _shift_criteria(sheet.auto_filter, axis, at, count, insert, band)
+        criteria_moved = self._shift_criteria_elsewhere(sheet, axis, at, count, insert, band)
         state = filtering.load(sheet.auto_filter) if lost else None
         if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
@@ -1610,13 +1676,32 @@ class Applier:
                 ],
             }
         if insert:
-            return [undo, *readers, inverse_meta]
+            return [undo, *readers, inverse_meta, *criteria_moved]
         inverse: list[dict[str, Any]] = [undo]
         if captured:
             inverse.append({"type": "restore_cells", **here, "cells": captured})
         inverse += self._restore_ops(rewritten)  # lo que quedó en #REF! vuelve a ser lo que era
         inverse += readers
         inverse.append(inverse_meta)
+        inverse += criteria_moved
+        return inverse
+
+    def _shift_criteria_elsewhere(
+        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band
+    ) -> list[dict[str, Any]]:
+        """Los filtros avanzados de otras hojas cuyos criterios están en esta: se mueven con sus celdas. Devuelve la
+        inversa (cada filtro como estaba)."""
+        inverse: list[dict[str, Any]] = []
+        for other in self.live():
+            advanced = (other.auto_filter or {}).get("advanced") or {}
+            if other.id == sheet.id or advanced.get("criteria_sheet") != str(sheet.id):
+                continue
+            before = dict(other.auto_filter or {})
+            after = _shift_criteria(before, axis, at, count, insert, band)
+            if after != before:
+                other.auto_filter = after
+                self.refetch.add(other.id)
+                inverse.append({"type": "filter_restore", "sheet": str(other.id), "state": before})
         return inverse
 
     def _op_resize(self, op: Resize) -> list[dict[str, Any]]:
@@ -2129,7 +2214,24 @@ class Applier:
 
     def _refilter(self, sheet: WorkbookSheet, state: filtering.FilterState) -> None:
         """Vuelve a ver qué filas oculta el filtro; como Excel, antes lo alarga si hay datos nuevos justo debajo."""
-        state.range = filtering.extend_down(self.db, sheet, state.rect).to_list()
+        grown = filtering.extend_down(self.db, sheet, state.rect)
+        spec = state.advanced
+        if spec is not None:
+            if spec.lost:
+                raise _limit(
+                    "sheet.criteria_lost",
+                    "El rango de criterios de este filtro ya no existe. Vuelve a aplicarlo desde Datos → Avanzadas.",
+                )
+            crit_sheet = self._criteria_sheet(sheet, spec.criteria_sheet)
+            crit = Rect.from_list(spec.criteria) if spec.criteria is not None else None
+            if crit is not None and crit_sheet.id == sheet.id and grown.intersects(crit):
+                grown = state.rect  # no se come los criterios que están justo debajo
+            rows = self._passing(sheet, grown, crit_sheet, crit, spec.unique)
+            state.range = grown.to_list()
+            state.hidden = filtering.spans(r for r in range(grown.r0 + 1, grown.r1 + 1) if r not in rows)
+            self.info["advanced"] = {"shown": len(rows), "total": grown.rows - 1}
+            return
+        state.range = grown.to_list()
         state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
 
     def _op_filter(self, op: FilterSet) -> list[dict[str, Any]]:
@@ -2166,6 +2268,8 @@ class Applier:
                 columns[str(op.col)] = op.criteria
             return self._set_table_filter(sheet, table.id, self._refiltered(sheet, table, columns))
         state = self._filter_of(sheet)
+        if state.advanced is not None:
+            raise _limit("sheet.filter_advanced", "Es un filtro avanzado: cámbialo en Datos → Avanzadas o bórralo.")
         if not state.range[1] <= op.col <= state.range[3]:
             raise _limit("sheet.filter_column", "Esa columna no está en el filtro.", col=op.col)
         if op.criteria is None:
@@ -2182,6 +2286,8 @@ class Applier:
             columns = {} if op.clear else dict(table.autofilter.columns)
             return self._set_table_filter(sheet, table.id, self._refiltered(sheet, table, columns))
         state = self._filter_of(sheet)
+        if op.clear and state.advanced is not None:  # «Borrar» un filtro avanzado lo quita (como Excel: se ve todo)
+            return self._save_filter(sheet, None)
         if op.clear:
             state.columns, state.hidden = {}, []
         else:
@@ -2193,6 +2299,215 @@ class Applier:
         if op.state is not None and (op.state.range[2] >= sheet.row_count or op.state.range[3] >= sheet.col_count):
             raise _limit("sheet.invalid_range", "El filtro queda fuera de la hoja.")
         return self._save_filter(sheet, op.state)
+
+    # ---- filtro avanzado (Datos → Avanzadas)
+
+    def _criteria_sheet(self, sheet: WorkbookSheet, sheet_id: str | uuid.UUID | None) -> WorkbookSheet:
+        """La hoja de los criterios (None: la del filtro). Si se eliminó, los criterios ya no existen."""
+        if sheet_id is None:
+            return sheet
+        try:
+            return self.sheet(uuid.UUID(str(sheet_id)))
+        except (ApiError, ValueError) as e:
+            raise _limit(
+                "sheet.criteria_lost",
+                "El rango de criterios de este filtro ya no existe. Vuelve a aplicarlo desde Datos → Avanzadas.",
+            ) from e
+
+    def _passing(
+        self,
+        sheet: WorkbookSheet,
+        lst: Rect,
+        crit_sheet: WorkbookSheet,
+        crit: Rect | None,
+        unique: bool,
+        unique_cols: list[int] | None = None,
+    ) -> set[int]:
+        """Las filas de datos de la lista que pasan el filtro avanzado (con el motor de fórmulas)."""
+        rc = self.recalc
+        try:
+            rows = af.passing_rows(rc, sheet, _box(lst), crit_sheet, _box(crit) if crit else None, unique, unique_cols)
+        except af.CriteriaError as e:
+            raise _limit(e.code, e.message, **e.extra) from e
+        except xl.XlError as e:
+            raise _limit("sheet.range_too_large", "El rango es demasiado grande para filtrar.") from e
+        finally:
+            rc.areas.clear()  # lo leído aquí no debe quedar para el recálculo del lote (puede cambiar después)
+        return set(rows)
+
+    def _list_range(self, sheet: WorkbookSheet, v: list[int]) -> Rect:
+        """El rango de la lista: el que se dio sin filas ni columnas vacías al final (una sola celda: el bloque de
+        datos que la rodea). Necesita títulos y, para filtrar, que no sea gigantesco."""
+        rect = self._rect(sheet, v)
+        if rect.area == 1:
+            rect = sorting.current_region(self.db, sheet, rect)
+        used = sorting.trim(self.db, sheet, rect)
+        if used is None:
+            raise _limit("sheet.filter_empty", "Selecciona una celda de un rango con datos para filtrar.")
+        if used.rows - 1 > filtering.MAX_LINES:
+            raise _limit(
+                "sheet.range_too_large", "El rango es demasiado grande para filtrar.", limit=filtering.MAX_LINES
+            )
+        return used
+
+    def _op_advanced_filter(self, op: AdvancedFilter) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        src = self.sheet(op.list_sheet) if op.list_sheet is not None else sheet
+        lst = self._list_range(src, op.range)
+        crit_sheet = self.sheet(op.criteria_sheet) if op.criteria_sheet is not None else sheet
+        crit = None
+        if op.criteria is not None:
+            try:
+                crit = Rect.from_list(op.criteria)
+            except ValueError as e:
+                raise _limit("sheet.invalid_range", str(e)) from e
+            if crit.rows > filtering.MAX_CRITERIA_ROWS or crit.cols > filtering.MAX_CRITERIA_COLS:
+                raise _limit(
+                    "sheet.criteria_too_large",
+                    "El rango de criterios es demasiado grande (hasta 100 filas de condiciones y 100 columnas).",
+                )
+            if crit.r1 >= crit_sheet.row_count or crit.c1 >= crit_sheet.col_count:
+                raise _limit("sheet.invalid_range", "El rango de criterios queda fuera de la hoja.")
+            if crit_sheet.id == src.id and crit.intersects(lst):
+                raise _limit("sheet.criteria_overlap", "El rango de criterios no puede encimarse con la lista.")
+        if op.action == "copy":
+            return self._extract(op, sheet, src, lst, crit_sheet, crit)
+        if any(t.rect.intersects(lst) for t in tbl.load(sheet.tables)):
+            raise _limit("sheet.filter_table", "El filtro de la hoja no puede encimarse con una tabla.")
+        rows = self._passing(sheet, lst, crit_sheet, crit, op.unique)
+        spec = filtering.AdvancedSpec(
+            criteria=crit.to_list() if crit is not None else None,
+            criteria_sheet=None if crit_sheet.id == sheet.id else str(crit_sheet.id),
+            unique=op.unique,
+        )
+        hidden = filtering.spans(r for r in range(lst.r0 + 1, lst.r1 + 1) if r not in rows)
+        self.info["advanced"] = {"shown": len(rows), "total": lst.rows - 1}
+        return self._save_filter(sheet, filtering.FilterState(range=lst.to_list(), hidden=hidden, advanced=spec))
+
+    def _extract(
+        self,
+        op: AdvancedFilter,
+        sheet: WorkbookSheet,
+        src: WorkbookSheet,
+        lst: Rect,
+        crit_sheet: WorkbookSheet,
+        crit: Rect | None,
+    ) -> list[dict[str, Any]]:
+        """«Copiar a otro lugar»: las filas que pasan, con las columnas que piden los títulos del destino."""
+        assert op.copy_to is not None
+        try:
+            target = Rect.from_list(op.copy_to)
+        except ValueError as e:
+            raise _limit("sheet.invalid_range", str(e)) from e
+        if sheet.id == src.id and target.intersects(lst):
+            raise _limit("sheet.extract_overlap", "El destino no puede encimarse con la lista.")
+        settings = self.recalc.settings
+        heads = [af.label_key(v, settings) for v in af.headers_of(self.recalc, src, _box(lst))]
+        self.recalc.areas.clear()
+        index: dict[str, int] = {}
+        for j, h in enumerate(heads):
+            if h:
+                index.setdefault(h, j)
+        if target.area == 1:  # una celda con un título: los títulos seguidos a su derecha (el resultado anterior)
+            end = min(sheet.col_count - 1, target.c0 + MAX_COLS - 1)
+            found = self._cells_in(sheet, Rect(target.r0, target.c0, target.r0, end), limit=MAX_COLS)
+            filled = {x.col for x in found if x.input is not None}
+            width = 0
+            while target.c0 + width in filled:
+                width += 1
+            width = max(width, 1)
+        else:
+            width = target.cols
+        labels_row = {
+            x.col - target.c0: x
+            for x in self._cells_in(sheet, Rect(target.r0, target.c0, target.r0, target.c0 + width - 1))
+            if x.input is not None
+        }
+        with_header = not labels_row
+        if with_header:  # sin títulos en el destino: todas las columnas, con sus títulos
+            cols = list(range(lst.cols))
+        else:
+            cols = []
+            for j in range(width):
+                x = labels_row.get(j)
+                key = af.label_key(xl.from_typed(x.value), settings) if x is not None else ""
+                if key not in index:
+                    raise _limit(
+                        "sheet.extract_label",
+                        "Un título del destino no es una columna de la lista. Escríbelo igual que en la lista.",
+                        label=key[:60],
+                    )
+                cols.append(index[key])
+        rows = sorted(self._passing(src, lst, crit_sheet, crit, op.unique, cols if op.unique else None))
+        dst = Rect(target.r0, target.c0, target.r0 + len(rows), target.c0 + len(cols) - 1)
+        if dst.r1 >= MAX_ROWS or dst.c1 >= MAX_COLS:
+            raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
+        if target.rows > 1 and len(rows) > target.rows - 1:
+            raise _limit(
+                "sheet.extract_full",
+                "El resultado no cabe en el destino. Elige solo la fila de títulos (o una celda) para que use las "
+                "filas que hagan falta.",
+                needed=len(rows) + 1,
+            )
+        if sheet.id == src.id and dst.intersects(lst):
+            raise _limit("sheet.extract_overlap", "El destino no puede encimarse con la lista.")
+        if crit is not None and sheet.id == crit_sheet.id and dst.intersects(crit):
+            raise _limit("sheet.extract_overlap", "El destino no puede encimarse con el rango de criterios.")
+        # Lo que se limpia: las filas de abajo del destino (si es de varias filas) o el resultado anterior (las filas
+        # con datos que siguen a los títulos, sin filas vacías de por medio).
+        last = target.r1 if target.rows > 1 else self._block_end(sheet, dst)
+        area = Rect(dst.r0 + (0 if with_header else 1), dst.c0, max(dst.r1, last), dst.c1)
+        if any(t.rect.intersects(area) for t in tbl.load(sheet.tables)):
+            raise _limit("sheet.extract_table", "El destino no puede encimarse con una tabla.")
+        self._budget(area.area)
+        before = {(x.row, x.col): x for x in self._cells_in(sheet, area)}
+        if not op.overwrite and any(x.input is not None for x in before.values()):
+            raise _limit(
+                "sheet.extract_not_empty",
+                "El destino tiene datos que se reemplazarán.",
+                range=area.to_list(),
+            )
+        source_rows = ([lst.r0] if with_header else []) + rows
+        source = {
+            (x.row, x.col): x
+            for r0, r1 in filtering.spans(source_rows)
+            for x in self._cells_in(src, Rect(r0, lst.c0, r1, lst.c1))
+        }
+        decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        states, prev = [], []
+        for r, c in area.cells():
+            k = r - dst.r0 - (0 if with_header else 1)
+            j = c - dst.c0
+            x = source.get((source_rows[k], lst.c0 + cols[j])) if 0 <= k < len(source_rows) else None
+            raw = x.input if x is not None else None
+            if x is not None and raw is not None and fx.is_formula(raw):  # las fórmulas se copian como su resultado
+                state = self._state(r, c, values.value_to_input(x.value, decimal=decimal, dmy=dmy), x.style, auto=False)
+            elif x is None and (old := before.get((r, c))) is not None:  # más allá del resultado: se borra el contenido
+                state = {"r": r, "c": c, "input": None, "value": None, "style": old.style if k >= 0 else None}
+            else:
+                state = {"r": r, "c": c, "input": raw, "value": x.value if x else None, "style": x.style if x else None}
+            states.append(state)
+            prev.append(self._prev(r, c, before.get((r, c))))
+        self._write(sheet, states)
+        self.info["advanced"] = {"shown": len(rows), "total": lst.rows - 1, "range": dst.to_list()}
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _block_end(self, sheet: WorkbookSheet, dst: Rect) -> int:
+        """La última fila del bloque con datos que sigue a los títulos del destino (el resultado de la vez anterior)."""
+        last = min(sheet.row_count - 1, dst.r0 + filtering.MAX_LINES)
+        rows = self.db.execute(
+            text(
+                "SELECT DISTINCT row FROM sheet_cells WHERE sheet_id = :s AND col BETWEEN :c0 AND :c1 "
+                "AND row > :r0 AND row <= :last AND input IS NOT NULL ORDER BY row"
+            ),
+            {"s": sheet.id, "c0": dst.c0, "c1": dst.c1, "r0": dst.r0, "last": last},
+        ).scalars()
+        end = dst.r0
+        for row in rows:
+            if row != end + 1:
+                break
+            end = row
+        return end
 
     # ---- filtro de una tabla (los botones de sus encabezados)
 
@@ -3309,7 +3624,7 @@ def batch_kind(ops: list[Any]) -> str:
         return "names"
     if types == {"page_setup"}:
         return "page"
-    if types <= FILTER_OPS:
+    if types <= FILTER_OPS and not any(op.type == "advanced_filter" and op.action == "copy" for op in ops):
         return "filter"
     if types <= VALIDATION_OPS:
         return "validation"

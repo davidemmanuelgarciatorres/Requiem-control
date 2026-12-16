@@ -357,11 +357,17 @@ def build_ods(
     tables = [
         _table(rows, ctx, named.get(str(rows.sheet.id), ""), marks.get(str(rows.sheet.id), [])) for rows in sheets
     ]
-    filters = [
-        odf_filter.write_range(rows.sheet.name, i, state, settings)
-        for i, rows in enumerate(sheets)
-        if (state := filtering.load(getattr(rows.sheet, "auto_filter", None))) is not None
-    ]
+    by_id = {str(rows.sheet.id): rows for rows in sheets}
+    filters: list[str] = []
+    for i, rows in enumerate(sheets):
+        if (state := filtering.load(getattr(rows.sheet, "auto_filter", None))) is None:
+            continue
+        if state.advanced is None:
+            filters.append(odf_filter.write_range(rows.sheet.name, i, state, settings))
+            continue
+        crit = rows if state.advanced.criteria_sheet is None else by_id.get(state.advanced.criteria_sheet)
+        where = None if crit is None else (crit.sheet.name, crit.cells)
+        filters.append(odf_filter.write_advanced(rows.sheet.name, i, state, rows.cells, where, settings))
     filters += [  # las tablas, con su nombre (el aspecto ya va en las celdas)
         odf_filter.table_range(rows.sheet.name, t)
         for rows in sheets

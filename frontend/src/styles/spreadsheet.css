@@ -561,11 +561,11 @@
 .rc-cf-color__input { width: 56px; height: 30px; padding: 2px; border: 1px solid var(--rc-glass-border-strong); border-radius: 6px; background: none; cursor: pointer; }
 .rc-cf-color__input:disabled { opacity: 0.4; cursor: default; }
 .rc-cf-color__input:focus-visible { outline: none; box-shadow: var(--rc-focus-ring); }
-.rc-cf-style, .rc-cf-rule__desc, .rc-cf-point {
+.rc-cf-style, .rc-cf-rule__desc, .rc-cf-point, .rc-sheet-fieldset {
   display: grid; gap: var(--rc-space-2); min-width: 0; margin: 0; padding: 10px 12px;
   border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md);
 }
-.rc-cf-style > legend, .rc-cf-rule__desc > legend, .rc-cf-point > legend { padding: 0 4px; }
+.rc-cf-style > legend, .rc-cf-rule__desc > legend, .rc-cf-point > legend, .rc-sheet-fieldset > legend { padding: 0 4px; }
 .rc-cf-points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; outline: none; }
 .rc-cf-points.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .rc-cf-thresholds { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

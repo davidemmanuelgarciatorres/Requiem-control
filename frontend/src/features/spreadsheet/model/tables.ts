@@ -1,4 +1,4 @@
-import { colLetters, parseRange } from './a1';
+import { parseRange } from './a1';
 import { contrast } from './color';
 import { filterOf, mergeSpans, type AutoFilter, type TableFilterState } from './filter';
 import { TABLE_STYLE_DATA } from './tableStyleData';
@@ -96,11 +96,7 @@ export function filtersOf(sheet: SheetMeta | undefined): SheetFilter[] {
   return out;
 }
 
-/** El rango con referencias fijas, como lo muestra Excel en «Crear tabla»: «$A$1:$C$7». */
-export function absRange(r: Rect): string {
-  const one = (row: number, col: number) => `$${colLetters(col)}$${row + 1}`;
-  return r.r0 === r.r1 && r.c0 === r.c1 ? one(r.r0, r.c0) : `${one(r.r0, r.c0)}:${one(r.r1, r.c1)}`;
-}
+export { absRange } from './a1';
 
 /** Lo que se escribe en «¿Dónde están los datos de la tabla?»: «=$A$1:$C$7», «A1:C7» o con el nombre de esta hoja
  * («Ventas!A1:C7»). null si no es un rango de esta hoja. */

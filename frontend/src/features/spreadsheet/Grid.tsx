@@ -23,7 +23,11 @@ export type HeaderHit = { axis: 'row' | 'col'; index: number };
 
 export const selRect = (s: Selection): Rect => norm({ r0: s.anchor.r, c0: s.anchor.c, r1: s.focus.r, c1: s.focus.c });
 /** Un filtro dibujado en la cuadrícula: su rango (la primera fila son los títulos con botón) y qué columnas filtran. */
-export type GridFilter = { key: string | null; rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string };
+/** Un filtro de la hoja: `buttons` false (filtro avanzado) no lleva botones en sus títulos. */
+export type GridFilter = {
+  key: string | null; rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string;
+  buttons?: boolean;
+};
 
 type Props = {
   sheet: SheetMeta;
@@ -230,7 +234,7 @@ export function Grid(p: Props) {
   // La fila de títulos de cada filtro (para saber rápido si una celda lleva botón).
   const filterHeads = useMemo(() => {
     const out = new Map<number, GridFilter[]>();
-    for (const f of p.filters ?? []) out.set(f.rect.r0, [...(out.get(f.rect.r0) ?? []), f]);
+    for (const f of p.filters ?? []) if (f.buttons !== false) out.set(f.rect.r0, [...(out.get(f.rect.r0) ?? []), f]);
     return out;
   }, [p.filters]);
   /** El filtro cuyo título es la celda (o undefined). */

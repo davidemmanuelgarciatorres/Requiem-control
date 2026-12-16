@@ -137,6 +137,7 @@ def build_xlsx(
     names = excel_sheet_names([s.sheet.name for s in sheets])
     styles: dict[str, dict[str, Any]] = {}
     refs = xlsx_tables.FileRefs(rows.sheet for rows in sheets)
+    titles = {str(rows.sheet.id): names[rows.sheet.name] for rows in sheets}  # (criterios de un filtro avanzado)
     for rows in sheets:
         s = rows.sheet
         ws = book.create_sheet(title=names[s.name])
@@ -180,7 +181,7 @@ def build_xlsx(
         if s.page_setup:
             _page_setup(ws, page.load(s.page_setup))
         if (state := filtering.load(s.auto_filter)) is not None:
-            autofilter.write_xlsx(ws, book, state, settings)
+            autofilter.write_xlsx(ws, book, state, settings, titles)
         validations.write_xlsx(ws, s, settings, names)
         condformats.write_xlsx(ws, s, settings, names)
         xlsx_tables.write(ws, book, tbl.load(s.tables), refs, settings, names)

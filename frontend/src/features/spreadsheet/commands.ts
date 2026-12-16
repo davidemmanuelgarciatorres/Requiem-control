@@ -50,6 +50,8 @@ export type CommandContext = {
   sort: (mode: 'asc' | 'desc' | 'dialog') => void;
   /** Datos → Filtrar (activar o quitar), Borrar (los criterios) y Volver a aplicar. */
   filter: (action: 'toggle' | 'clear' | 'reapply') => void;
+  /** Datos → Filtro avanzado (el cuadro con la lista, los criterios y, si se copia, el destino). */
+  advancedFilter: () => void;
   /** Datos → Validación de datos (el diálogo, o empezando con una lista), Rodear con un círculo datos no válidos y Borrar
    * círculos de validación. */
   validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
@@ -261,6 +263,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     filter: () => ctx.filter('toggle'),
     clearFilter: () => ctx.filter('clear'),
     reapplyFilter: () => ctx.filter('reapply'),
+    advancedFilter: () => ctx.advancedFilter(),
     validation: () => ctx.validation('dialog'),
     dropdown: () => ctx.validation('list'),
     circleInvalid: () => ctx.validation('circle'),

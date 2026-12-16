@@ -53,6 +53,12 @@ export function parseRange(text: string, rows: number, cols: number): Rect | nul
   return p && q ? norm({ r0: p.r, c0: p.c, r1: q.r, c1: q.c }) : null;
 }
 
+/** El rango con referencias fijas, como lo muestra Excel en sus cuadros: «$A$1:$C$7» (o «$B$2»). */
+export function absRange(r: Rect): string {
+  const one = (row: number, col: number) => `$${colLetters(col)}$${row + 1}`;
+  return r.r0 === r.r1 && r.c0 === r.c1 ? one(r.r0, r.c0) : `${one(r.r0, r.c0)}:${one(r.r1, r.c1)}`;
+}
+
 export function norm(r: Rect): Rect {
   return { r0: Math.min(r.r0, r.r1), c0: Math.min(r.c0, r.c1), r1: Math.max(r.r0, r.r1), c1: Math.max(r.c0, r.c1) };
 }

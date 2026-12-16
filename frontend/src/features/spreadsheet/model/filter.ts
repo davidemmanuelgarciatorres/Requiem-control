@@ -1,3 +1,5 @@
+import { absRange, parseRange } from './a1';
+import { quoteSheet } from './names';
 import type { Op, Rect, SheetMeta } from './types';
 
 /**
@@ -21,8 +23,15 @@ export type FilterCriteria =
   | { kind: 'color'; by: 'fill' | 'font'; color: string | null }
   | { kind: 'dynamic'; period: Period };
 
-/** El filtro de una hoja: rango (su primera fila son los títulos), criterios por columna y filas que oculta. */
-export type AutoFilter = { range: [number, number, number, number]; columns: Record<string, FilterCriteria>; hidden: [number, number][] };
+/** Lo que recuerda un filtro avanzado (Datos → Avanzadas) para «Volver a aplicar»: su rango de criterios (en
+ * `criteria_sheet`, o en la hoja del filtro), si deja solo registros únicos y si sus criterios se perdieron. */
+export type AdvancedSpec = { criteria: [number, number, number, number] | null; criteria_sheet: string | null; unique: boolean; lost: boolean };
+
+/** El filtro de una hoja: rango (su primera fila son los títulos), criterios por columna y filas que oculta. Con
+ * `advanced` es un filtro avanzado: sin botones (sus criterios están en celdas de la hoja). */
+export type AutoFilter = {
+  range: [number, number, number, number]; columns: Record<string, FilterCriteria>; hidden: [number, number][]; advanced?: AdvancedSpec | null;
+};
 /** El filtro de una tabla (su rango es el de la tabla): criterios por columna (absoluta) y filas de datos que oculta. */
 export type TableFilterState = { columns: Record<string, FilterCriteria>; hidden: [number, number][] };
 
@@ -50,8 +59,11 @@ export function filterOf(sheet: SheetMeta | undefined): AutoFilter | null {
 
 export const filterRect = (f: AutoFilter): Rect => ({ r0: f.range[0], c0: f.range[1], r1: f.range[2], c1: f.range[3] });
 
-/** ¿El filtro tiene algún criterio? (si no, solo están los botones y no oculta nada). */
-export const isFiltering = (f: AutoFilter | null): boolean => !!f && Object.keys(f.columns).length > 0;
+/** ¿El filtro tiene algún criterio? (si no, solo están los botones y no oculta nada). Un filtro avanzado siempre filtra. */
+export const isFiltering = (f: AutoFilter | null): boolean => !!f && (Object.keys(f.columns).length > 0 || !!f.advanced);
+
+/** ¿Es un filtro avanzado (sin botones)? */
+export const isAdvanced = (f: AutoFilter | null | undefined): boolean => !!f?.advanced;
 
 /** Tramos ordenados y unidos (los contiguos o encimados se juntan). */
 export function mergeSpans(...lists: [number, number][][]): [number, number][] {
@@ -230,4 +242,63 @@ export function fromDateInput(value: string, dmy: boolean): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!m) return '';
   return dmy ? `${m[3]}/${m[2]}/${m[1]}` : `${m[2]}/${m[3]}/${m[1]}`;
+}
+
+// --------------------------------------------------------------------------- filtro avanzado (Datos → Avanzadas)
+
+/** Un rango de una hoja del libro. */
+export type SheetRange = { sheet: string; rect: Rect };
+type SheetInfo = Pick<SheetMeta, 'id' | 'name' | 'row_count' | 'col_count'>;
+
+/** Lo que se escribe en los cuadros del filtro avanzado: «$A$1:$C$3», «A1:C3», «A1» o con la hoja («'Hoja 2'!A1:C3»;
+ * puede empezar con «=»). null si no es un rango o la hoja no existe. */
+export function parseSheetRange(text: string, sheets: readonly SheetInfo[], current: string): SheetRange | null {
+  let ref = text.trim().replace(/^=/, '').trim();
+  if (!ref) return null;
+  let sheet = sheets.find((x) => x.id === current);
+  const bang = ref.lastIndexOf('!');
+  if (bang >= 0) {
+    const name = ref.slice(0, bang).trim().replace(/^'(.*)'$/s, (_, inner: string) => inner.replace(/''/g, "'"));
+    sheet = sheets.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    ref = ref.slice(bang + 1);
+  }
+  if (!sheet) return null;
+  const rect = parseRange(ref.split('$').join(''), sheet.row_count, sheet.col_count);
+  return rect ? { sheet: sheet.id, rect } : null;
+}
+
+/** Un rango como lo escribe Excel en sus cuadros: «$A$1:$C$3» (con la hoja si no es la actual). */
+export function sheetRangeText(ref: SheetRange, sheets: readonly SheetInfo[], current: string): string {
+  const name = ref.sheet === current ? null : sheets.find((x) => x.id === ref.sheet)?.name;
+  return `${name ? `${quoteSheet(name)}!` : ''}${absRange(ref.rect)}`;
+}
+
+export type AdvancedAction = 'filter' | 'copy';
+export type AdvancedRequest = {
+  sheet: string; action: AdvancedAction; list: SheetRange; criteria: SheetRange | null; copyTo: Rect | null; unique: boolean; overwrite?: boolean;
+};
+
+const box = (r: Rect): [number, number, number, number] => [r.r0, r.c0, r.r1, r.c1];
+
+/** La operación de Datos → Avanzadas. Al copiar, el destino es de la hoja activa (como Excel) y la lista puede ser de
+ * otra hoja; al filtrar en el lugar, la lista es de la hoja activa. */
+export function advancedFilterOp(q: AdvancedRequest): Op {
+  return {
+    type: 'advanced_filter', sheet: q.sheet, action: q.action, range: box(q.list.rect),
+    criteria: q.criteria ? box(q.criteria.rect) : null,
+    ...(q.criteria && q.criteria.sheet !== q.sheet ? { criteria_sheet: q.criteria.sheet } : null),
+    ...(q.action === 'copy' && q.copyTo ? { copy_to: box(q.copyTo), ...(q.list.sheet !== q.sheet ? { list_sheet: q.list.sheet } : null) } : null),
+    unique: q.unique, ...(q.overwrite ? { overwrite: true } : null),
+  };
+}
+
+export type AdvancedError = 'list' | 'criteria' | 'copyTo' | 'listSheet' | 'copySheet' | null;
+
+/** Revisa lo escrito en el cuadro antes de mandarlo (lo demás lo revisa el servidor). */
+export function checkAdvanced(q: { action: AdvancedAction; list: SheetRange | null; criteriaText: string; criteria: SheetRange | null; copyTo: SheetRange | null }, current: string): AdvancedError {
+  if (!q.list) return 'list';
+  if (q.criteriaText.trim() && !q.criteria) return 'criteria';
+  if (q.action === 'filter') return q.list.sheet === current ? null : 'listSheet';
+  if (!q.copyTo) return 'copyTo';
+  return q.copyTo.sheet === current ? null : 'copySheet';
 }

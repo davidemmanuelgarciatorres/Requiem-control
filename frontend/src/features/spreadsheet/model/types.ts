@@ -63,7 +63,10 @@ export type OpsResult = {
   /** Datos extra de algunas operaciones (Reemplazar: cuántas veces, en cuántas celdas y cuántas se saltaron;
    * Ordenar: cuántas filas o columnas cambiaron de lugar; Insertar → Tabla: la tabla nueva; Convertir en rango: si la
    * tabla era demasiado grande para conservar su estilo como formato de las celdas). */
-  info?: { replaced?: number; cells?: number; skipped?: number; moved?: number; table?: { id: string; name: string }; table_plain?: boolean };
+  info?: { replaced?: number; cells?: number; skipped?: number; moved?: number; table?: { id: string; name: string }; table_plain?: boolean;
+    /** Filtro avanzado: cuántos registros pasan y, al copiar, dónde quedó el resultado (con sus títulos). */
+    advanced?: { shown: number; total: number; range?: [number, number, number, number] };
+  };
 };
 
 export type HistoryEntry = { id: number; revision: number; kind: string; by: string | null; at: string; summary: Record<string, number> };

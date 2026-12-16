@@ -301,7 +301,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
     applier.recalc.everything = True
     applier.recalculate()
     for row, s in zip(rows, book.sheets, strict=True):  # con las celdas ya calculadas
-        autofilter.place(db, row, s, wb.settings, book.report)
+        autofilter.place(db, row, s, wb.settings, book.report, [r.id for r in rows])
     applier.check_limits()
     wb.calc_version = CALC_VERSION
     check = _compare(db, rows, book.sheets)
@@ -429,7 +429,7 @@ def import_into(
         check["unverified"] = sum(len(s.cached) for s in book.sheets[:1])
     applier.recalculate()
     for sheet_row, data in placed:  # con las celdas ya calculadas
-        autofilter.place(db, sheet_row, data, settings, book.report)
+        autofilter.place(db, sheet_row, data, settings, book.report, [r.id for r, _ in placed])
     applier.check_limits()
     if mode == "sheets":
         check = _compare(db, [applier.sheets[i] for i in new_ids], book.sheets)

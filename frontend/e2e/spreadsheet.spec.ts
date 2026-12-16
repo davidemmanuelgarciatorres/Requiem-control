@@ -1497,6 +1497,115 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('advanced filter: criteria range in place (no buttons), reapply, clear and undo, copy to another place with confirmation, and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    // Criterios en A1:B2 y la lista en A4:C10 (como en los ejemplos de Excel).
+    const columns = [
+      ['Tipo', 'Bebidas', 'Carne', 'Alimentos', 'Alimentos', 'Bebidas', 'Carne'],
+      ['Vendedor', 'Suyama', 'Davolio', 'Buchanan', 'Davolio', 'David', 'davolio'],
+      ['Ventas', '5122', '450', '6328', '6544', '300', '450'],
+    ];
+    for (const [j, values] of columns.entries()) {
+      await goTo(page, `${'ABC'[j]}4`);
+      for (const v of values) {
+        await page.keyboard.type(v);
+        await page.keyboard.press('Enter');
+      }
+    }
+    await typeIn(page, 'A1', 'Tipo');
+    await typeIn(page, 'A2', 'Alimentos');
+    await typeIn(page, 'B1', 'Ventas');
+    await typeIn(page, 'B2', '>6000');
+    await expect(cell(page, 'C10')).toHaveText('450');
+    const dataMenu = async (item: string | RegExp) => {
+      await menu(page, 'Datos').click();
+      await page.getByRole('menuitem', { name: item, exact: typeof item === 'string' }).click();
+    };
+    const toast = (text: string) => page.getByRole('status').filter({ hasText: text });
+    const records = page.locator('.rc-sheet-status__filter');
+
+    // Datos → Filtro avanzado desde una celda de la lista: el cuadro ya trae su rango.
+    await goTo(page, 'B6');
+    await dataMenu('Filtro avanzado');
+    let dialog = page.getByRole('dialog', { name: 'Filtro avanzado' });
+    await expect(dialog.getByLabel('Rango de la lista')).toHaveValue('$A$4:$C$10');
+    await expect(dialog.getByLabel('Filtrar la lista en el mismo lugar')).toBeChecked();
+    await dialog.getByLabel('Rango de criterios').fill('A1:B2');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(toast('Filtro avanzado: 2 de 6 registros.')).toBeVisible();
+    await expect(cell(page, 'A5')).toHaveCount(0); // Bebidas, oculta
+    await expect(cell(page, 'B7')).toHaveText('Buchanan');
+    await expect(cell(page, 'B8')).toHaveText('Davolio');
+    await expect(cell(page, 'A10')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Filtro de «/ })).toHaveCount(0); // sin botones, como en Excel
+    await expect(records).toHaveText('2 de 6 registros');
+
+    // Cambiar los criterios no vuelve a filtrar hasta «Volver a aplicar».
+    await typeIn(page, 'A2', 'Bebidas');
+    await typeIn(page, 'B2', '>5000');
+    await expect(cell(page, 'A5')).toHaveCount(0);
+    await dataMenu('Volver a aplicar');
+    await expect(toast('Se volvió a aplicar el filtro: 1 de 6 registros.')).toBeVisible();
+    await expect(cell(page, 'B5')).toHaveText('Suyama');
+    await expect(cell(page, 'B7')).toHaveCount(0);
+
+    // Borrar lo quita (se ve todo); deshacer lo devuelve.
+    await dataMenu('Borrar filtro');
+    await expect(toast('Se quitó el filtro avanzado: se ven todas las filas.')).toBeVisible();
+    await expect(cell(page, 'B7')).toHaveText('Buchanan');
+    await expect(records).toHaveCount(0);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'B7')).toHaveCount(0);
+    await expect(records).toHaveText('1 de 6 registros');
+
+    // Copiar a otro lugar: solo valores y formato de las filas que pasan, con sus títulos.
+    await goTo(page, 'A4');
+    await dataMenu('Filtro avanzado');
+    dialog = page.getByRole('dialog', { name: 'Filtro avanzado' });
+    await expect(dialog.getByLabel('Rango de criterios')).toHaveValue('$A$1:$B$2'); // los del filtro que ya hay
+    await dialog.getByLabel('Copiar a otro lugar').check();
+    await dialog.getByLabel('Copiar a', { exact: true }).fill('E4');
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(toast('Se copiaron 1 de 6 registros a E4:G5.')).toBeVisible();
+    await expect(cell(page, 'E4')).toHaveText('Tipo');
+    await expect(cell(page, 'F5')).toHaveText('Suyama');
+    await expect(cell(page, 'G5')).toHaveText('5122');
+
+    // Otra vez al mismo lugar, ahora con dos registros: hay datos en el destino → pide confirmar.
+    await typeIn(page, 'A2', 'Alimentos');
+    await typeIn(page, 'B2', '>6000');
+    await goTo(page, 'A4');
+    await dataMenu('Filtro avanzado');
+    dialog = page.getByRole('dialog', { name: 'Filtro avanzado' });
+    await dialog.getByLabel('Copiar a otro lugar').check();
+    await dialog.getByLabel('Copiar a', { exact: true }).fill('E4');
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('El destino tiene datos que se reemplazarán');
+    await dialog.getByRole('button', { name: 'Reemplazar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(toast('Se copiaron 2 de 6 registros a E4:G6.')).toBeVisible();
+    await expect(cell(page, 'F5')).toHaveText('Buchanan');
+    await expect(cell(page, 'G5')).toHaveText('6328'); // reemplazó al 5122 (la fila 6 la oculta el filtro de la lista)
+
+    // Al recargar sigue el filtro avanzado (sin botones) y lo copiado.
+    await page.reload();
+    await expect(cell(page, 'B5')).toHaveText('Suyama');
+    await expect(cell(page, 'B7')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Filtro de «/ })).toHaveCount(0);
+    await goTo(page, 'G5'); // en el teléfono la columna G queda fuera de la vista al abrir
+    await expect(cell(page, 'G5')).toHaveText('6328');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

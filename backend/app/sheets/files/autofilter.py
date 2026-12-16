@@ -9,18 +9,28 @@ Excel, y quitar el filtro no muestra lo que alguien ocultó a mano. Un criterio 
 
 Al exportar se escribe lo mismo que Excel: el rango, los criterios (las fechas de una condición como número de serie,
 «comienza por» y «contiene» con comodines, los colores como formato diferencial) y las filas que oculta el filtro.
+
+El filtro avanzado (Datos → Avanzadas) no lleva `<autoFilter>`: Excel pone la hoja «en modo filtro»
+(`<sheetPr filterMode="1">`), guarda el rango de la lista en el nombre oculto `_xlnm._FilterDatabase` y el de criterios
+en `_xlnm.Criteria` (los dos de la hoja) y oculta las filas. «Solo registros únicos» no se guarda en el archivo.
 """
 
 from __future__ import annotations
 
+import io
 import math
+import posixpath
 import re
+import uuid
+import zipfile
 from collections.abc import Callable
 from typing import Any
+from xml.etree import ElementTree
 
 from openpyxl.styles import Font, PatternFill
 from openpyxl.styles.differential import DifferentialStyle
-from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.utils import absolute_coordinate, get_column_letter, quote_sheetname, range_boundaries
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.filters import (
     ColorFilter,
     CustomFilter,
@@ -222,13 +232,65 @@ def date_column(out: SheetData, col: int, r0: int, r1: int) -> bool:
     return False
 
 
-def place(db: Session, sheet: WorkbookSheet, data: SheetData, settings: dict[str, Any], report: Report) -> None:
+def place(
+    db: Session,
+    sheet: WorkbookSheet,
+    data: SheetData,
+    settings: dict[str, Any],
+    report: Report,
+    sheet_ids: list[uuid.UUID] | None = None,
+) -> None:
     """Guarda el filtro leído en la hoja ya creada (con sus celdas calculadas). Si el archivo no dice qué filas oculta
     el filtro (XLSX), reparte sus filas ocultas entre el filtro y las ocultas a mano; si lo dice (ODS), se respeta.
-    Después, lo mismo con los filtros de sus tablas (`place_tables`)."""
+    Después, lo mismo con los filtros de sus tablas (`place_tables`). `sheet_ids`: las hojas creadas, en el orden del
+    archivo (los criterios de un filtro avanzado pueden estar en otra)."""
     settings = filtering.full(settings)
-    _place_sheet(db, sheet, data, settings, report)
+    if data.auto_filter.get("advanced") is not None:
+        _place_advanced(sheet, data, sheet_ids or [], report)
+    else:
+        _place_sheet(db, sheet, data, settings, report)
     place_tables(db, sheet, data, settings, report)
+
+
+def _place_advanced(sheet: WorkbookSheet, data: SheetData, sheet_ids: list[uuid.UUID], report: Report) -> None:
+    """Un filtro avanzado leído del archivo: sus filas ocultas dentro de la lista son del filtro (las de fuera, a mano)
+    y sus criterios se buscan en la hoja que dice el archivo (si no se puede, el filtro queda sin poder volver a
+    aplicarse, con sus filas ocultas igual)."""
+    raw = data.auto_filter
+    adv = raw["advanced"]
+    r0, _, r1, _ = raw["range"]
+    known = raw.get("hidden")
+    if known is not None:
+        inside, outside = [list(x) for x in known], data.hidden_rows
+    else:
+        inside, outside = [], []
+        for a, b in data.hidden_rows:
+            if a <= r0:
+                outside.append([a, min(b, r0)])
+            if b > r1:
+                outside.append([max(a, r1 + 1), b])
+            if max(a, r0 + 1) <= min(b, r1):
+                inside.append([max(a, r0 + 1), min(b, r1)])
+    k = adv.get("criteria_index")
+    target = sheet_ids[k] if isinstance(k, int) and 0 <= k < len(sheet_ids) else None
+    crit = adv.get("criteria")
+    lost = bool(adv.get("lost")) or (crit is not None and target is None)
+    try:
+        spec = filtering.AdvancedSpec(
+            criteria=None if lost else crit,
+            criteria_sheet=None if target is None or target == sheet.id else str(target),
+            unique=bool(adv.get("unique")),
+            lost=lost,
+        )
+        state = filtering.FilterState(range=raw["range"], hidden=merge_spans(inside), advanced=spec)
+    except ValidationError:
+        report.warn("filters", data.name)
+        sheet.hidden_rows = merge_spans(data.hidden_rows)
+        return
+    if lost and not adv.get("lost"):  # (si el archivo no los tenía, ya se avisó al leerlo)
+        report.warn("filter_criteria", data.name)
+    sheet.auto_filter = filtering.dump(state)
+    sheet.hidden_rows = merge_spans(outside)
 
 
 def _criteria(
@@ -342,11 +404,114 @@ def place_tables(db: Session, sheet: WorkbookSheet, data: SheetData, settings: d
 # ---- exportar
 
 
-def write_xlsx(ws: Any, book: Any, state: filtering.FilterState, settings: dict[str, Any]) -> None:
-    """El filtro de la hoja en `ws.auto_filter` (las filas que oculta las escribe quien llama, con las demás)."""
+def write_xlsx(
+    ws: Any, book: Any, state: filtering.FilterState, settings: dict[str, Any], titles: dict[str, str] | None = None
+) -> None:
+    """El filtro de la hoja en `ws.auto_filter` (las filas que oculta las escribe quien llama, con las demás). Un filtro
+    avanzado va como lo guarda Excel (`titles`: id de cada hoja → su nombre en el archivo, para sus criterios)."""
+    if state.advanced is not None:
+        return _write_advanced(ws, state, titles or {})
     r0, c0, r1, c1 = state.range
     ws.auto_filter.ref = f"{get_column_letter(c0 + 1)}{r0 + 1}:{get_column_letter(c1 + 1)}{r1 + 1}"
     ws.auto_filter.filterColumn.extend(columns_out(state.columns, c0, book, settings))
+
+
+def _box(r0: int, c0: int, r1: int, c1: int) -> str:
+    return absolute_coordinate(f"{get_column_letter(c0 + 1)}{r0 + 1}:{get_column_letter(c1 + 1)}{r1 + 1}")
+
+
+def _write_advanced(ws: Any, state: filtering.FilterState, titles: dict[str, str]) -> None:
+    spec = state.advanced
+    assert spec is not None
+    ws.sheet_properties.filterMode = True
+    own = quote_sheetname(ws.title)
+    ws.defined_names["_xlnm._FilterDatabase"] = DefinedName(
+        "_xlnm._FilterDatabase", attr_text=f"{own}!{_box(*state.range)}", hidden=True
+    )
+    if spec.criteria is None or spec.lost:
+        return
+    title = ws.title if spec.criteria_sheet is None else titles.get(spec.criteria_sheet)
+    if title is not None:
+        ws.defined_names["_xlnm.Criteria"] = DefinedName(
+            "_xlnm.Criteria", attr_text=f"{quote_sheetname(title)}!{_box(*spec.criteria)}"
+        )
+
+
+# Nombres internos de Excel para el filtro avanzado (en workbook.xml, de una hoja: `localSheetId`).
+_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+_REF = re.compile(r"^(?:'((?:[^']|'')+)'|([^'!]+))!\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$")
+
+
+def _sheet_ref(text: str) -> tuple[str, list[int]] | None:
+    """`'Hoja 1'!$A$1:$C$3` → ("Hoja 1", [r0, c0, r1, c1]); None si no es un rango de una hoja (p. ej. #REF!)."""
+    m = _REF.match(text.strip())
+    if m is None:
+        return None
+    sheet = (m[1] or "").replace("''", "'") if m[1] is not None else (m[2] or "")
+    try:
+        min_col, min_row, max_col, max_row = range_boundaries(f"{m[3]}{m[4]}:{m[5] or m[3]}{m[6] or m[4]}")
+    except (TypeError, ValueError):
+        return None
+    if min_col is None or min_row is None or max_col is None or max_row is None:
+        return None
+    if max_row > MAX_ROWS or max_col > MAX_COLS:
+        return None
+    return sheet, [min_row - 1, min_col - 1, max_row - 1, max_col - 1]
+
+
+def read_advanced_xlsx(content: bytes, sheets: list[SheetData], report: Report) -> None:
+    """Los filtros avanzados del libro: una hoja sin `<autoFilter>` con `_xlnm._FilterDatabase` y `_xlnm.Criteria`
+    (de esa hoja) tiene un filtro avanzado en el lugar. Sus filas ocultas se reparten al guardar (`place`)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            root = ElementTree.fromstring(zf.read("_rels/.rels"))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+            part = next(
+                (
+                    r.get("Target") or ""
+                    for r in root.iter(f"{{{_PKG}}}Relationship")
+                    if (r.get("Type") or "").endswith("/officeDocument")
+                ),
+                "xl/workbook.xml",
+            ).lstrip("/")
+            book = ElementTree.fromstring(zf.read(posixpath.normpath(part)))  # noqa: S314
+    except (KeyError, ElementTree.ParseError, zipfile.BadZipFile):
+        return
+    titles = [s.get("name") or "" for s in book.iter(f"{{{_MAIN}}}sheet")]
+    index = {s.name: i for i, s in enumerate(sheets)}
+    found: dict[int, dict[str, str]] = {}
+    for dn in book.iter(f"{{{_MAIN}}}definedName"):
+        name, where_id = (dn.get("name") or ""), dn.get("localSheetId") or ""
+        if name in ("_xlnm._FilterDatabase", "_xlnm.Criteria") and where_id.isdigit():
+            found.setdefault(int(where_id), {})[name] = dn.text or ""
+    for local, names in found.items():
+        if "_xlnm.Criteria" not in names or local >= len(titles):
+            continue
+        k = index.get(titles[local])
+        if k is None or sheets[k].auto_filter:
+            continue  # con <autoFilter> es un filtro automático (Excel también le pone _FilterDatabase)
+        lst = _sheet_ref(names.get("_xlnm._FilterDatabase", ""))
+        if lst is None or lst[0].casefold() != titles[local].casefold():
+            report.warn("filters", titles[local])
+            continue
+        r0, c0, r1, c1 = lst[1]
+        if r1 - r0 > filtering.MAX_LINES:
+            report.warn("filters", titles[local])
+            continue
+        crit = _sheet_ref(names["_xlnm.Criteria"])
+        where = next((i for i, s in enumerate(sheets) if crit and s.name.casefold() == crit[0].casefold()), None)
+        sheets[k].auto_filter = {
+            "range": [r0, c0, r1, c1],
+            "columns": {},
+            "advanced": {
+                "criteria": crit[1] if crit else None,
+                "criteria_index": where,
+                "unique": False,
+                "lost": crit is None,
+            },
+        }
+        if crit is None:
+            report.warn("filter_criteria", titles[local])
 
 
 def columns_out(columns: dict[str, Any], c0: int, book: Any, settings: dict[str, Any]) -> list[FilterColumn]:

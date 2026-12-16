@@ -333,8 +333,12 @@ identificador de la tabla e inversa `table_filter_restore`); todo lo que salta l
 ordenar, borrar lo visible, imprimir) lee la unión de los tramos de la hoja y de cada tabla (`filtering.filtered_spans`,
 que lee el JSON de la hoja sin importar `tables.py`, así no hay ciclo de importación; en el navegador,
 `filteredRowsOf` hace lo mismo y `filtersOf` da a la cuadrícula los botones de todos los filtros). El menú
-«Diseño de tabla» es un menú contextual de la barra: aparece solo con la celda activa dentro de una tabla. Detalle, los
-14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+«Diseño de tabla» es un menú contextual de la barra: aparece solo con la celda activa dentro de una tabla. El filtro
+avanzado (`app/sheets/advanced_filter.py`, operación `advanced_filter`) evalúa el rango de criterios con el mismo
+comparador de CONTAR.SI y, para los criterios calculados, el evaluador de fórmulas desplazado a cada fila; en el lugar
+se guarda como el filtro de la hoja con `advanced` (criterios, su hoja, únicos) y sin columnas, así todo lo que salta
+lo filtrado lo respeta sin cambios; copiar a otro lugar escribe celdas con inversa `restore_cells`. Detalle, los 14
+motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

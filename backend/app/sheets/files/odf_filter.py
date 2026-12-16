@@ -10,6 +10,12 @@ las demás, que es como LibreOffice lo entiende). A diferencia de XLSX, ODS dice
 
 LibreOffice no tiene filtros por promedio ni por periodos («este mes», «el trimestre 2»): esos criterios no se
 escriben y sus filas quedan ocultas igual, como filtradas.
+
+El filtro avanzado (Datos → Más filtros → Filtro avanzado en LibreOffice) es un rango de base de datos sin botones cuyo
+filtro dice dónde están los criterios (`table:condition-source-range-address`) y si muestra repetidos
+(`table:display-duplicates="false"` = solo registros únicos). Sus condiciones son la traducción que hace LibreOffice de
+los criterios (al volver a aplicarlo los lee otra vez del rango): REQUIEM las escribe igual, con el operador al inicio
+de cada celda («>6000») o «=» si no tiene, y al leer usa el rango de criterios.
 """
 
 from __future__ import annotations
@@ -75,29 +81,68 @@ class _Cond:
 
 
 def read_ranges(el: ElementTree.Element, sheets: list[SheetData], report: Report) -> None:
-    """`table:database-ranges` → el filtro de cada hoja: su rango con botones (si hay varios, el de la hoja)."""
+    """`table:database-ranges` → el filtro de cada hoja: su rango con botones o su filtro avanzado (si hay varios, el
+    de la hoja)."""
     by_name = {s.name: s for s in sheets}
     chosen: dict[str, tuple[ElementTree.Element, tuple[int, int, int, int]]] = {}
     for db in el.findall(_t("database-range")):
         buttons = db.get(_t("display-filter-buttons")) == "true"
-        has_filter = db.find(_t("filter")) is not None
+        flt = db.find(_t("filter"))
         target = _range(db.get(_t("target-range-address")) or "")
         if target is None or target[0] not in by_name:
-            if buttons or has_filter:
+            if buttons or flt is not None:
                 report.warn("filters")
             continue
         name, rect = target[0], target[1]
         if not buttons:
-            if has_filter:  # filtro estándar o avanzado sin botones: REQUIEM todavía no lo tiene
+            if flt is None:
+                continue
+            if flt.get(_t("target-range-address")):
+                continue  # avanzado con «copiar a»: el resultado ya está en las celdas, la lista no queda filtrada
+            if not _advanced(flt):  # filtro estándar sin botones: REQUIEM no lo tiene (sus filas siguen ocultas)
                 report.warn("filters", name)
-            continue
+                continue
         if name in chosen:
             report.warn("filters", name)  # un filtro por hoja, como Excel: se queda el de la hoja
             if not (db.get(_t("name")) or "").startswith(_ANONYMOUS):
                 continue
         chosen[name] = (db, rect)
     for name, (db, rect) in chosen.items():
-        _read_one(db, rect, by_name[name], report)
+        flt = db.find(_t("filter"))
+        if db.get(_t("display-filter-buttons")) != "true" and flt is not None:
+            _read_advanced(flt, rect, by_name[name], sheets, report)
+        else:
+            _read_one(db, rect, by_name[name], report)
+
+
+def _advanced(flt: ElementTree.Element) -> bool:
+    return bool(flt.get(_t("condition-source-range-address"))) or flt.get(_t("condition-source")) == "cell-range"
+
+
+def _read_advanced(
+    flt: ElementTree.Element,
+    rect: tuple[int, int, int, int],
+    sheet: SheetData,
+    sheets: list[SheetData],
+    report: Report,
+) -> None:
+    """Un filtro avanzado en el lugar: la lista y su rango de criterios (las condiciones del archivo no se usan: son la
+    traducción de LibreOffice de esas celdas, y REQUIEM las lee del rango al volver a aplicarlo)."""
+    r0, c0, r1, c1 = rect
+    source = _range(flt.get(_t("condition-source-range-address")) or "")
+    where = None if source is None else next((i for i, s in enumerate(sheets) if s.name == source[0]), None)
+    if source is None or where is None:
+        report.warn("filter_criteria", sheet.name)
+    sheet.auto_filter = {
+        "range": [r0, c0, r1, c1],
+        "columns": {},
+        "advanced": {
+            "criteria": None if source is None or where is None else list(source[1]),
+            "criteria_index": where,
+            "unique": flt.get(_t("display-duplicates")) == "false",
+            "lost": source is None or where is None,
+        },
+    }
 
 
 def _read_one(db: ElementTree.Element, rect: tuple[int, int, int, int], sheet: SheetData, report: Report) -> None:
@@ -390,6 +435,118 @@ def write_range(name: str, index: int, state: filtering.FilterState, settings: d
             + "</table:filter-or>"
         )
     return f"<table:database-range {attrs}><table:filter>{tree}</table:filter></table:database-range>"
+
+
+# Cómo lee LibreOffice cada celda del rango de criterios: el operador al inicio («>6000», «<>x»); sin él, «=».
+_PREFIXES = ("<=", ">=", "<>", "<", ">", "=")
+_PREFIX_OUT = {"<=": "<=", ">=": ">=", "<>": "!=", "<": "<", ">": ">", "=": "="}
+# Una condición que cumple toda fila (vacía o no): para criterios que no tienen traducción (calculados o una fila de
+# criterios en blanco, que en Excel deja pasar todo); LibreOffice necesita al menos una para conservar el filtro.
+_ANY_ROW = [
+    ['<table:filter-condition table:field-number="0" table:operator="empty" table:value="" table:data-type="number"/>'],
+    ['<table:filter-condition table:field-number="0" table:operator="!=" table:value=""/>'],
+]  # vacía «o» no vacía
+
+
+def _shown(value: Any) -> str | None:
+    """El texto de un valor de celda para comparar títulos y leer criterios (None: error o lógico)."""
+    if not isinstance(value, dict):
+        return None
+    if value.get("t") == "s":
+        return str(value.get("v") or "")
+    if value.get("t") == "n":
+        n = float(value["v"])
+        return str(int(n)) if n.is_integer() else repr(n)
+    return None
+
+
+def _values_in(cells: Any, rect: tuple[int, int, int, int] | list[int]) -> dict[tuple[int, int], Any]:
+    r0, c0, r1, c1 = rect
+    return {(r, c): v for r, c, _i, v, _st in cells if r0 <= r <= r1 and c0 <= c <= c1}
+
+
+def _criteria_products(
+    headers: list[str | None], crit: dict[tuple[int, int], Any], rect: list[int], settings: dict[str, Any]
+) -> list[list[str]]:
+    """Los criterios como condiciones de LibreOffice: cada fila una «o», cada celda una «y» sobre la columna de la
+    lista con el mismo título."""
+    r0, c0, r1, c1 = rect
+    labels = {c: (_shown(crit.get((r0, c))) or "").strip().casefold() for c in range(c0, c1 + 1)}
+    fields = {h.strip().casefold(): k for k, h in enumerate(headers) if h is not None and h.strip()}
+    products: list[list[str]] = []
+    for r in range(r0 + 1, r1 + 1):
+        conds: list[str] = []
+        for c in range(c0, c1 + 1):
+            raw = crit.get((r, c))
+            if raw is None or labels[c] not in fields:
+                continue
+            text = _shown(raw)
+            if text is None or text == "":
+                continue
+            field = fields[labels[c]]
+            if raw.get("t") == "n":
+                conds.append(_condition(field, "=", text, ' table:data-type="number"'))
+                continue
+            op = next((p for p in _PREFIXES if text.startswith(p)), "")
+            rest = text[len(op) :]
+            if rest == "" and op in ("=", "<>"):
+                conds.append(
+                    _condition(field, "empty", "", ' table:data-type="number"')
+                    if op == "="
+                    else _condition(field, "!=", "")
+                )
+                continue
+            v = values.parse_input(rest, decimal=str(settings["decimal"]), dmy=bool(settings["dmy"])).value
+            if v is not None and v.get("t") == "n":
+                n = float(v["v"])
+                number = str(int(n)) if n.is_integer() else repr(n)
+                conds.append(_condition(field, _PREFIX_OUT[op or "="], number, ' table:data-type="number"'))
+            else:
+                conds.append(_condition(field, _PREFIX_OUT[op or "="], rest))
+        if not conds:
+            return _ANY_ROW  # una fila sin condiciones que traducir: pasa todo
+        products.append(conds)
+    return products or _ANY_ROW
+
+
+def write_advanced(
+    name: str,
+    index: int,
+    state: filtering.FilterState,
+    list_cells: Any,
+    criteria: tuple[str, Any] | None,
+    settings: dict[str, Any],
+) -> str:
+    """Un filtro avanzado en el lugar como lo guarda LibreOffice: rango sin botones con el rango de criterios en su
+    filtro (`criteria`: el nombre de la hoja de los criterios y sus celdas; None si ya no hay criterios)."""
+    spec = state.advanced
+    assert spec is not None
+    r0, c0, r1, c1 = state.range
+    sheet = odf_sheet(name).removeprefix("$")
+    address = f"{sheet}.{col_letters(c0)}{r0 + 1}:{sheet}.{col_letters(c1)}{r1 + 1}"
+    attrs = f'table:name="{_ANONYMOUS}{index}" table:target-range-address={quoteattr(address)}'
+    if spec.criteria is None or spec.lost or criteria is None:
+        return f"<table:database-range {attrs}/>"  # sin criterios: las filas siguen ocultas como filtradas
+    first = _values_in(list_cells, [r0, c0, r0, c1])
+    headers = [_shown(first.get((r0, c))) for c in range(c0, c1 + 1)]
+    cr0, cc0, cr1, cc1 = spec.criteria
+    products = _criteria_products(
+        headers, _values_in(criteria[1], spec.criteria), spec.criteria, filtering.full(settings)
+    )
+    csheet = odf_sheet(criteria[0]).removeprefix("$")
+    source = f"{csheet}.{col_letters(cc0)}{cr0 + 1}:{csheet}.{col_letters(cc1)}{cr1 + 1}"
+    flt = f"table:condition-source-range-address={quoteattr(source)}"
+    if spec.unique:
+        flt += ' table:display-duplicates="false"'
+    if len(products) == 1:
+        tree = f"<table:filter-and>{''.join(products[0])}</table:filter-and>"
+    else:
+        tree = (
+            "<table:filter-or>"
+            + "".join(p[0] if len(p) == 1 else f"<table:filter-and>{''.join(p)}</table:filter-and>" for p in products)
+            + "</table:filter-or>"
+        )
+    return f"<table:database-range {attrs}><table:filter {flt}>{tree}</table:filter></table:database-range>"
 
 
 def _condition(field: int, op: str, value: str, extra: str = "", body: str = "") -> str:

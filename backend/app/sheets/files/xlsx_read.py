@@ -137,6 +137,7 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     reader.workbook_warnings()
     validations.read_xlsx(content, sheets, report, date1904=wb.epoch == CALENDAR_MAC_1904)
     condformats.read_xlsx(content, sheets, report, reader.dxfs, reader.color)
+    autofilter.read_advanced_xlsx(content, sheets, report)
     _attach_cached(content, sheets, reader.from_cache)
     return BookData(sheets, report, names=reader.names())
 

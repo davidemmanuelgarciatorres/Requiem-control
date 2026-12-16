@@ -114,12 +114,42 @@ Criteria = Annotated[
 ]
 
 
+MAX_CRITERIA_ROWS = 101  # títulos + 100 alternativas («O»)
+MAX_CRITERIA_COLS = 100
+
+
+class AdvancedSpec(_Model):
+    """Lo que recuerda un filtro avanzado aplicado en el lugar (Datos → Avanzadas), para «Volver a aplicar»: dónde está
+    su rango de criterios y si deja solo registros únicos. Sin criterios (`criteria` None) solo quita las filas
+    repetidas. `lost`: el rango de criterios se eliminó (al borrar sus filas o columnas); las filas siguen ocultas,
+    pero ya no se puede volver a aplicar."""
+
+    criteria: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    criteria_sheet: str | None = Field(default=None, min_length=1, max_length=64)  # id; None: la hoja del filtro
+    unique: bool = False
+    lost: bool = False
+
+    @field_validator("criteria")
+    @classmethod
+    def _criteria(cls, v: list[int] | None) -> list[int] | None:
+        if v is None:
+            return v
+        r0, c0, r1, c1 = v
+        if not (0 <= r0 <= r1 < MAX_ROWS and 0 <= c0 <= c1 < MAX_COLS):
+            raise ValueError("rango inválido")
+        if r1 - r0 + 1 > MAX_CRITERIA_ROWS or c1 - c0 + 1 > MAX_CRITERIA_COLS:
+            raise ValueError("rango de criterios demasiado grande")
+        return v
+
+
 class FilterState(_Model):
-    """El filtro de una hoja: rango (con la fila de títulos), criterios por columna y filas que oculta."""
+    """El filtro de una hoja: rango (con la fila de títulos), criterios por columna y filas que oculta. Con `advanced`
+    es un filtro avanzado: sin botones ni criterios por columna (los criterios están en celdas de la hoja)."""
 
     range: list[int] = Field(min_length=4, max_length=4)
     columns: dict[str, Criteria] = Field(default_factory=dict, max_length=MAX_COLS)
     hidden: list[list[int]] = Field(default_factory=list, max_length=MAX_SPANS)
+    advanced: AdvancedSpec | None = None
 
     @field_validator("range")
     @classmethod
@@ -138,6 +168,8 @@ class FilterState(_Model):
         for span in self.hidden:
             if len(span) != 2 or not r0 < span[0] <= span[1] <= r1:
                 raise ValueError("fila oculta fuera del filtro")
+        if self.advanced is not None and self.columns:
+            raise ValueError("un filtro avanzado no tiene criterios por columna")
         return self
 
     @property
@@ -157,7 +189,7 @@ def load(raw: dict[str, Any] | None) -> FilterState | None:
 def dump(state: FilterState | None) -> dict[str, Any]:
     if state is None:
         return {}
-    return state.model_dump(mode="json")
+    return state.model_dump(mode="json", exclude={"advanced"} if state.advanced is None else None)
 
 
 def hidden_set(raw: dict[str, Any] | None) -> set[int]:
@@ -421,6 +453,11 @@ def _passing(criteria: Any, rows: range, cells: dict[int, _Cell], settings: dict
     return {r for r, n in nums if (n <= edge if criteria.bottom else n >= edge)}
 
 
+def spans(rows: Iterable[int]) -> list[list[int]]:
+    """Filas sueltas → tramos [desde, hasta] (ordenados, sin repetir)."""
+    return _spans(set(rows))
+
+
 def _spans(rows: Iterable[int]) -> list[list[int]]:
     out: list[list[int]] = []
     for r in sorted(rows):
@@ -432,7 +469,10 @@ def _spans(rows: Iterable[int]) -> list[list[int]]:
 
 
 def hidden_rows(db: Session, sheet: WorkbookSheet, state: FilterState, settings: dict[str, Any]) -> list[list[int]]:
-    """Las filas de datos que el filtro oculta (las que no cumplen el criterio de alguna columna)."""
+    """Las filas de datos que el filtro oculta (las que no cumplen el criterio de alguna columna). Las de un filtro
+    avanzado se calculan con el motor de fórmulas (advanced_filter.py); aquí se quedan como estaban."""
+    if state.advanced is not None:
+        return [list(x) for x in state.hidden]
     r0, _, r1, _ = state.range
     if r1 <= r0 or not state.columns:
         return []

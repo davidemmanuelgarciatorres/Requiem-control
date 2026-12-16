@@ -27,7 +27,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
-    filter: spy('filter'), validation: spy('validation'), condFormat: spy('condFormat'), tables: spy('tables'), tableOption: spy('tableOption'),
+    filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), tables: spy('tables'), tableOption: spy('tableOption'),
     shiftCells: spy('shiftCells'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
@@ -109,6 +109,9 @@ describe('spreadsheet commands', () => {
     h.clearFilter!();
     h.reapplyFilter!();
     expect((ctx.filter as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['toggle', 'clear', 'reapply']);
+    // Datos → Filtro avanzado abre su cuadro.
+    h.advancedFilter!();
+    expect(ctx.advancedFilter).toHaveBeenCalledTimes(1);
   });
 
   it('con el filtro ocultando filas, eliminar filas solo quita las visibles (de abajo hacia arriba)', () => {
