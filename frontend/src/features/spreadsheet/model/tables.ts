@@ -266,7 +266,8 @@ export const ALL_SHOWN: Shown = shownAxis([]);
 /**
  * `screen`: la cuadrícula, con fondo oscuro. Los rellenos y las líneas de color son los del estilo; un color de letra
  * que no se leería sobre lo que tiene detrás (como el negro de «Texto 1» sin relleno) se cambia por el automático, y
- * las líneas negras por el gris de los bordes de la hoja. `paper`: la impresión y el PDF, exactamente como Excel.
+ * las líneas negras por el gris de los bordes de la hoja. `paper`: la impresión, el PDF y la hoja blanca del tema
+ * blanco, exactamente como Excel.
  */
 export type TablePaint = 'screen' | 'paper';
 /** Fondo de la hoja (--rc-sheet-bg en styles/spreadsheet.css) y color de borde automático (el de Inicio → Bordes). */

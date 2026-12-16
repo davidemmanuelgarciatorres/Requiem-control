@@ -17,7 +17,8 @@ import { useFormatters } from './RealityPage';
 import type { Kpis, ScenarioName, SimulationDetail } from './types';
 
 const SCENARIOS: ScenarioName[] = ['conservative', 'expected', 'optimistic'];
-const COLORS: Record<ScenarioName, string> = { conservative: '#f87171', expected: '#b8f0cc', optimistic: '#7dd3fc' };
+// Colores del tema (cambian con el negro y el blanco; ver styles/tokens.css).
+const COLORS: Record<ScenarioName, string> = { conservative: 'var(--rc-danger)', expected: 'var(--rc-accent)', optimistic: 'var(--rc-chart-2)' };
 
 function useRealityError() {
   const { t } = usePreferences();
@@ -294,7 +295,7 @@ export function SimulationPage() {
                   formatValue={(v) => formatCurrency(v, lang, 'MXN', true)}
                   series={[
                     ...SCENARIOS.map((sc) => ({ name: r.scenarios[sc], values: results.scenarios[sc].months.map((m) => m.cash), color: COLORS[sc] })),
-                    { name: r.baseline, values: results.baseline.months.map((m) => m.cash), color: '#8590a3', dashed: true },
+                    { name: r.baseline, values: results.baseline.months.map((m) => m.cash), color: 'var(--rc-text-muted)', dashed: true },
                   ]}
                 />
               </Card>

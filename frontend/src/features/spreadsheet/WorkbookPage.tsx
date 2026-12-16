@@ -111,7 +111,7 @@ export function WorkbookRoute() {
 }
 
 function WorkbookPage({ id }: { id: string }) {
-  const { t, lang } = usePreferences();
+  const { t, lang, theme } = usePreferences();
   const s = t.sheets;
   const fnLang = lang === 'en' ? 'en' : 'es';
   const fns = useFunctions();
@@ -1286,7 +1286,7 @@ function WorkbookPage({ id }: { id: string }) {
         </p>
       )}
       <div ref={boxRef} className="rc-sheet-gridbox" onCopy={clipboard.onCopy} onCut={clipboard.onCut} onPaste={clipboard.onPaste}>
-        <Grid sheet={sheet} settings={wb.settings} version={version} getCell={getCell} selection={selection}
+        <Grid sheet={sheet} settings={wb.settings} version={version} getCell={getCell} selection={selection} paint={theme === 'light' ? 'paper' : 'screen'}
           onSelect={(sel) => {
             if (editing) commit('none');
             setSelection(sel);

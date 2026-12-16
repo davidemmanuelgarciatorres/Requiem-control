@@ -11,7 +11,8 @@ type HeatmapProps = {
 };
 
 /** Escala secuencial de un solo tono (lima), de tenue a intenso. */
-const LEVELS = ['rgba(255,255,255,0.05)', 'rgba(184,240,204,0.22)', 'rgba(184,240,204,0.45)', 'rgba(184,240,204,0.7)', 'rgba(184,240,204,0.95)'];
+const tint = (pct: number) => `color-mix(in srgb, var(--rc-accent) ${pct}%, transparent)`;
+const LEVELS = ['rgb(var(--rc-ink-rgb) / 0.05)', tint(22), tint(45), tint(70), tint(95)];
 
 export function Heatmap({ weeks, rowLabels, ariaLabel, weekLabel, lessLabel, moreLabel }: HeatmapProps) {
   const [hover, setHover] = useState<string | null>(null);

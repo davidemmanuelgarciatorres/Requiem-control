@@ -23,6 +23,7 @@ const SIZE = 5;
 
 /** Una tabla en miniatura (5 × 5) con el estilo, como las de la galería de Excel. */
 export function TableStylePreview({ style, options }: { style: string | null; options: PreviewOptions }) {
+  const paint = usePreferences().theme === 'light' ? 'paper' : 'screen';
   const { header, totals, banded_rows, banded_cols, first_col, last_col } = options;
   const table: Table = {
     id: '', name: '', range: [0, 0, SIZE - 1, SIZE - 1], style, filter_button: false, columns: [],
@@ -31,7 +32,7 @@ export function TableStylePreview({ style, options }: { style: string | null; op
   const cells = [];
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
-      const look = tableLook(table, r, c);
+      const look = tableLook(table, r, c, { paint });
       // En miniatura todas las líneas miden 1 px (una doble o gruesa taparía la celda).
       const css: CSSProperties = { background: look?.bg };
       if (look?.bt) css.borderTop = `1px solid ${look.bt.c}`;

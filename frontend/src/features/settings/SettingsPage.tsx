@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useApiResource } from '../../lib/useApi';
-import { DICTIONARIES, LANGUAGES, usePreferences, type MotionPreference } from '../../app/preferences';
+import { DICTIONARIES, LANGUAGES, THEMES, usePreferences, type MotionPreference, type Theme } from '../../app/preferences';
+import { useThemeSwitch } from '../../app/useThemeSwitch';
 import { PLANETS, type Planet } from '../../config/ambient';
 import { Card } from '../../components/ui/Card';
 import { SecuritySection } from './SecuritySection';
@@ -22,7 +23,8 @@ function PlatformLink() {
 }
 
 export function SettingsPage() {
-  const { t, lang, setLang, motion, setMotion, planet, setPlanet } = usePreferences();
+  const { t, lang, setLang, motion, setMotion, planet, setPlanet, theme } = usePreferences();
+  const switchTheme = useThemeSwitch();
   const { hash } = useLocation();
   useEffect(() => {
     if (!hash) return;
@@ -42,6 +44,7 @@ export function SettingsPage() {
     { id: 'reduced', label: t.settings.motionReduced },
   ];
   const planetNames: Record<Planet, string> = { earth: t.settings.planetEarth, saturn: t.settings.planetSaturn, mars: t.settings.planetMars };
+  const themeNames: Record<Theme, string> = { dark: t.settings.themeDark, light: t.settings.themeLight };
   return (
     <>
       <PageHeader eyebrow={t.nav.sectionPlatform} title={t.settings.title} lead={t.settings.description} />
@@ -65,6 +68,13 @@ export function SettingsPage() {
           <div className="rc-segmented" role="group" aria-label={t.settings.motion}>
             {motions.map((m) => (
               <button key={m.id} type="button" aria-pressed={motion === m.id} onClick={() => setMotion(m.id)}>{m.label}</button>
+            ))}
+          </div>
+        </Card>
+        <Card title={t.settings.theme} subtitle={t.settings.themeHint}>
+          <div className="rc-segmented" role="group" aria-label={t.settings.theme}>
+            {THEMES.map((th) => (
+              <button key={th} type="button" aria-pressed={theme === th} onClick={(e) => switchTheme(th, e.currentTarget)}>{themeNames[th]}</button>
             ))}
           </div>
         </Card>

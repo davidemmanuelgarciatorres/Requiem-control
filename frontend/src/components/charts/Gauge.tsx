@@ -11,7 +11,7 @@ export function Gauge({ value, label, display, caption }: { value: number; label
   return (
     <div className="rc-gauge" role="img" aria-label={`${label}: ${display}`}>
       <svg viewBox={`0 0 ${size} ${size / 2 + stroke}`} aria-hidden="true">
-        <path d={arc} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={stroke} strokeLinecap="round" />
+        <path d={arc} fill="none" stroke="rgb(var(--rc-ink-rgb) / 0.08)" strokeWidth={stroke} strokeLinecap="round" />
         <path d={arc} fill="none" stroke="var(--rc-chart-1)" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={half} strokeDashoffset={half * (1 - v)} />
       </svg>
       <div className="rc-gauge__center" aria-hidden="true">

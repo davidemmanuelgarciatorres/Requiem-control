@@ -135,6 +135,30 @@ de la vista, la misma que usan los shaders; la comprueban las pruebas).
 - Capas CSS estáticas: estrellas, destello solar alineado con `SUN_DIRECTION` (posición según el tamaño de cada
   planeta), viñeta para la legibilidad.
 
+## 4 bis. Tema negro o blanco, con el cambio «líquido»
+
+- **Preferencia** `theme` (`'dark'` predeterminado o `'light'`) en `app/preferences.tsx`, guardada en este navegador
+  (`rc.theme`, como el idioma). `applyTheme` pone `data-theme="light"` en `<html>` y actualiza las etiquetas
+  `color-scheme` y `theme-color`. Un script en línea de `index.html` lo aplica antes de dibujar (sin destello del otro
+  tema). Se cambia con el botón sol/luna de la barra superior (también en el teléfono) o en Configuración → «Tema».
+- **Colores**: solo tokens. `styles/tokens.css` define el negro en `:root` y el blanco en `:root[data-theme='light']`
+  (contraste AA del texto). Los velos y líneas usan `rgb(var(--rc-ink-rgb) / α)` (blanco en el negro, casi negro en el
+  blanco); paneles, telones y sombras de texto tienen su token (`--rc-panel-bg`, `--rc-backdrop`, `--rc-text-shadow`…).
+  Las gráficas usan `var(--…)` en sus atributos SVG. El fondo en blanco: cielo nacarado sin estrellas, el planeta como
+  acuarela (40 %), viñeta clara y la luz de Saturno y Marte por multiplicación (`multiply`; en `screen` no se vería).
+- **Hoja de cálculo**: en blanco la hoja es una página blanca y los estilos de tabla se dibujan con los colores exactos
+  de Excel (`tableLook(..., { paint: 'paper' })`, lo mismo que la impresión); en negro, con la corrección de contraste
+  (`'screen'`).
+- **Cambio animado** (`lib/themeTransition.ts` + `lib/liquid.ts`): el color nuevo se esparce como un líquido desde el
+  botón que se tocó, con la orilla ondulada (ondas y «lenguas» que se adelantan), salpicaduras que salen por delante y
+  gotas del color anterior que quedan atrás y se secan. `lib/liquid.ts` calcula, puro y con semilla, un trazado SVG por
+  instante (mancha + salpicaduras con el mismo sentido de giro + gotas con el sentido contrario, regla «nonzero»), todos
+  con los mismos comandos para que el navegador interpole. Con la API View Transitions la página nueva se muestra
+  recortada por esa figura (`clip-path: path(...)` animado con WAAPI sobre `::view-transition-new(root)`, 1.2 s; `flushSync`
+  dentro de la transición). Sin ella, un lienzo pinta el fondo del tema nuevo con la misma figura, cambia el tema al
+  cubrir la pantalla y se desvanece. Con movimiento reducido (sistema o Configuración), cambio inmediato. Tocar de nuevo
+  mientras corre termina el cambio en curso y aplica el nuevo.
+
 ## 5. Backend (Fase 2)
 
 ### Flujo de una petición autenticada

@@ -153,3 +153,32 @@
   .rc-ambient__glow::before { animation: none; }
 }
 :root[data-motion='reduced'] .rc-ambient__glow::before { animation: none; }
+
+/* --- Tema blanco ----------------------------------------------------------
+   El cielo se vuelve un blanco nacarado y el planeta sigue girando al centro.
+   Sin estrellas; la viñeta aclara (en lugar de oscurecer) las orillas para que el
+   texto oscuro se lea; y la luz de Saturno y Marte tiñe por multiplicación (en
+   «screen» no se vería sobre blanco), con la misma intensidad tenue. */
+:root[data-theme='light'] .rc-ambient {
+  background: radial-gradient(120% 90% at 50% 50%, #fbfcfd 0%, #f2f4f7 60%, #e9ecf1 100%);
+}
+:root[data-theme='light'] .rc-ambient__stars { display: none; }
+/* El planeta, como una acuarela: su lado nocturno no oscurece el texto. */
+:root[data-theme='light'] .rc-planet { opacity: 0.4; }
+:root[data-theme='light'] .rc-planet__sun { opacity: 0.6; }
+:root[data-theme='light'] .rc-ambient__veil {
+  background:
+    linear-gradient(90deg, rgba(246, 247, 249, 0.72) 0%, rgba(246, 247, 249, 0.28) 45%, rgba(246, 247, 249, 0.22) 60%, rgba(246, 247, 249, 0.5) 100%),
+    linear-gradient(180deg, rgba(246, 247, 249, 0) 55%, rgba(246, 247, 249, 0.72) 100%);
+}
+:root[data-theme='light'] .rc-ambient__glow { mix-blend-mode: multiply; }
+:root[data-theme='light'] .rc-ambient__glow::before {
+  background: radial-gradient(
+    circle farthest-corner at 50% var(--rc-planet-y),
+    rgb(var(--rc-glow, 255 255 255) / 0) calc(var(--rc-planet-r) * 0.7),
+    rgb(var(--rc-glow, 255 255 255) / 0.2) calc(var(--rc-planet-r) * 1.1),
+    rgb(var(--rc-glow, 255 255 255) / 0.12) calc(var(--rc-planet-r) * 2),
+    rgb(var(--rc-glow, 255 255 255) / 0.085) calc(var(--rc-planet-r) * 3.2),
+    rgb(var(--rc-glow, 255 255 255) / 0.065) 100%
+  );
+}

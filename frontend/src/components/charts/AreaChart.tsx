@@ -112,7 +112,7 @@ export function AreaChart({ data, ariaLabel, formatValue, formatAxis = formatVal
           <path d={line} fill="none" stroke="var(--rc-chart-1)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           {activePoint ? (
             <g>
-              <line x1={activePoint.x} x2={activePoint.x} y1={PAD.top} y2={PAD.top + innerH} stroke="rgba(255,255,255,0.25)" strokeDasharray="3 3" />
+              <line x1={activePoint.x} x2={activePoint.x} y1={PAD.top} y2={PAD.top + innerH} stroke="rgb(var(--rc-ink-rgb) / 0.25)" strokeDasharray="3 3" />
               <circle cx={activePoint.x} cy={activePoint.y} r={5} fill="var(--rc-chart-1)" stroke="var(--rc-bg)" strokeWidth={2} />
             </g>
           ) : (

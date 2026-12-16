@@ -31,6 +31,8 @@ Estilo espacial/editorial: un planeta gira al centro del fondo (WebGL2, una vuel
 Configuración → «Fondo»: la Tierra (con las luces de las ciudades solo en su lado nocturno), Saturno (con sus anillos;
 emite una luz púrpura tenue) o Marte (emite una luz rojo óxido tenue). Respeta “reducir movimiento”. Texturas de la
 Tierra de la NASA: `frontend/public/earth/CREDITS.md`; Saturno y Marte se generan en la GPU, sin imágenes externas.
+Tema negro (predeterminado) o blanco: botón sol/luna en la barra superior o Configuración → «Tema». Al cambiar, el
+color nuevo se esparce por la pantalla como un líquido que deja gotas al pasar (sin animación con “reducir movimiento”).
 
 ## Stack
 

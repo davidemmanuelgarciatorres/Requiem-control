@@ -23,10 +23,10 @@
   letter-spacing: 0.01em;
   text-transform: uppercase;
   display: grid;
-  text-shadow: 0 2px 30px rgba(0, 0, 0, 0.6);
+  text-shadow: var(--rc-text-shadow);
 }
 .rc-hero__title span:last-child { color: var(--rc-accent); }
-.rc-hero__lead { max-width: 46ch; color: var(--rc-text-secondary); font-size: 1rem; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8); }
+.rc-hero__lead { max-width: 46ch; color: var(--rc-text-secondary); font-size: 1rem; text-shadow: var(--rc-text-shadow-soft); }
 .rc-hero__actions { display: flex; flex-wrap: wrap; gap: var(--rc-space-3); }
 
 .rc-chip {
@@ -38,7 +38,7 @@
   padding: 0 var(--rc-space-3);
   border-radius: var(--rc-radius-pill);
   border: 1px solid var(--rc-glass-border-strong);
-  background: rgba(8, 10, 14, 0.5);
+  background: var(--rc-chip-bg);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   font-size: 0.6875rem;
@@ -131,7 +131,7 @@
   height: 420px;
   transform: translateY(-50%);
   border-radius: 50%;
-  background: repeating-radial-gradient(circle, transparent 0 38px, rgba(255, 255, 255, 0.05) 38px 39px);
+  background: repeating-radial-gradient(circle, transparent 0 38px, rgb(var(--rc-ink-rgb) / 0.05) 38px 39px);
   pointer-events: none;
 }
 .rc-highlight__copy { display: grid; gap: var(--rc-space-3); position: relative; z-index: 1; min-width: 0; }
@@ -145,9 +145,9 @@
 
 /* --- Anillo de progreso -------------------------------------------------- */
 .rc-ring { position: relative; flex-shrink: 0; }
-.rc-ring__track { stroke: rgba(255, 255, 255, 0.08); }
+.rc-ring__track { stroke: rgb(var(--rc-ink-rgb) / 0.08); }
 .rc-ring__value { stroke: var(--rc-accent); transition: stroke-dashoffset 600ms var(--rc-ease); }
-.rc-ring--dark .rc-ring__track { stroke: rgba(255, 255, 255, 0.08); }
+.rc-ring--dark .rc-ring__track { stroke: rgb(var(--rc-ink-rgb) / 0.08); }
 .rc-ring--dark .rc-ring__value { stroke: var(--rc-accent); filter: drop-shadow(0 0 6px rgba(184, 240, 204, 0.5)); }
 .rc-ring__center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .rc-ring__value-text { font-size: 1.5rem; font-weight: 300; letter-spacing: -0.02em; }

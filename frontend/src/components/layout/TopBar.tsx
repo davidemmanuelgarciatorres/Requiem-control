@@ -1,4 +1,4 @@
-import { Bell, CircleUser, LogOut, Menu } from 'lucide-react';
+import { Bell, CircleUser, LogOut, Menu, Moon, Sun } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
 import { Button } from '../ui/Button';
@@ -8,9 +8,11 @@ import { LANGUAGES, usePreferences } from '../../app/preferences';
 import { Popover } from '../ui/Popover';
 import { GlobalSearch } from './GlobalSearch';
 import { LogoMark } from './LogoMark';
+import { useThemeSwitch } from '../../app/useThemeSwitch';
 
 export function TopBar({ onOpenMenu, menuOpen }: { onOpenMenu: () => void; menuOpen: boolean }) {
-  const { t, lang, setLang } = usePreferences();
+  const { t, lang, setLang, theme } = usePreferences();
+  const switchTheme = useThemeSwitch();
   const { session, logout } = useAuth();
   const navigate = useNavigate();
   return (
@@ -43,6 +45,17 @@ export function TopBar({ onOpenMenu, menuOpen }: { onOpenMenu: () => void; menuO
             </button>
           ))}
         </div>
+
+        {/* El color nuevo se esparce desde este botón (lib/themeTransition). */}
+        <button
+          type="button"
+          className="rc-icon-btn rc-theme-toggle"
+          aria-label={theme === 'dark' ? t.topbar.toLight : t.topbar.toDark}
+          title={theme === 'dark' ? t.topbar.toLight : t.topbar.toDark}
+          onClick={(e) => switchTheme(theme === 'dark' ? 'light' : 'dark', e.currentTarget)}
+        >
+          {theme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+        </button>
 
         <ApprovalsMenu />
 

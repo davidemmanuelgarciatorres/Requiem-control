@@ -12,6 +12,14 @@
   --rc-sheet-edit: #0f141d;
   --rc-sheet-cell-fs: 13.333px; /* 10 pt, el tamaño predeterminado */
 }
+/* Tema blanco: la hoja es una página blanca, como en Excel (los estilos de tabla se dibujan con sus colores exactos). */
+:root[data-theme='light'] {
+  --rc-sheet-bg: #ffffff;
+  --rc-sheet-head: #f1f3f5;
+  --rc-sheet-head-on: rgba(14, 122, 79, 0.14);
+  --rc-sheet-grid: rgba(10, 14, 22, 0.13);
+  --rc-sheet-edit: #ffffff;
+}
 
 /* La columna principal mide lo que la pantalla y la hoja ocupa el espacio que dejan la barra superior y los avisos. */
 .rc-main-col:has(.rc-sheet-app) { height: 100dvh; }
@@ -104,7 +112,7 @@
 .rc-sheet-swatch { position: absolute; left: 7px; right: 7px; bottom: 4px; height: 3px; border-radius: 2px; border: 1px solid var(--rc-glass-border); }
 .rc-sheet-select {
   height: 30px; max-width: 150px; padding: 0 6px; flex-shrink: 0;
-  border: 1px solid var(--rc-glass-border); border-radius: 6px; background: rgba(255, 255, 255, 0.04); color: var(--rc-text);
+  border: 1px solid var(--rc-glass-border); border-radius: 6px; background: rgb(var(--rc-ink-rgb) / 0.04); color: var(--rc-text);
   font: inherit; font-size: var(--rc-fs-xs);
 }
 .rc-sheet-select option { background: var(--rc-bg-elevated); }
@@ -120,12 +128,12 @@
 .rc-sheet-formulabar { position: relative; display: flex; align-items: stretch; gap: 6px; flex-shrink: 0; min-width: 0; }
 .rc-sheet-namebox, .rc-sheet-formula {
   height: 32px; padding: 0 8px; border: 1px solid var(--rc-glass-border); border-radius: 6px;
-  background: rgba(255, 255, 255, 0.04); color: var(--rc-text); font: inherit; font-size: var(--rc-fs-sm); min-width: 0;
+  background: rgb(var(--rc-ink-rgb) / 0.04); color: var(--rc-text); font: inherit; font-size: var(--rc-fs-sm); min-width: 0;
 }
 .rc-sheet-namebox { width: 104px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .rc-sheet-namebox[aria-invalid='true'] { border-color: var(--rc-danger); }
 .rc-sheet-formula { flex: 1; font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.8125rem; }
-.rc-sheet-namebox:focus, .rc-sheet-formula:focus { outline: none; border-color: rgba(184, 240, 204, 0.6); }
+.rc-sheet-namebox:focus, .rc-sheet-formula:focus { outline: none; border-color: color-mix(in srgb, var(--rc-accent) 60%, transparent); }
 .rc-sheet-fx { display: grid; place-items: center; width: 24px; color: var(--rc-text-muted); font-style: italic; font-size: var(--rc-fs-sm); }
 
 /* --- Avisos -------------------------------------------------------------------- */
@@ -167,14 +175,14 @@
 .rc-head__resize--col { top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; }
 .rc-head__resize--row { left: 0; bottom: -4px; height: 8px; width: 100%; cursor: row-resize; }
 .rc-grid-body { position: absolute; left: var(--hw); top: var(--hh); right: 0; bottom: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; outline: none; }
-.rc-grid-body:focus-visible { outline: 2px solid rgba(184, 240, 204, 0.45); outline-offset: -2px; }
+.rc-grid-body:focus-visible { outline: 2px solid color-mix(in srgb, var(--rc-accent) 45%, transparent); outline-offset: -2px; }
 .rc-grid-canvas { position: relative; }
 .rc-grid-row { display: contents; }
 /* Filas y columnas inmovilizadas: un contenedor «sticky» de tamaño cero fijo en la esquina de la zona visible. */
 .rc-grid-sticky { position: sticky; top: 0; left: 0; width: 0; height: 0; z-index: 3; }
 .rc-grid-frozen { position: absolute; left: 0; top: 0; overflow: hidden; background: var(--rc-sheet-bg); }
-.rc-grid-frozen--top { box-shadow: 0 1px 0 rgba(184, 240, 204, 0.35); }
-.rc-grid-frozen--left { box-shadow: 1px 0 0 rgba(184, 240, 204, 0.35); }
+.rc-grid-frozen--top { box-shadow: 0 1px 0 color-mix(in srgb, var(--rc-accent) 35%, transparent); }
+.rc-grid-frozen--left { box-shadow: 1px 0 0 color-mix(in srgb, var(--rc-accent) 35%, transparent); }
 .rc-grid-frozen--corner { z-index: 4; }
 .rc-cell {
   position: absolute; display: flex; box-sizing: border-box; padding: 1px 4px 2px; overflow: hidden;
@@ -190,7 +198,7 @@
 .rc-turned { position: absolute; left: 50%; top: 50%; white-space: pre; }
 /* Formato condicional: la barra de datos va detrás del valor y el icono a la izquierda (como en Excel). */
 .rc-cell__bar { position: absolute; top: 2px; bottom: 2px; box-sizing: border-box; border: 1px solid transparent; border-radius: 1px; pointer-events: none; }
-.rc-cell__axis { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(244, 246, 250, 0.55); pointer-events: none; }
+.rc-cell__axis { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgb(var(--rc-ink-rgb) / 0.55); pointer-events: none; }
 .rc-cell__icon { position: absolute; left: calc(3px * var(--rc-zoom)); top: 50%; width: calc(14px * var(--rc-zoom)); height: calc(14px * var(--rc-zoom)); transform: translateY(-50%); pointer-events: none; }
 .rc-cell.has-icon { padding-left: calc(20px * var(--rc-zoom)); }
 .rc-cell.is-pending { color: var(--rc-text-muted); font-family: 'Roboto Mono', ui-monospace, monospace; }
@@ -393,7 +401,7 @@
   display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; width: 100%; padding: 6px 8px; text-align: left;
   border: 0; border-radius: 8px; background: transparent; color: var(--rc-text); font: inherit; font-size: var(--rc-fs-sm); cursor: pointer;
 }
-.rc-sheet-find__hit:hover, .rc-sheet-find__hit:focus-visible { background: var(--rc-glass-bg-hover, rgba(255, 255, 255, 0.06)); }
+.rc-sheet-find__hit:hover, .rc-sheet-find__hit:focus-visible { background: var(--rc-glass-bg-hover); }
 .rc-sheet-find__ref { font-weight: 600; font-variant-numeric: tabular-nums; }
 .rc-sheet-find__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rc-sheet-find__formula { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rc-text-muted); font-family: var(--rc-font-mono, ui-monospace, monospace); font-size: var(--rc-fs-xs); }

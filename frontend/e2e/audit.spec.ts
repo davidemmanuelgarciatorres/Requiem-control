@@ -5,8 +5,9 @@ const ROUTES = ['/', '/assistant', '/reality', '/simulations', '/plans', '/help'
   '/integrations', '/settings'];
 
 test.describe('design audit: every screen', () => {
-  test('no console errors, no horizontal overflow and no serious accessibility violations', async ({ page }) => {
+  for (const theme of ['dark', 'light'] as const) test(`no console errors, no horizontal overflow and no serious accessibility violations${theme === 'light' ? ' (white theme)' : ''}`, async ({ page }) => {
     test.setTimeout(180_000);
+    if (theme === 'light') await page.addInitScript(() => window.localStorage.setItem('rc.theme', 'light'));
     const errors: string[] = [];
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`${page.url()}: ${m.text()}`); });
     page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));

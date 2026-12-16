@@ -29,9 +29,10 @@
   --rc-accent-soft: rgba(184, 240, 204, 0.12);
   --rc-on-accent: #05140b;
   --rc-warm: #f0c48e;
-  --rc-neon: #39ff8f;             /* verde neón: solo para el rastro de gotas de los paneles */             /* luz solar (acentos editoriales) */
+  --rc-neon: #39ff8f;             /* verde neón: solo para el rastro de gotas de los paneles */
   --rc-cta: #f4f6f8;              /* acción principal: blanco */
   --rc-on-cta: #05070a;
+  --rc-cta-hover: #ffffff;
 
   /* --- Texto ------------------------------------------------------------ */
   --rc-text: #f4f7fb;
@@ -48,6 +49,9 @@
   --rc-danger-soft: rgba(248, 113, 113, 0.14);
   --rc-info: #60a5fa;
   --rc-info-soft: rgba(96, 165, 250, 0.14);
+  --rc-on-warning: #1a1204;
+  --rc-on-danger: #1a0606;
+  --rc-danger-hover: #fb8f8f;
 
   /* --- Datos (gráficas) ------------------------------------------------- */
   --rc-chart-1: var(--rc-accent);
@@ -67,6 +71,18 @@
   --rc-glass-saturate: 120%;
   --rc-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
   --rc-shadow-2: 0 24px 60px -24px rgba(0, 0, 0, 0.75);
+
+  /* --- Tinta y capas ---------------------------------------------------- */
+  /* Color de los velos, líneas y pistas sobre el fondo, como «R G B» para usarlo con transparencia:
+     rgb(var(--rc-ink-rgb) / 0.08). Blanco en el tema negro; casi negro en el blanco. */
+  --rc-ink-rgb: 255 255 255;
+  --rc-panel-bg: rgba(6, 8, 12, 0.93);      /* menús emergentes */
+  --rc-modal-bg: rgba(6, 8, 12, 0.95);      /* ventanas de confirmación */
+  --rc-backdrop: rgba(2, 3, 6, 0.7);        /* detrás de las ventanas y del cajón */
+  --rc-chip-bg: rgba(8, 10, 14, 0.5);       /* etiquetas de vidrio sobre el fondo */
+  --rc-demo-bg: rgba(30, 22, 4, 0.72);      /* franja de la demostración */
+  --rc-text-shadow: 0 2px 30px rgba(0, 0, 0, 0.6); /* títulos grandes sobre el planeta */
+  --rc-text-shadow-soft: 0 1px 12px rgba(0, 0, 0, 0.8);
 
   /* --- Tipografía ------------------------------------------------------- */
   --rc-font: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -108,11 +124,76 @@
   --rc-content-max: 1520px;
 }
 
+/* ==========================================================================
+   Tema blanco: se activa con data-theme="light" en <html> (preferencia de cada
+   persona; ver app/preferences.tsx). Solo cambia colores: la forma, el vidrio y el
+   espaciado son los mismos. Contrastes AA (≥ 4.5:1) del texto sobre --rc-bg y el vidrio.
+   ========================================================================== */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --rc-bg: #f4f5f7;
+  --rc-bg-elevated: #ffffff;
+
+  --rc-accent: #0b6b45;
+  --rc-accent-strong: #085a3a;
+  --rc-accent-soft: rgba(11, 107, 69, 0.12);
+  --rc-on-accent: #ffffff;
+  --rc-warm: #9a5a14;
+  --rc-neon: #12b45e;
+  --rc-cta: #0b0d12;
+  --rc-on-cta: #ffffff;
+  --rc-cta-hover: #262b35;
+
+  --rc-text: #0b0e14;
+  --rc-text-secondary: #3a4350;
+  --rc-text-muted: #515b69;
+  --rc-text-faint: #5a6371;
+
+  --rc-success: #03694c;
+  --rc-success-soft: rgba(3, 105, 76, 0.12);
+  --rc-warning: #9a4a07;
+  --rc-warning-soft: rgba(180, 83, 9, 0.12);
+  --rc-danger: #b91c1c;
+  --rc-danger-soft: rgba(185, 28, 28, 0.1);
+  --rc-info: #1d4ed8;
+  --rc-info-soft: rgba(29, 78, 216, 0.1);
+  --rc-on-warning: #ffffff;
+  --rc-on-danger: #ffffff;
+  --rc-danger-hover: #991b1b;
+
+  --rc-chart-2: #0369a1;
+  --rc-chart-grid: rgba(10, 14, 22, 0.08);
+
+  --rc-glass-bg: rgba(255, 255, 255, 0.72);
+  --rc-glass-bg-strong: rgba(255, 255, 255, 0.84);
+  --rc-glass-bg-subtle: rgba(10, 14, 22, 0.035);
+  --rc-glass-bg-hover: rgba(10, 14, 22, 0.065);
+  --rc-glass-border: rgba(10, 14, 22, 0.1);
+  --rc-glass-border-strong: rgba(10, 14, 22, 0.18);
+  --rc-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --rc-shadow-1: 0 1px 2px rgba(15, 20, 30, 0.06), 0 8px 24px -12px rgba(15, 20, 30, 0.2);
+  --rc-shadow-2: 0 24px 60px -24px rgba(15, 20, 30, 0.3);
+
+  --rc-ink-rgb: 10 14 22;
+  --rc-panel-bg: rgba(255, 255, 255, 0.97);
+  --rc-modal-bg: rgba(255, 255, 255, 0.98);
+  --rc-backdrop: rgba(20, 24, 32, 0.32);
+  --rc-chip-bg: rgba(255, 255, 255, 0.72);
+  --rc-demo-bg: rgba(255, 246, 228, 0.9);
+  --rc-text-shadow: none;
+  --rc-text-shadow-soft: none;
+}
+
 /* Navegadores sin backdrop-filter: vidrio más opaco para conservar legibilidad. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
     --rc-glass-bg: rgba(8, 10, 14, 0.9);
     --rc-glass-bg-strong: rgba(6, 8, 12, 0.96);
+  }
+  :root[data-theme='light'] {
+    --rc-glass-bg: rgba(255, 255, 255, 0.92);
+    --rc-glass-bg-strong: rgba(255, 255, 255, 0.97);
   }
 }
 

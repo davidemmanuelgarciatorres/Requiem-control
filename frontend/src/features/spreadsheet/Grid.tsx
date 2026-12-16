@@ -9,7 +9,7 @@ import { markedStyle, type CfBarMark, type CfMark } from './model/condformat';
 import { hiddenRowsOf } from './model/filter';
 import type { FunctionInfo } from './model/formula';
 import { formatValue } from './model/numfmt';
-import { shownAxis, tableAt, tableLook, tableRect, underTable } from './model/tables';
+import { shownAxis, tableAt, tableLook, tableRect, underTable, type TablePaint } from './model/tables';
 import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
 import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
 import { turnedAlign } from './measure';
@@ -60,6 +60,8 @@ type Props = {
    * un botón en cada título (abre la ventana de su columna; Alt+↓ desde el título) y los números de fila en color
    * mientras filtran. Quien solo puede ver, ve cuáles columnas filtran pero no las cambia. */
   filters?: readonly GridFilter[];
+  /** Cómo se dibujan los estilos de tabla: `screen` sobre la hoja oscura, `paper` (colores exactos) sobre la blanca. */
+  paint?: TablePaint;
   onFilterMenu?: (key: string | null, col: number, anchor: DOMRect) => void;
   /** Validación de datos de la celda activa: la flecha de su lista desplegable (`list` es su nombre accesible; null, sin
    * flecha) y su mensaje de entrada. */
@@ -209,7 +211,8 @@ export function Grid(p: Props) {
   // Las tablas que tocan lo que se dibuja y las filas y columnas que se ven (las bandas de una tabla alternan entre
   // las que se ven, como en Excel al filtrar).
   const tables = useMemo(() => (sheet.tables ?? []).filter((t) => intersects(tableRect(t), { r0: 0, c0: 0, r1, c1 })), [sheet.tables, r1, c1]);
-  const showing = useMemo(() => ({ rows: shownAxis(hiddenRowsOf(sheet)), cols: shownAxis(sheet.hidden_cols) }), [sheet]);
+  const paint = p.paint ?? 'screen';
+  const showing = useMemo(() => ({ rows: shownAxis(hiddenRowsOf(sheet)), cols: shownAxis(sheet.hidden_cols), paint }), [sheet, paint]);
   /** El estilo de la tabla de la celda, debajo del formato propio de la celda. */
   const ownStyle = (r: number, c: number, s: CellStyle | null): CellStyle | null => {
     const table = tables.length ? tableAt(tables, r, c) : undefined;
