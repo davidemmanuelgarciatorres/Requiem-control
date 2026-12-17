@@ -775,6 +775,19 @@ export const en: Dictionary = {
       results: "Results",
       cell: "Cell",
     },
+    cellStyles: {
+      title: "Cell styles",
+      hint: "Each style changes only its own parts (for example, «Good» changes the font and the fill); the rest of the cells' formatting stays.",
+      groups: { goodBad: "Good, bad and neutral", dataModel: "Data and model", titles: "Titles and headings", themed: "Themed cell styles", number: "Number format" },
+      names: {
+        Normal: "Normal", Bad: "Bad", Good: "Good", Neutral: "Neutral",
+        Calculation: "Calculation", "Check Cell": "Check cell", "Explanatory Text": "Explanatory text", Input: "Input",
+        "Linked Cell": "Linked cell", Note: "Note", Output: "Output", "Warning Text": "Warning text",
+        "Heading 1": "Heading 1", "Heading 2": "Heading 2", "Heading 3": "Heading 3", "Heading 4": "Heading 4", Title: "Title", Total: "Total",
+        Comma: "Comma", "Comma [0]": "Comma [0]", Currency: "Currency", "Currency [0]": "Currency [0]", Percent: "Percent",
+      } as Record<string, string>,
+      accent: "Accent{n}",
+    },
     orientation: {
       none: "Horizontal (no rotation)",
       up45: "Angle counterclockwise (45°)",
@@ -1493,6 +1506,7 @@ export const en: Dictionary = {
       formula_errors: "Formulas REQUIEM could not read ({n}): they show #ERROR!.",
       unknown_functions: "Formulas with functions REQUIEM does not have yet ({n}): they show #NAME?.",
       fonts: "Unavailable fonts: the default font is used.",
+      cell_styles: "Custom cell styles (not Excel's built-in ones): the cells keep their formatting, without the style name.",
       gradients: "Gradient fills: not imported.",
       patterns: "Pattern fills: their main color is used.",
       rotation: "Text rotated beyond 90° (for example, upside down): shown horizontally.",

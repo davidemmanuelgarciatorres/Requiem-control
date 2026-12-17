@@ -5,12 +5,15 @@ b negrita · i cursiva · u subrayado (single|double) · s tachado · ff fuente 
 bg relleno · ha alineación horizontal · va alineación vertical · wr ajustar texto · ind sangría ·
 nf formato numérico (códigos de Excel: "#,##0.00", "0%", "dd/mm/yyyy"…) · bt/bb/bl/br bordes por lado ·
 ts subíndice o superíndice (sub|super) · rot texto girado (grados de -90 a 90; positivo = hacia arriba, como Excel) ·
-vt texto vertical (letras una debajo de otra) · sh reducir hasta ajustar.
+vt texto vertical (letras una debajo de otra) · sh reducir hasta ajustar · cn estilo de celda integrado de Excel que
+tiene la celda (su nombre en inglés: «Good», «Heading 1»; ver `cell_styles.py`).
 """
 
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.sheets import cell_styles
 
 FONTS = ("Inter", "Arial", "Calibri", "Verdana", "Georgia", "Times New Roman", "Courier New", "Roboto Mono")
 Color = str
@@ -48,6 +51,14 @@ class StylePatch(BaseModel):
     rot: int | None = Field(default=None, ge=-90, le=90)
     vt: bool | None = None
     sh: bool | None = None
+    cn: str | None = None
+
+    @field_validator("cn")
+    @classmethod
+    def _known_style(cls, v: str | None) -> str | None:
+        if v is not None and v not in cell_styles.NAMES:
+            raise ValueError("Ese estilo de celda no existe.")
+        return v
 
     @field_validator("rot")
     @classmethod

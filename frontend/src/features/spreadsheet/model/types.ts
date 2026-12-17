@@ -18,6 +18,8 @@ export type CellStyle = {
   /** Subíndice o superíndice (toda la celda) · texto girado en grados (-90 a 90, positivo hacia arriba, como Excel) ·
    *  texto vertical (letras una debajo de otra) · reducir hasta ajustar. */
   ts?: 'sub' | 'super'; rot?: number; vt?: boolean; sh?: boolean;
+  /** Estilo de celda aplicado (Inicio → Estilos de celda; su nombre en inglés, como lo guarda Excel). */
+  cn?: string;
 };
 export type StylePatch = { [K in keyof CellStyle]?: CellStyle[K] | null };
 

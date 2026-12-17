@@ -16,7 +16,7 @@ from typing import Any
 from openpyxl import Workbook as XWorkbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.cell import Cell as XCell
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Alignment, Border, Font, NamedStyle, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet import _writer as sheet_writer
@@ -26,7 +26,7 @@ from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.writer.theme import theme_xml
 from openpyxl.xml.functions import Element, SubElement
 
-from app.sheets import filtering, page
+from app.sheets import cell_styles, filtering, page
 from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
 from app.sheets.files import autofilter, condformats, validations, xlsx_tables
@@ -283,17 +283,38 @@ def _constant(cell: XCell, value: dict[str, Any] | None, raw: str | None) -> Non
 
 def _apply_style(cell: XCell, style: dict[str, Any], cache: dict[str, dict[str, Any]]) -> None:
     key = json.dumps(style, sort_keys=True)
+    named = style.get("cn")
+    if named not in cell_styles.BY_NAME:
+        named = None
     parts = cache.get(key)
     if parts is None:
-        parts = cache[key] = _style_parts(style)
+        # Con un estilo de celda, la celda parte del formato del estilo: se escriben todas sus partes.
+        parts = cache[key] = _style_parts(style, full=named is not None)
+    if named:
+        _use_cell_style(cell, named)
     for attr, obj in parts.items():
         setattr(cell, attr, obj)
 
 
-def _style_parts(st: dict[str, Any]) -> dict[str, Any]:
+def _use_cell_style(cell: XCell, name: str) -> None:
+    """La celda apunta al estilo de celda integrado (Inicio → Estilos de celda); el libro lo lleva con su `builtinId`
+    y su formato de Excel 2013 en adelante (ver xlsx_cell_styles)."""
+    book: Any = cell.parent.parent
+    if name not in book.named_styles:
+        style = cell_styles.BY_NAME[name]
+        named = NamedStyle(name=name, builtinId=style.builtin)
+        for attr, obj in _style_parts(dict(style.look), full=True).items():
+            setattr(named, attr, obj)
+        book.add_named_style(named)
+    cell.style = name
+
+
+def _style_parts(st: dict[str, Any], full: bool = False) -> dict[str, Any]:
+    """Fuente, relleno, alineación, bordes y formato de número de openpyxl para un formato de REQUIEM. `full`: también
+    las partes que no tiene (con lo predeterminado), para quitar las de un estilo de celda."""
     out: dict[str, Any] = {}
     font_keys = ("b", "i", "u", "s", "ff", "fs", "fc", "ts")
-    if any(k in st for k in font_keys):
+    if full or any(k in st for k in font_keys):
         out["font"] = Font(
             name=st.get("ff") or _BASE_FONT[0],
             size=st.get("fs") or _BASE_FONT[1],
@@ -306,7 +327,9 @@ def _style_parts(st: dict[str, Any]) -> dict[str, Any]:
         )
     if st.get("bg"):
         out["fill"] = PatternFill("solid", fgColor=st["bg"][1:].upper())
-    if any(k in st for k in ("ha", "va", "wr", "ind", "rot", "vt", "sh")):
+    elif full:
+        out["fill"] = PatternFill()
+    if full or any(k in st for k in ("ha", "va", "wr", "ind", "rot", "vt", "sh")):
         out["alignment"] = Alignment(
             horizontal=st.get("ha"),
             vertical=_VA.get(st.get("va") or "bottom"),
@@ -319,12 +342,14 @@ def _style_parts(st: dict[str, Any]) -> dict[str, Any]:
     for key, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
         if b := st.get(key):
             sides[side] = Side(style=b.get("s", "thin"), color=str(b.get("c", "#000000"))[1:].upper())
-    if sides:
+    if sides or full:
         out["border"] = Border(
             top=sides.get("top"), bottom=sides.get("bottom"), left=sides.get("left"), right=sides.get("right")
         )
     if st.get("nf"):
         out["number_format"] = excel_code(st["nf"])
+    elif full:
+        out["number_format"] = "General"
     return out
 
 

@@ -74,6 +74,15 @@ export function neededHeight(text: string, s: CellStyle | null, width: number): 
 }
 
 /**
+ * La altura de fila que pide una letra de `fs` puntos en una línea (24 px con la de 10 pt), o null si cabe en la fila
+ * predeterminada: «Título» (18 pt) pide 39 px; «Título 1» (15 pt), 33.
+ */
+export function rowHeightFor(fs: number, defaultHeight: number): number | null {
+  const need = Math.ceil(fontPx({ fs }) * 1.35) + 6;
+  return need > defaultHeight + 2 ? need : null;
+}
+
+/**
  * Alineación «General» del texto girado o vertical, como la muestra Excel (y como LibreOffice la fija al abrir un
  * XLSX): hacia arriba (1° a 89°) y a -90°, a la izquierda; hacia abajo, a 90° y el texto vertical, a la derecha.
  */

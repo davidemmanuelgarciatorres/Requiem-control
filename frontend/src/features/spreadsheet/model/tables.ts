@@ -1,5 +1,5 @@
 import { parseRange } from './a1';
-import { contrast } from './color';
+import { contrast, SCREEN_PAGE } from './color';
 import { filterOf, mergeSpans, type AutoFilter, type TableFilterState } from './filter';
 import { TABLE_STYLE_DATA } from './tableStyleData';
 import type { BorderSide, CellStyle, Rect, SheetMeta } from './types';
@@ -267,7 +267,7 @@ export const ALL_SHOWN: Shown = shownAxis([]);
  */
 export type TablePaint = 'screen' | 'paper';
 /** Fondo de la hoja (--rc-sheet-bg en styles/spreadsheet.css) y color de borde automático (el de Inicio → Bordes). */
-const PAGE = '#0A0D13';
+const PAGE = SCREEN_PAGE;
 const SCREEN_LINE = '#8590A3';
 
 type Box = { r0: number; c0: number; r1: number; c1: number };

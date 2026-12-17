@@ -337,7 +337,12 @@ que lee el JSON de la hoja sin importar `tables.py`, así no hay ciclo de import
 avanzado (`app/sheets/advanced_filter.py`, operación `advanced_filter`) evalúa el rango de criterios con el mismo
 comparador de CONTAR.SI y, para los criterios calculados, el evaluador de fórmulas desplazado a cada fila; en el lugar
 se guarda como el filtro de la hoja con `advanced` (criterios, su hoja, únicos) y sin columnas, así todo lo que salta
-lo filtrado lo respeta sin cambios; copiar a otro lugar escribe celdas con inversa `restore_cells`. Detalle, los 14
+lo filtrado lo respeta sin cambios; copiar a otro lugar escribe celdas con inversa `restore_cells`. Los estilos de celda
+(`app/sheets/cell_styles.py`, que genera también `model/cellStyleData.ts` para la hoja) son los 47 integrados de
+Excel; la operación `cell_style` cambia solo las partes del formato que incluye cada estilo y deja el nombre en la
+clave `cn` de la celda, que XLSX guarda como estilo con nombre y `builtinId` (`files/xlsx_cell_styles.py`, que lee los
+nombres directamente de `styles.xml` porque openpyxl los renumera) y ODS como estilo común «Excel Built-in …» del que
+hereda la celda, igual que LibreOffice (`files/odf_cell_styles.py`). Detalle, los 14
 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API

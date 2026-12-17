@@ -820,6 +820,19 @@ export const es = {
       totalsList: "Funciones de la fila de totales",
       totalFns: { none: "Ninguno", average: "Promedio", count: "Recuento", countNums: "Contar números", max: "Máx.", min: "Mín.", sum: "Suma", stdDev: "Desvest", var: "Var", more: "Más funciones…" },
     },
+    cellStyles: {
+      title: "Estilos de celda",
+      hint: "Cada estilo cambia solo lo suyo (por ejemplo, «Bueno» cambia la fuente y el relleno); el resto del formato de las celdas se queda.",
+      groups: { goodBad: "Bueno, malo y neutral", dataModel: "Datos y modelo", titles: "Títulos y encabezados", themed: "Estilos de celda temáticos", number: "Formato de número" },
+      names: {
+        Normal: "Normal", Bad: "Incorrecto", Good: "Bueno", Neutral: "Neutral",
+        Calculation: "Cálculo", "Check Cell": "Celda de comprobación", "Explanatory Text": "Texto explicativo", Input: "Entrada",
+        "Linked Cell": "Celda vinculada", Note: "Notas", Output: "Salida", "Warning Text": "Texto de advertencia",
+        "Heading 1": "Título 1", "Heading 2": "Título 2", "Heading 3": "Título 3", "Heading 4": "Encabezado 4", Title: "Título", Total: "Total",
+        Comma: "Millares", "Comma [0]": "Millares [0]", Currency: "Moneda", "Currency [0]": "Moneda [0]", Percent: "Porcentaje",
+      } as Record<string, string>,
+      accent: "Énfasis{n}",
+    },
     orientation: {
       none: "Horizontal (sin girar)",
       up45: "Ángulo ascendente (45°)",
@@ -1494,6 +1507,7 @@ export const es = {
       formula_errors: "Fórmulas que REQUIEM no pudo leer ({n}): muestran #ERROR!.",
       unknown_functions: "Fórmulas con funciones que REQUIEM todavía no tiene ({n}): muestran #NAME?.",
       fonts: "Fuentes no disponibles: se usa la fuente predeterminada.",
+      cell_styles: "Estilos de celda propios del archivo (no los integrados de Excel): las celdas conservan su formato, sin el nombre del estilo.",
       gradients: "Rellenos degradados: no se importaron.",
       patterns: "Rellenos con trama: se usa su color principal.",
       rotation: "Texto girado más de 90° (por ejemplo, de cabeza): se muestra horizontal.",

@@ -607,3 +607,16 @@
 .rc-tstyle { display: grid; grid-template-columns: repeat(5, 11px); grid-template-rows: repeat(5, 7px); background: var(--rc-sheet-bg); }
 .rc-tstyle > span { box-sizing: border-box; }
 .rc-tstyle--none > span { border-right: 1px solid var(--rc-sheet-grid); border-bottom: 1px solid var(--rc-sheet-grid); }
+/* Estilos de celda: una muestra dibujada con el estilo, sobre el fondo de la hoja (decorativa: el texto sale de
+   data-sample), y el nombre debajo */
+.rc-cstyle-gallery__grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+.rc-cstyle-pick { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px; min-height: 0; }
+.rc-cstyle {
+  display: flex; align-items: center; box-sizing: border-box; width: 100%; height: 30px; padding: 0 6px; overflow: hidden;
+  background: var(--rc-sheet-bg); color: var(--rc-text); font-size: 12px; line-height: 1.1; white-space: nowrap;
+}
+.rc-cstyle::before { content: attr(data-sample); overflow: hidden; text-overflow: ellipsis; }
+.rc-cstyle-pick__name {
+  overflow: hidden; color: var(--rc-text); font-size: var(--rc-fs-xs, 12px); line-height: 1.2; text-align: left;
+  white-space: nowrap; text-overflow: ellipsis;
+}

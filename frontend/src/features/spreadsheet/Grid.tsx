@@ -4,7 +4,7 @@ import { cellText } from './CellText';
 import { CfIcon } from './CondIcons';
 import { useFormulaAssist } from './FormulaAssist';
 import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
-import { autoTextColor } from './model/color';
+import { autoTextColor, readableOn, SCREEN_PAGE } from './model/color';
 import { markedStyle, type CfBarMark, type CfMark } from './model/condformat';
 import { hiddenRowsOf } from './model/filter';
 import type { FunctionInfo } from './model/formula';
@@ -81,7 +81,7 @@ type Props = {
 
 const BORDER_W: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double' };
 
-function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean, turned = false): CSSProperties {
+function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean, turned = false, paint: TablePaint = 'paper'): CSSProperties {
   // El texto girado o vertical con alineación «General» va a la izquierda o a la derecha según el ángulo (como Excel).
   const ha = s?.ha ?? (turned ? turnedAlign(s) : undefined) ?? (isNumber ? 'right' : isCenter ? 'center' : 'left');
   const css: CSSProperties = {
@@ -95,7 +95,8 @@ function cellCss(s: CellStyle | null, isNumber: boolean, isCenter: boolean, turn
   const deco = [s.u ? 'underline' : '', s.s ? 'line-through' : ''].filter(Boolean).join(' ');
   if (deco) css.textDecoration = deco;
   if (s.u === 'double') css.textDecorationStyle = 'double';
-  if (s.fc) css.color = s.fc;
+  // En la hoja oscura, una letra sin relleno que casi no se leería (el gris azulado de «Título», el negro) se aclara.
+  if (s.fc) css.color = paint === 'screen' && !s.bg ? readableOn(s.fc, SCREEN_PAGE) : s.fc;
   else if (s.bg) css.color = autoTextColor(s.bg);
   if (s.bg) css.background = s.bg;
   if (s.ff) css.fontFamily = `'${s.ff}', sans-serif`;
@@ -315,7 +316,7 @@ export function Grid(p: Props) {
     }
     const style: CSSProperties = {
       left: cols.start(c) - ox, top: rows.start(r) - oy, width, height,
-      ...cellCss(st, isNumber, isCenter, turned),
+      ...cellCss(st, isNumber, isCenter, turned, paint),
       ...(spill ? { overflow: 'visible', zIndex: 1 } : null),
     };
     return (
@@ -822,7 +823,7 @@ export function Grid(p: Props) {
         <textarea ref={editorRef} className="rc-grid-editor" aria-label={a1(active.r, active.c)} value={p.editing.value} spellCheck={false} maxLength={32767}
           onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey} onSelect={assist.sync} onClick={assist.sync}
           onFocus={assist.onFocus} onBlur={assist.onBlur} {...(fromBar ? {} : assist.a11y)}
-          style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(ownStyle(active.r, active.c, activeCell?.s ?? null), false, false) }} />
+          style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(ownStyle(active.r, active.c, activeCell?.s ?? null), false, false, false, paint) }} />
       )}
       {listLabel && (
         <button type="button" className="rc-grid-dropdown" tabIndex={-1} aria-haspopup="listbox" aria-label={listLabel} title={listLabel}

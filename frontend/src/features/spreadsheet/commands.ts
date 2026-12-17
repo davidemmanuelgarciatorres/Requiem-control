@@ -57,6 +57,8 @@ export type CommandContext = {
   validation: (action: 'dialog' | 'list' | 'circle' | 'clearCircles') => void;
   /** Inicio → Formato condicional (reglas rápidas, galerías, nueva regla, borrar y administrar). */
   condFormat: () => void;
+  /** Inicio → Estilos de celda (la galería de estilos integrados). */
+  cellStyles: () => void;
   /** Insertar → Tabla (el cuadro «Crear tabla»), Inicio → Dar formato como tabla (la galería de estilos) y, en Diseño de
    * tabla, cambiar el nombre o el tamaño de la tabla activa o convertirla en rango. */
   tables: (action: 'insert' | 'format' | 'rename' | 'resize' | 'convert') => void;
@@ -269,6 +271,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     circleInvalid: () => ctx.validation('circle'),
     clearCircles: () => ctx.validation('clearCircles'),
     conditionalFormat: () => ctx.condFormat(),
+    cellStyles: () => ctx.cellStyles(),
     formatAsTable: () => ctx.tables('format'),
     table: () => ctx.tables('insert'),
     // Diseño de tabla (menú contextual)

@@ -19,12 +19,12 @@ from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
-from app.sheets import condformat, filtering, ranged, validation, values
+from app.sheets import cell_styles, condformat, filtering, ranged, validation, values
 from app.sheets import tables as tbl
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
-from app.sheets.files import odf_condformats, odf_filter, odf_validations
+from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_validations
 from app.sheets.files.autofilter import merge_spans
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
@@ -107,7 +107,9 @@ def style_body(st: dict[str, Any]) -> str:
     if st.get("va"):
         cell_props.append(f'style:vertical-align="{st["va"]}"')
     for key, side in (("bt", "top"), ("bb", "bottom"), ("bl", "left"), ("br", "right")):
-        if b := st.get(key):
+        if (b := st.get(key)) == "none":  # anula el borde de un estilo de celda
+            cell_props.append(f'fo:border-{side}="none"')
+        elif b:
             kind = b.get("s", "thin")
             line = (
                 "double"
@@ -118,6 +120,12 @@ def style_body(st: dict[str, Any]) -> str:
                 if kind == "dotted"
                 else "solid"
             )
+            if kind == "double":  # con el grosor de cada línea (sin él, LibreOffice la guarda en XLSX como fina)
+                cell_props.append(
+                    f'fo:border-{side}="0.0244in double {b.get("c", "#000000")}" '
+                    f'style:border-line-width-{side}="0.0071in 0.0102in 0.0071in"'
+                )
+                continue
             cell_props.append(f'fo:border-{side}="{_BORDER_WIDTH.get(kind, "2.01pt")} {line} {b.get("c", "#000000")}"')
     if st.get("ha"):
         cell_props.append('style:text-align-source="fix"')
@@ -152,7 +160,9 @@ def style_body(st: dict[str, Any]) -> str:
             text.append('style:text-underline-type="double"')
     if st.get("s") is not None:
         text.append(f'style:text-line-through-style="{"solid" if st["s"] else "none"}"')
-    if st.get("fc"):
+    if st.get("fc") == odf_cell_styles.WINDOW:  # automático (anula el color de un estilo de celda)
+        text.append('style:use-window-font-color="true"')
+    elif st.get("fc"):
         text.append(f'fo:color="{st["fc"]}"')
     if st.get("fs"):
         text.append(f'fo:font-size="{int(st["fs"])}pt"')
@@ -171,13 +181,28 @@ def style_body(st: dict[str, Any]) -> str:
 
 
 class _CondStyles:
-    """Los estilos del formato condicional: LibreOffice los busca por nombre entre los estilos con nombre (styles.xml),
-    no entre los automáticos. Sus formatos de número también van ahí."""
+    """Los estilos con nombre (styles.xml): los del formato condicional (LibreOffice los busca por nombre entre estos,
+    no entre los automáticos) y los estilos de celda integrados que se usan. Sus formatos de número también van ahí."""
 
     def __init__(self) -> None:
         self.names: dict[str, str] = {}
         self.numbers: dict[str, str | None] = {}
+        self.cell_styles: dict[str, str] = {}
         self.xml: list[str] = []
+
+    def cell_style(self, cn: str) -> str:
+        """El estilo con nombre de un estilo de celda (como los que crea LibreOffice al abrir un XLSX)."""
+        if cn not in self.cell_styles:
+            name = self.cell_styles[cn] = odf_cell_styles.style_name(cn)
+            look = dict(cell_styles.BY_NAME[cn].look)
+            attrs = (
+                f'style:name="{name}" style:display-name={quoteattr(odf_cell_styles.PREFIX + cn)} '
+                'style:family="table-cell" style:parent-style-name="Default"'
+            )
+            if (code := look.get("nf")) and (data := self.number(code)):
+                attrs += f' style:data-style-name="{data}"'
+            self.xml.append(f"<style:style {attrs}>{style_body(look)}</style:style>")
+        return self.cell_styles[cn]
 
     def name(self, st: dict[str, Any]) -> str:
         key = json.dumps(st, sort_keys=True)
@@ -203,13 +228,25 @@ class _CondStyles:
 class _Styles:
     """Estilos automáticos (celdas, números, columnas, filas, tablas), sin repetir los iguales."""
 
-    def __init__(self) -> None:
+    def __init__(self, named: _CondStyles) -> None:
+        self.named = named
         self.cells: dict[str, str] = {}
         self.numbers: dict[str, str | None] = {}
         self.columns: dict[int, str] = {}
         self.rows: dict[tuple[int, bool], str] = {}
         self.tables: dict[tuple[bool, str | None], str] = {}
         self.xml: list[str] = []
+
+    def general(self) -> str:
+        """El formato General (el «Estándar» de LibreOffice), para anular el número de un estilo de celda."""
+        if "General" not in self.numbers:
+            self.numbers["General"] = "NG"
+            self.xml.insert(
+                0,
+                '<number:number-style style:name="NG"><number:number number:min-integer-digits="1"/>'
+                "</number:number-style>",
+            )
+        return "NG"
 
     def number(self, code: str) -> str | None:
         if code not in self.numbers:
@@ -226,10 +263,18 @@ class _Styles:
             return self.cells[key]
         name = f"ce{len(self.cells) + 1}"
         self.cells[key] = name
-        attrs = f'style:name="{name}" style:family="table-cell" style:parent-style-name="Default"'
-        if st.get("nf") and (data := self.number(st["nf"])):
-            attrs += f' style:data-style-name="{data}"'
-        body = style_body(st)
+        parent, own = "Default", st
+        cn = st.get("cn")
+        if isinstance(cn, str) and cn in cell_styles.BY_NAME:  # hereda del estilo de celda y anula lo que ya no tiene
+            parent = self.named.cell_style(cn)
+            own = {**st, **odf_cell_styles.resets(cn, st)}
+        attrs = f'style:name="{name}" style:family="table-cell" style:parent-style-name="{parent}"'
+        inherited = parent != "Default" and st.get("nf") == cell_styles.BY_NAME[str(cn)].look.get("nf")
+        if st.get("nf") and not inherited and (data := self.number(st["nf"])):
+            attrs += f' style:data-style-name="{data}"'  # (el del estilo de celda se hereda tal cual)
+        elif parent != "Default" and not inherited and "nf" in cell_styles.BY_NAME[str(cn)].look:
+            attrs += f' style:data-style-name="{self.general()}"'
+        body = style_body(own)
         self.xml.append(f"<style:style {attrs}>{body}</style:style>")
         return name
 
@@ -343,8 +388,8 @@ def _cell_xml(
 def build_ods(
     name: str, settings: dict[str, Any], sheets: list[SheetRows], defined: list[dict[str, Any]] | None = None
 ) -> bytes:
-    styles = _Styles()
     cond = _CondStyles()
+    styles = _Styles(cond)
     ctx = {
         "styles": styles,
         "cond": cond,

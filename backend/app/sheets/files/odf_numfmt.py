@@ -263,11 +263,26 @@ def _section_code(el: Element) -> str:
     return "".join(out)
 
 
+def _is_general(el: Element) -> bool:
+    """El «Estándar» de LibreOffice (su formato General): un número sin decimales fijos ni nada más; lo usan sus
+    estilos con nombre, como los «Excel Built-in …» de los estilos de celda."""
+    children = list(el)
+    return (
+        el.tag == _q("number:number-style")
+        and len(children) == 1
+        and children[0].tag == _q("number:number")
+        and children[0].get(_q("number:decimal-places")) is None
+        and children[0].get(_q("number:grouping")) in (None, "false")
+    )
+
+
 def excel_code(name: str, styles: dict[str, Element]) -> str | None:
     """Código de Excel de un estilo de número de ODS (con sus secciones). None si no tiene equivalente."""
     el = styles.get(name)
     if el is None:
         return None
+    if _is_general(el):
+        return "General"
     main = _section_code(el)
     pos = neg = None
     for m in el.findall(_q("style:map")):

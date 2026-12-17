@@ -21,7 +21,19 @@ from sqlalchemy.orm import Session
 from app.errors import ApiError
 from app.models import Workbook, WorkbookSheet
 from app.sheets import advanced_filter as af
-from app.sheets import condformat, display, filtering, page, ranged, search, sorting, table_looks, validation, values
+from app.sheets import (
+    cell_styles,
+    condformat,
+    display,
+    filtering,
+    page,
+    ranged,
+    search,
+    sorting,
+    table_looks,
+    validation,
+    values,
+)
 from app.sheets import tables as tbl
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
@@ -155,6 +167,23 @@ class StyleRanges(_SheetOp):
     ranges: list[list[int]] = Field(min_length=1, max_length=20)
     patch: StylePatch
     visible: bool = False  # solo lo que se ve: como Excel, las filas que oculta el filtro no cambian
+
+
+class CellStyleApply(_SheetOp):
+    """Aplica un estilo de celda integrado (Inicio → Estilos de celda): cambia las partes del formato que incluye el
+    estilo y la celda lo recuerda (`cell_styles.patch_for`)."""
+
+    type: Literal["cell_style"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=20)
+    name: str
+    visible: bool = False  # solo lo que se ve, como «style»
+
+    @field_validator("name")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        if v not in cell_styles.BY_NAME:
+            raise ValueError("Ese estilo de celda no existe.")
+        return v
 
 
 class Dims(_SheetOp):
@@ -615,6 +644,7 @@ Op = Annotated[
     | RestoreCells
     | Clear
     | StyleRanges
+    | CellStyleApply
     | Dims
     | ShiftCells
     | Resize
@@ -1333,6 +1363,12 @@ class Applier:
             prev.append(self._prev(r, c, before))
         self._write(sheet, states, values_changed=False)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
+
+    def _op_cell_style(self, op: CellStyleApply) -> list[dict[str, Any]]:
+        patch = StylePatch.model_validate(cell_styles.patch_for(op.name))
+        return self._op_style(
+            StyleRanges(type="style", sheet=op.sheet, ranges=op.ranges, patch=patch, visible=op.visible)
+        )
 
     def _op_copy(self, op: CopyRange) -> list[dict[str, Any]]:
         src_sheet, dst_sheet = self.sheet(op.src_sheet), self.sheet(op.sheet)
@@ -3634,6 +3670,6 @@ def batch_kind(ops: list[Any]) -> str:
         return "structure"
     if any(t.startswith("sheet_") for t in types):
         return "sheets"
-    if types <= {"style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
+    if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

@@ -1606,6 +1606,81 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('cell styles: the gallery from Home, Good keeps the number format, Comma and Percent, the active style, undo and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Ventas');
+    await typeIn(page, 'A2', '1234.5');
+    await typeIn(page, 'A3', '0.25');
+    await typeIn(page, 'A4', 'Resumen');
+    const gallery = page.getByRole('dialog', { name: 'Estilos de celda' });
+    const pick = async (ref: string, name: string) => {
+      await goTo(page, ref);
+      await menu(page, 'Inicio').click();
+      await page.getByRole('menuitem', { name: 'Estilos de celda', exact: true }).click();
+      await expect(gallery).toBeVisible();
+      await gallery.getByRole('button', { name, exact: true }).click();
+      await expect(gallery).toHaveCount(0);
+    };
+
+    // «Bueno» cambia la fuente y el relleno (quita la negrita), pero no la alineación.
+    await goTo(page, 'A1');
+    await page.getByRole('button', { name: 'Negrita' }).click();
+    await expect(cell(page, 'A1')).toHaveCSS('font-weight', '700');
+    await page.getByRole('button', { name: 'Centrar', exact: true }).click();
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Estilos de celda', exact: true }).click();
+    await expect(gallery.getByRole('group', { name: 'Bueno, malo y neutral' }).getByRole('button')).toHaveCount(4);
+    await expect(gallery.getByRole('button', { name: 'Normal', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await gallery.getByRole('button', { name: 'Bueno', exact: true }).click();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', 'rgb(198, 239, 206)');
+    await expect(cell(page, 'A1')).toHaveCSS('color', 'rgb(0, 97, 0)');
+    await expect(cell(page, 'A1')).toHaveCSS('font-weight', '400');
+    await expect(cell(page, 'A1')).toHaveCSS('justify-content', 'center');
+
+    // Formato de número: «Millares» y «Porcentaje» cambian solo el número.
+    await pick('A2', 'Millares');
+    await expect(cell(page, 'A2')).toContainText('1,234.50');
+    await pick('A3', 'Porcentaje');
+    await expect(cell(page, 'A3')).toHaveText('25%');
+    // «Título» en la hoja oscura: su gris azulado se aclara para leerse (la celda guarda el color de Excel).
+    const plain = await cell(page, 'A4').evaluate((e) => getComputedStyle(e).color);
+    await pick('A4', 'Título');
+    await expect(cell(page, 'A4')).not.toHaveCSS('color', plain);
+    await expect(cell(page, 'A4')).not.toHaveCSS('color', 'rgb(68, 84, 106)');
+    // Como en Excel, la fila crece para que quepa la letra más grande (y deshacer la devuelve).
+    const height = (ref: string) => cell(page, ref).evaluate((e) => e.getBoundingClientRect().height);
+    const normal = await height('A3');
+    await expect.poll(() => height('A4')).toBeGreaterThan(normal * 1.4);
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Deshacer devuelve el formato anterior.
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A4')).toHaveCSS('color', plain);
+    await expect.poll(() => height('A4')).toBe(normal);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A3')).toHaveText('0.25');
+
+    // La galería marca el estilo de la celda activa y, al recargar, todo sigue.
+    await page.reload();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', 'rgb(198, 239, 206)');
+    await expect(cell(page, 'A2')).toContainText('1,234.50');
+    await expect(cell(page, 'A3')).toHaveText('0.25');
+    await goTo(page, 'A1');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Estilos de celda', exact: true }).click();
+    await expect(gallery.getByRole('button', { name: 'Bueno', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(gallery).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

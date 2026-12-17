@@ -119,7 +119,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
 export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter', 'advancedFilter', 'validation', 'dropdown', 'circleInvalid', 'clearCircles',
-  'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable',
+  'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable', 'cellStyles',
   'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
   'tableBandedCols', 'tableFilterButton', 'tableStyles',
 ]);

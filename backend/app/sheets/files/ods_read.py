@@ -18,12 +18,12 @@ from typing import Any
 from xml.etree import ElementTree
 
 from app.errors import ApiError
-from app.sheets import values
+from app.sheets import cell_styles, values
 from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import odf_condformats, odf_filter, odf_validations
+from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_validations
 from app.sheets.files.condformats import Neutral
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
@@ -190,6 +190,7 @@ class _Reader:
         # reglas), el formato de cada estilo de las reglas, las condiciones de ODF 1.2 (`style:map`) de los estilos de
         # celda y las reglas que salen de ellas por hoja (solo se usan si el libro no trae la extensión de LibreOffice).
         self.display_names: dict[str, str] = {}
+        self.common: set[str] = set()  # estilos con nombre (styles.xml)
         self.cond_cache: dict[str | None, dict[str, Any] | None] = {}
         self.style_maps: dict[str, list[tuple[str, str, str]]] = {}
         self.map_rules: dict[int, list[Neutral]] = {}
@@ -227,6 +228,8 @@ class _Reader:
         for section in ("office:font-face-decls", "office:styles", "office:automatic-styles"):
             for container in root.iter(q(section)):
                 self._collect(container)
+                if section == "office:styles":
+                    self.common.update(el.get(q("style:name")) or "" for el in container)
         default = self.styles.get("Default")
         if default is not None:
             self.default_props = {**self.default_props, **self._resolve("Default")}
@@ -244,7 +247,11 @@ class _Reader:
         if el is None or depth > 10:
             return {}
         parent = el.get(q("style:parent-style-name"))
-        return {**(self._resolve(parent, depth + 1) if parent else {}), **self._props(el)}
+        own = self._props(el)
+        out = {**(self._resolve(parent, depth + 1) if parent else {}), **own}
+        if own.get(q("style:use-window-font-color")) == "true" and q("fo:color") not in own:
+            out.pop(q("fo:color"), None)  # color automático: anula el del estilo del que hereda
+        return out
 
     def cell_style(self, name: str | None) -> dict[str, Any] | None:
         if name not in self.cell_cache:
@@ -342,7 +349,34 @@ class _Reader:
                     st["nf"] = code
                 else:
                     self.report.warn("number_formats", self.sheet.name if self.sheet else None, item=code[:40])
+        if named := self._cell_style_name(name):
+            cn, own_format = named
+            st["cn"] = cn
+            # El ODS no tiene los espacios («_-») ni el relleno («*») de los formatos de contabilidad: si la celda usa
+            # el formato de número de su estilo sin cambiarlo, vale el código de Excel del estilo.
+            if (code := cell_styles.BY_NAME[cn].look.get("nf")) and ds and ds == own_format:
+                st["nf"] = code
         return _valid(st)
+
+    def _cell_style_name(self, name: str) -> tuple[str, str | None] | None:
+        """El estilo de celda integrado del que hereda (el primer estilo con nombre de la cadena, si es uno de los
+        «Excel Built-in …») y su formato de número; con otro estilo con nombre, la celda conserva su formato y se
+        avisa."""
+        el = self.styles.get(name)
+        for _ in range(10):
+            if el is None:
+                return None
+            style = el.get(q("style:name")) or ""
+            if style in self.common:
+                if style == "Default":
+                    return None
+                display = el.get(q("style:display-name")) or style
+                if (cn := odf_cell_styles.builtin_of(display)) is None:
+                    self.report.warn("cell_styles", self.sheet.name if self.sheet else None, item=display[:40])
+                    return None
+                return cn, el.get(q("style:data-style-name"))
+            el = self.styles.get(el.get(q("style:parent-style-name")) or "")
+        return None
 
     def cond_style(self, name: str | None) -> dict[str, Any] | None:
         """El formato que aplica una regla de formato condicional: lo que pone su estilo con nombre, sin lo que hereda
@@ -831,7 +865,8 @@ def _border(value: str | None) -> dict[str, str] | None:
     elif kind == "dotted":
         style = "dotted"
     else:
-        style = "thin" if width < 1.5 else "medium" if width < 2.5 else "thick"
+        # LibreOffice (y el ODS de REQUIEM): delgada 0.74 pt, mediana 1.76 pt y gruesa 2.49 pt.
+        style = "thin" if width < 1.5 else "medium" if width < 2.1 else "thick"
     return {"s": style, "c": m.group(4).upper()}
 
 

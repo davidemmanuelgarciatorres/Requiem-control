@@ -27,7 +27,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
-    filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), tables: spy('tables'), tableOption: spy('tableOption'),
+    filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), tables: spy('tables'), tableOption: spy('tableOption'),
     shiftCells: spy('shiftCells'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
@@ -79,6 +79,12 @@ describe('spreadsheet commands', () => {
     h.sortDesc!();
     h.sort!();
     expect((ctx.sort as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['asc', 'desc', 'dialog']);
+  });
+
+  it('Inicio → Estilos de celda abre la galería', () => {
+    const { ctx } = spyContext();
+    availableHandlers(ctx).cellStyles!();
+    expect(ctx.cellStyles).toHaveBeenCalledTimes(1);
   });
 
   it('Insertar → Tabla abre «Crear tabla» y Dar formato como tabla, la galería de estilos', () => {

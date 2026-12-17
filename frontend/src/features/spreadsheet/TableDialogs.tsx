@@ -46,7 +46,7 @@ export function TableStylePreview({ style, options }: { style: string | null; op
 }
 
 /** Flechas, Inicio y Fin recorren las muestras (arriba y abajo, una fila de la cuadrícula). */
-function galleryKeys(e: KeyboardEvent<HTMLDivElement>) {
+export function galleryKeys(e: KeyboardEvent<HTMLDivElement>) {
   const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-style]')];
   const i = items.indexOf(document.activeElement as HTMLButtonElement);
   if (i < 0) return;

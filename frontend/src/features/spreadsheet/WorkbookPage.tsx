@@ -11,6 +11,7 @@ import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
 import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ShiftChoice, type ShiftMode, type TableOption } from './commands';
+import { CellStyleGallery } from './CellStyleGallery';
 import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
 import { CondManager } from './CondManager';
 import { CondRuleDialog } from './CondRuleDialog';
@@ -28,10 +29,10 @@ import { CreateTableDialog, ResizeTableDialog, TableStyleGallery, useStyleName }
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
-import { neededHeight, neededWidth } from './measure';
+import { neededHeight, neededWidth, rowHeightFor } from './measure';
 import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, rectLabel, toList } from './model/a1';
 import {
-  advancedFilterOp, filterApplyOp, filterColumnOp, filterCounts, filteredOut, filteredRowsOf, filterOf, filterRect, filterToggleOp, isFiltering,
+  advancedFilterOp, filterApplyOp, filterColumnOp, filterCounts, filteredOut, filteredRowsOf, filterOf, filterRect, filterToggleOp, hiddenRowsOf, isFiltering,
   sheetRangeText, type AdvancedRequest, type AutoFilter,
   type FilterValues,
 } from './model/filter';
@@ -44,6 +45,7 @@ import {
   DEFAULT_TABLE_STYLE, filtersOf, hasFilterButtons, subtotalFormula, TOTAL_CHOICES, tableAt, tableFilterOf, tableRect, tablesOf, totalChoiceOf,
   totalsCellAt, type Table,
 } from './model/tables';
+import { cellStylePatch } from './model/cellStyles';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import AdvancedFilterDialog from './AdvancedFilterDialog';
@@ -80,6 +82,7 @@ type DialogState =
   | { kind: 'cfManage' }
   | { kind: 'shiftCells'; mode: ShiftMode; sheet: string; rect: Rect; initial: ShiftChoice }
   | { kind: 'tableStyles' }
+  | { kind: 'cellStyles' }
   | { kind: 'resizeTable'; sheet: string; id: string }
   | { kind: 'totalsList'; sheet: string; r: number; c: number; items: ListChoice[]; more: ListChoice; current: string; anchor: ListAnchor | null }
   | CreateTable
@@ -107,6 +110,24 @@ const single = (p: Pos): Selection => ({ active: p, anchor: p, focus: p });
 const fromRect = (r: Rect): Selection => ({ active: { r: r.r0, c: r.c0 }, anchor: { r: r.r0, c: r.c0 }, focus: { r: r.r1, c: r.c1 } });
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const BORDER = { s: 'thin', c: '#8590A3' } as const;
+
+/**
+ * Como Excel: al poner una letra más grande (un tamaño o un estilo como «Título»), las filas que se ven crecen para que
+ * quepa; nunca se achican. Van en el mismo cambio que el formato (se deshacen juntos). Hasta 200 filas.
+ */
+function growRows(sheet: SheetMeta, r: Rect, fs: number | null | undefined): Op[] {
+  const size = fs ? rowHeightFor(fs, DEFAULT_ROW_HEIGHT) : null;
+  if (!size || r.r1 - r.r0 >= 200) return [];
+  const hidden = hiddenRowsOf(sheet);
+  const ops: Op[] = [];
+  for (let row = r.r0; row <= r.r1; row++) {
+    if (filteredOut(hidden, row) || (sheet.row_heights[String(row)] ?? DEFAULT_ROW_HEIGHT) >= size) continue;
+    const last = ops[ops.length - 1];
+    if (last && last.end === row - 1) last.end = row;
+    else ops.push({ type: 'resize', sheet: sheet.id, axis: 'row', start: row, end: row, size });
+  }
+  return ops;
+}
 
 /** Ruta /sheets/:id. La clave reinicia el estado al abrir otro libro (deshacer, portapapeles y selección son de cada libro). */
 export function WorkbookRoute() {
@@ -293,10 +314,22 @@ function WorkbookPage({ id }: { id: string }) {
       // Como Excel: con un filtro ocultando filas, el formato solo cambia lo que se ve.
       const spans = filteredRowsOf(sheet);
       const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
-      void send([{ type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch, visible: true }], 'edit', cells && { sheet: sheet.id, cells });
+      const op: Op = { type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch, visible: true };
+      void send([op, ...growRows(sheet, rect, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
     },
     [sheet, readOnly, rect, cellOf, send],
   );
+
+  /** Inicio → Estilos de celda: el servidor cambia las partes que incluye el estilo (aquí se ve lo mismo antes). */
+  const applyCellStyle = (name: string) => {
+    const patch = cellStylePatch(name);
+    if (!sheet || readOnly || !patch) return;
+    setDialog(null);
+    const spans = filteredRowsOf(sheet);
+    const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
+    const op: Op = { type: 'cell_style', sheet: sheet.id, ranges: [toList(rect)], name, visible: true };
+    void send([op, ...growRows(sheet, rect, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
+  };
 
   const borders = (kind: BorderKind) => {
     if (!sheet || readOnly) return;
@@ -1063,6 +1096,7 @@ function WorkbookPage({ id }: { id: string }) {
     advancedFilter: () => void openAdvanced(),
     validation: validationCommand,
     condFormat: () => setDialog({ kind: 'cfMenu' }),
+    cellStyles: () => setDialog({ kind: 'cellStyles' }),
     tables: tableCommand,
     tableOption,
     shiftCells,
@@ -1507,6 +1541,7 @@ function WorkbookPage({ id }: { id: string }) {
           onEdit={(rule) => setDialog({ kind: 'cfRule', mode: 'edit', id: rule.id, initial: cfSpecOf(rule), back: true, sheet: sheet.id, ranges: [], at: target })} />
       )}
       {dialog?.kind === 'tableStyles' && <TableStyleGallery table={activeTable ?? null} onPick={pickTableStyle} onClose={closeDialog} />}
+      {dialog?.kind === 'cellStyles' && <CellStyleGallery current={activeCell?.s?.cn ?? 'Normal'} settings={wb?.settings} onPick={applyCellStyle} onClose={closeDialog} />}
       {dialog?.kind === 'advanced' && dialog.sheet === sheet.id && (
         <AdvancedFilterDialog sheets={sheets} current={sheet.id} initial={dialog} describeError={errorText} onClose={closeDialog} save={saveAdvanced} />
       )}

@@ -28,13 +28,13 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import ValidationError
 
 from app.errors import ApiError
-from app.sheets import page, values
+from app.sheets import cell_styles, page, values
 from app.sheets.calc import numfmt, xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import parse_ref
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import autofilter, condformats, validations, xlsx_tables
+from app.sheets.files import autofilter, condformats, validations, xlsx_cell_styles, xlsx_tables
 from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -132,7 +132,7 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
         raise ApiError(422, "import.no_sheets", "El libro no tiene hojas con celdas.")
     if len(wb.worksheets) > MAX_SHEETS:
         raise ApiError(422, "import.too_many_sheets", "El libro tiene demasiadas hojas.", {"limit": MAX_SHEETS})
-    reader = _Reader(wb, report)
+    reader = _Reader(wb, report, xlsx_cell_styles.read_names(content))
     sheets = [reader.sheet(ws) for ws in wb.worksheets]
     reader.workbook_warnings()
     validations.read_xlsx(content, sheets, report, date1904=wb.epoch == CALENDAR_MAC_1904)
@@ -143,7 +143,8 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
 
 
 class _Reader:
-    def __init__(self, wb: XWorkbook, report: Report) -> None:
+    def __init__(self, wb: XWorkbook, report: Report, style_names: xlsx_cell_styles.StyleNames) -> None:
+        self.style_names = style_names
         self.wb = wb
         self.report = report
         internals: Any = wb  # listas de fuentes y colores que openpyxl no expone en su interfaz pública
@@ -397,6 +398,11 @@ class _Reader:
             st["b"] = True
         if f.i:
             st["i"] = True
+        xf = _style_array(cell).xfId
+        if (named := self.style_names.known.get(xf)) is not None:
+            st["cn"] = named  # Inicio → Estilos de celda
+        elif xf in self.style_names.custom:
+            self.report.warn("cell_styles", self.sheet_name, item=self.style_names.custom[xf][:40])
         if f.u in ("single", "singleAccounting"):
             st["u"] = "single"
         elif f.u in ("double", "doubleAccounting"):
@@ -443,6 +449,9 @@ class _Reader:
             st["sh"] = True
         if nf := self.number_format(cell):
             st["nf"] = nf
+        named_nf = cell_styles.BY_NAME[st["cn"]].look.get("nf") if "cn" in st else None
+        if named_nf and cell.number_format == self.style_names.formats.get(xf):
+            st["nf"] = named_nf  # el formato de su estilo, sin cambiar (LibreOffice lo reescribe con otras comillas)
         b = cell.border
         for side, key in ((b.top, "bt"), (b.bottom, "bb"), (b.left, "bl"), (b.right, "br")):
             if side is not None and side.style:
