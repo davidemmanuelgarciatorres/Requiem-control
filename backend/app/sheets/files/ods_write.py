@@ -24,7 +24,7 @@ from app.sheets import tables as tbl
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
-from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_validations
+from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_links, odf_validations
 from app.sheets.files.autofilter import merge_spans
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
@@ -49,7 +49,8 @@ _NAMESPACES = (
     'xmlns:tableooo="http://openoffice.org/2009/table" '
     'xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" '
     'xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" '
-    'xmlns:dc="http://purl.org/dc/elements/1.1/"'
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+    'xmlns:xlink="http://www.w3.org/1999/xlink"'
 )
 _BORDER_WIDTH = {"thin": "0.74pt", "medium": "1.76pt", "thick": "2.49pt", "dashed": "0.74pt", "dotted": "0.74pt"}
 _ALIGN = {"left": "start", "center": "center", "right": "end", "justify": "justify"}
@@ -67,8 +68,9 @@ def _inches(px: float) -> str:
     return f"{px / 96:.4f}in"
 
 
-def paragraphs(text: str) -> str:
-    """Texto → <text:p> (los espacios repetidos, tabuladores y saltos de línea se escriben como pide ODF)."""
+def paragraphs(text: str, link: dict[str, Any] | None = None) -> str:
+    """Texto → <text:p> (los espacios repetidos, tabuladores y saltos de línea se escriben como pide ODF). Con un
+    hipervínculo, el texto de cada párrafo va dentro de `<text:a>`, como lo guarda LibreOffice."""
     out = []
     for line in text.split("\n"):
         parts: list[str] = []
@@ -92,7 +94,10 @@ def paragraphs(text: str) -> str:
                     j += 1
                 parts.append(escape(line[i:j]))
                 i = j
-        out.append(f"<text:p>{''.join(parts)}</text:p>")
+        body = "".join(parts)
+        if link:
+            body = f"<text:a {odf_links.anchor_attrs(link)}>{body}</text:a>"
+        out.append(f"<text:p>{body}</text:p>")
     return "".join(out)
 
 
@@ -361,9 +366,11 @@ def _cell_xml(
 ) -> str:
     styles: _Styles = ctx["styles"]
     attrs = []
-    if style:
-        attrs.append(f'table:style-name="{styles.cell(style)}"')
-    nf = (style or {}).get("nf")
+    link = (style or {}).get("lk")
+    look = {k: v for k, v in (style or {}).items() if k != "lk"}  # el vínculo va en el texto, no en el estilo
+    if look:
+        attrs.append(f'table:style-name="{styles.cell(look)}"')
+    nf = look.get("nf")
     text = ""
     if raw is not None and is_formula(raw):
         odf = to_odf(raw, ctx["decimal"], ctx["sheets"])
@@ -374,12 +381,12 @@ def _cell_xml(
             attrs.append(f"table:formula={quoteattr(odf)}")
             attrs.append(_value_attrs(value, nf))
             if value is not None:
-                text = paragraphs(display(value, nf, ctx["settings"]))
+                text = paragraphs(display(value, nf, ctx["settings"]), link)
     elif value is not None:
         if value.get("t") == "e":  # un error escrito a mano: como LibreOffice, una fórmula que da ese error
             attrs.append(f"table:formula={quoteattr('of:=' + str(value.get('v')))}")
         attrs.append(_value_attrs(value, nf))
-        text = paragraphs(display(value, nf, ctx["settings"]))
+        text = paragraphs(display(value, nf, ctx["settings"]), link)
     attrs.append(span)
     joined = " ".join(a for a in attrs if a)
     return f"<table:table-cell {joined}>{text}</table:table-cell>" if text else f"<table:table-cell {joined}/>"

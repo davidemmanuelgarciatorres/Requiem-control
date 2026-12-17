@@ -342,8 +342,13 @@ lo filtrado lo respeta sin cambios; copiar a otro lugar escribe celdas con inver
 Excel; la operación `cell_style` cambia solo las partes del formato que incluye cada estilo y deja el nombre en la
 clave `cn` de la celda, que XLSX guarda como estilo con nombre y `builtinId` (`files/xlsx_cell_styles.py`, que lee los
 nombres directamente de `styles.xml` porque openpyxl los renumera) y ODS como estilo común «Excel Built-in …» del que
-hereda la celda, igual que LibreOffice (`files/odf_cell_styles.py`). Detalle, los 14
-motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+hereda la celda, igual que LibreOffice (`files/odf_cell_styles.py`). Los hipervínculos viven en el formato de la
+celda (clave `lk`: una dirección o un lugar del libro, con su información en pantalla), así que se mueven con ella sin
+código propio en ordenar, insertar o copiar; `app/sheets/links.py` admite solo http, https, mailto, ftp y tel (lo
+revisa también cualquier cambio de formato), la operación `link` pone o quita el vínculo con el aspecto de Excel y,
+con una sola celda, su texto literal, y los lectores de archivos dejan como texto (con aviso) los vínculos a archivos o
+programas; la hoja vuelve a revisar la dirección antes de abrirla en otra pestaña con `noopener noreferrer`. Detalle,
+los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

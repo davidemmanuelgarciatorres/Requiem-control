@@ -14,7 +14,7 @@ from typing import Any
 
 from app.errors import ApiError
 from app.ingestion.validation import UploadRejected, _detect_text_encoding
-from app.sheets import values
+from app.sheets import links, values
 from app.sheets.files.model import BookData, Report, SheetData
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -69,7 +69,7 @@ def _inline_style(css: str, header: bool) -> dict[str, Any]:
 
 
 class _Cell:
-    __slots__ = ("bold", "colspan", "header", "rowspan", "style", "text")
+    __slots__ = ("bold", "colspan", "header", "link", "rowspan", "style", "text")
 
     def __init__(self, header: bool, attrs: dict[str, str]) -> None:
         self.header = header
@@ -82,6 +82,7 @@ class _Cell:
         if attrs.get("align", "").lower() in ("left", "center", "right"):
             self.style.setdefault("ha", attrs["align"].lower())
         self.bold = False
+        self.link: dict[str, Any] | None = None
 
 
 def _span(raw: str | None) -> int:
@@ -128,6 +129,9 @@ class _Parser(HTMLParser):
                 self.cell.text.append("\n")
             elif tag in ("b", "strong") and self.cell is not None:
                 self.cell.bold = True
+            elif tag == "a" and self.cell is not None and self.cell.link is None and a.get("href"):
+                # Solo direcciones completas y seguras (una ruta de la propia página no lleva a ningún lado aquí).
+                self.cell.link = links.from_file(a["href"], None, a.get("title"))
             elif tag == "caption":
                 self.caption = []
 
@@ -206,6 +210,8 @@ def _sheet(rows: list[list[_Cell]], name: str) -> SheetData:
             style = dict(cell.style)
             if cell.bold:
                 style["b"] = True
+            if cell.link:  # con el azul subrayado con que lo muestra el navegador, si la celda no dice otro
+                style = {**links.LOOK, **style, "lk": cell.link}
             content = _cell(text, style)
             if content is not None:
                 out.cells[(r, c)] = content

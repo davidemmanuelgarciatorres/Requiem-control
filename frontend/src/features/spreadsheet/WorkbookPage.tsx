@@ -49,7 +49,9 @@ import { cellStylePatch } from './model/cellStyles';
 import { MAX_COPY, optimisticStyle } from './model/paste';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import AdvancedFilterDialog from './AdvancedFilterDialog';
-import type { Cell, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
+import LinkDialog, { draftFrom, type LinkDraft } from './LinkDialog';
+import { linkLabel, placeTarget, safeHref } from './model/links';
+import type { Cell, CellLink, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import {
   BLANK_RULE, covers, firstCellIn, hasList, inputTip, ruleAt, ruleRects, rulesIn, rulesOf, specOf, type ErrorStyle, type ListChoice, type RuleSpec,
   type ValidationRule,
@@ -83,6 +85,7 @@ type DialogState =
   | { kind: 'shiftCells'; mode: ShiftMode; sheet: string; rect: Rect; initial: ShiftChoice }
   | { kind: 'tableStyles' }
   | { kind: 'cellStyles' }
+  | { kind: 'link'; sheet: string; rect: Rect; draft: LinkDraft }
   | { kind: 'resizeTable'; sheet: string; id: string }
   | { kind: 'totalsList'; sheet: string; r: number; c: number; items: ListChoice[]; more: ListChoice; current: string; anchor: ListAnchor | null }
   | CreateTable
@@ -329,6 +332,44 @@ function WorkbookPage({ id }: { id: string }) {
     const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
     const op: Op = { type: 'cell_style', sheet: sheet.id, ranges: [toList(rect)], name, visible: true };
     void send([op, ...growRows(sheet, rect, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
+  };
+
+  // ---- hipervínculos (el vínculo va en el formato de la celda: se mueve con ella al ordenar, copiar o insertar)
+  const activeLink = activeCell?.s?.lk;
+  /** Insertar → Hipervínculo (Ctrl+K): con una celda (o la combinación activa) también se cambia el texto que muestra;
+   * con varias, cada una conserva el suyo. Una fórmula conserva su resultado. */
+  const openLink = () => {
+    if (!sheet || !wb) return;
+    const one = area(rect) === 1 || (!!activeMerge && activeMerge.r0 === rect.r0 && activeMerge.c0 === rect.c0 && activeMerge.r1 === rect.r1 && activeMerge.c1 === rect.c1);
+    const shown = activeCell?.v ? formatValue(activeCell.v, activeCell.s?.nf, wb.settings) : activeCell?.i ?? '';
+    const formula = one && !!activeCell?.i?.startsWith('=');
+    const draft = draftFrom(activeLink, one && !formula ? shown : null, sheets, sheet, names);
+    setDialog({ kind: 'link', sheet: sheet.id, rect, draft: formula ? { ...draft, formula: shown } : draft });
+  };
+  const saveLink = async (d: { sheet: string; rect: Rect }, link: CellLink, text: string | null) => {
+    await wbs.sendChecked([{ type: 'link', sheet: d.sheet, ranges: [toList(d.rect)], link, ...(text !== null ? { text } : {}), visible: true }]);
+  };
+  const removeLink = (sh: string, r: Rect) => {
+    if (readOnly) return;
+    void send([{ type: 'link', sheet: sh, ranges: [toList(r)], link: null, visible: true }]).then(
+      (res) => res && notify(interpolate(s.links.removed, { ref: rectLabel(r, rows, cols) })),
+    );
+  };
+  /** Abre la página (en otra pestaña) o el correo, o va al lugar del libro. */
+  const followLink = (link: CellLink | undefined) => {
+    if (!link || !sheet) return;
+    const href = safeHref(link);
+    if (href && /^(https?|ftp):/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer');
+    else if (href) window.location.assign(href);
+    else {
+      const to = link.l ? placeTarget(link.l, sheets, names, sheet) : null;
+      if (!to || to.sheet.hidden) return notify(s.links.broken);
+      goToRange(to.sheet.id, toList(to.rect));
+    }
+  };
+  const linkAt = (p: Pos): CellLink | undefined => {
+    const m = mergeAt(p);
+    return getCell(m ? m.r0 : p.r, m ? m.c0 : p.c)?.s?.lk;
   };
 
   const borders = (kind: BorderKind) => {
@@ -1097,6 +1138,7 @@ function WorkbookPage({ id }: { id: string }) {
     validation: validationCommand,
     condFormat: () => setDialog({ kind: 'cfMenu' }),
     cellStyles: () => setDialog({ kind: 'cellStyles' }),
+    link: openLink,
     tables: tableCommand,
     tableOption,
     shiftCells,
@@ -1172,6 +1214,11 @@ function WorkbookPage({ id }: { id: string }) {
       handlers.insertFunction?.();
       return true;
     }
+    // Como Hojas de cálculo de Google: Alt+Intro abre el vínculo de la celda activa.
+    if (e.altKey && !ctrl && !e.shiftKey && e.key === 'Enter' && activeLink) {
+      followLink(activeLink);
+      return true;
+    }
     if (e.altKey && e.key === '=') {
       handlers.autosum?.();
       return true;
@@ -1197,7 +1244,9 @@ function WorkbookPage({ id }: { id: string }) {
       openMenuAtActive();
       return true;
     }
-    const shortcuts: Record<string, string> = { g: 'goTo', s: 'save', z: 'undo', y: 'redo', b: 'bold', i: 'italic', u: 'underline', '5': 'strike', d: 'fillDown', r: 'fillRight' };
+    const shortcuts: Record<string, string> = {
+      g: 'goTo', s: 'save', z: 'undo', y: 'redo', b: 'bold', i: 'italic', u: 'underline', '5': 'strike', d: 'fillDown', r: 'fillRight', k: 'link',
+    };
     if (ctrl && e.shiftKey && k === 'z') {
       handlers.redo?.();
       return true;
@@ -1222,7 +1271,7 @@ function WorkbookPage({ id }: { id: string }) {
     const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
     if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
     else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
-    else ids.push('insertCells', 'deleteCells', 'insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort', 'filter');
+    else ids.push('insertCells', 'deleteCells', 'insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort', 'filter', 'sep', 'link');
     const labels = s.cmd as Record<string, string>;
     return ids.map((x) => (x === 'sep' ? 'sep' : { id: x, label: labels[x] ?? x, disabled: readOnly && !READ_ONLY_OK.has(x) }));
   };
@@ -1382,7 +1431,21 @@ function WorkbookPage({ id }: { id: string }) {
             tip: dialog || !activeRule ? null : inputTip(activeRule),
           } : null}
           onValidationList={() => (totalsHere ? openTotals() : void openList())} circles={circles && circles.sheet === sheet.id ? circles.cells : null}
-          getMark={condMarks.getMark} onVisible={condMarks.view} />
+          getMark={condMarks.getMark} onVisible={condMarks.view}
+          link={activeLink && !dialog ? {
+            label: linkLabel(activeLink), href: safeHref(activeLink), tip: activeLink.t ?? null,
+            labels: { card: s.links.card, opens: s.links.opens, edit: blocked ? null : s.links.edit, remove: blocked ? null : s.links.removeCard },
+          } : null}
+          onLink={(action) => {
+            if (action === 'follow') followLink(activeLink);
+            else if (action === 'edit') handlers.link?.();
+            else removeLink(sheet.id, activeMerge ?? { r0: target.r, c0: target.c, r1: target.r, c1: target.c });
+          }}
+          onLinkClick={(pos) => {
+            const lk = linkAt(pos);
+            if (lk) followLink(lk);
+            return !!lk;
+          }} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
@@ -1542,6 +1605,10 @@ function WorkbookPage({ id }: { id: string }) {
       )}
       {dialog?.kind === 'tableStyles' && <TableStyleGallery table={activeTable ?? null} onPick={pickTableStyle} onClose={closeDialog} />}
       {dialog?.kind === 'cellStyles' && <CellStyleGallery current={activeCell?.s?.cn ?? 'Normal'} settings={wb?.settings} onPick={applyCellStyle} onClose={closeDialog} />}
+      {dialog?.kind === 'link' && dialog.sheet === sheet.id && (
+        <LinkDialog initial={dialog.draft} sheets={sheets} current={sheet} names={names} describeError={errorText} onClose={closeDialog}
+          save={(link, text) => saveLink(dialog, link, text)} remove={() => removeLink(dialog.sheet, dialog.rect)} />
+      )}
       {dialog?.kind === 'advanced' && dialog.sheet === sheet.id && (
         <AdvancedFilterDialog sheets={sheets} current={sheet.id} initial={dialog} describeError={errorText} onClose={closeDialog} save={saveAdvanced} />
       )}

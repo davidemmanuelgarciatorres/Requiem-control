@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { ChevronDown, Funnel } from 'lucide-react';
+import { ChevronDown, ExternalLink, Funnel, Link2Off, Pencil } from 'lucide-react';
 import { cellText } from './CellText';
 import { CfIcon } from './CondIcons';
 import { useFormulaAssist } from './FormulaAssist';
@@ -71,6 +71,12 @@ type Props = {
    * flecha) y su mensaje de entrada. */
   validation?: { list: string | null; tip: { title: string | null; text: string | null } | null } | null;
   onValidationList?: () => void;
+  /** Hipervínculo de la celda activa: la tarjeta bajo la celda para abrirlo (una página en otra pestaña o un lugar del
+   * libro), modificarlo o quitarlo (`edit`/`remove` null para quien solo puede ver). */
+  link?: { label: string; href: string | null; tip: string | null; labels: { card: string; opens: string; edit: string | null; remove: string | null } } | null;
+  onLink?: (action: 'follow' | 'edit' | 'remove') => void;
+  /** Ctrl+clic en una celda: abre su vínculo, como Excel con «Ctrl+clic para seguir el vínculo». Devuelve si tenía. */
+  onLinkClick?: (pos: Pos) => boolean;
   /** «Rodear con un círculo datos no válidos»: las celdas marcadas ([fila, columna]). */
   circles?: readonly (readonly [number, number])[] | null;
   /** Formato condicional de una celda (lo calcula el servidor) y aviso de lo que se ve (para pedirlo). */
@@ -407,6 +413,11 @@ export function Grid(p: Props) {
     if (p.editing) p.onCommit('none');
     bodyRef.current?.focus({ preventScroll: true });
     const pos = hitCell(e.clientX, e.clientY);
+    // Ctrl+clic sigue el vínculo de la celda: primero se selecciona, así el lugar del libro al que lleva queda al final.
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && p.onLinkClick) {
+      selectTo(pos, false);
+      if (p.onLinkClick(pos)) return;
+    }
     if (e.pointerType === 'touch') {
       tap.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, pos };
       return;
@@ -728,7 +739,9 @@ export function Grid(p: Props) {
   // títulos ni bajo las filas o columnas inmovilizadas (más allá del borde, el contenedor lo recorta).
   const boxSeen = activeShown && editorBox.left >= hw + (ac.c >= fc ? frozenW : 0) && editorBox.top >= hh + (ac.r >= fr ? frozenH : 0);
   const listLabel = !p.editing && boxSeen ? p.validation?.list ?? null : null;
-  const tip = boxSeen && !(p.editing && assist.panel) ? p.validation?.tip ?? null : null;
+  const link = boxSeen && !p.editing ? p.link ?? null : null;
+  // La tarjeta del vínculo ocupa el lugar del mensaje de entrada de la validación (los dos van bajo la celda).
+  const tip = boxSeen && !link && !(p.editing && assist.panel) ? p.validation?.tip ?? null : null;
   const tipId = `rc-input-tip-${sheet.id}`;
   const dropH = Math.min(editorBox.minHeight, Math.round(22 * zoom));
 
@@ -841,6 +854,37 @@ export function Grid(p: Props) {
         }}>
           {tip.title && <b>{tip.title}</b>}
           {tip.text && <span>{tip.text}</span>}
+        </div>
+      )}
+      {link && (
+        <div className="rc-grid-link" role="group" aria-label={link.labels.card} style={{
+          left: Math.max(4, Math.min(editorBox.left + 6, hw + view.w - 320)),
+          ...(editorBox.top + editorBox.minHeight + 72 > view.h + hh
+            ? { bottom: `calc(100% - ${editorBox.top}px + 4px)` }
+            : { top: editorBox.top + editorBox.minHeight + 4 }),
+        }} onPointerDown={(e) => e.stopPropagation()}>
+          {link.href ? (
+            <a className="rc-grid-link__go" href={link.href} rel="noopener noreferrer"
+              {...(/^(https?|ftp):/i.test(link.href) ? { target: '_blank', title: link.labels.opens } : {})}>
+              <ExternalLink size={13} aria-hidden="true" />
+              <span>{link.label}</span>
+            </a>
+          ) : (
+            <button type="button" className="rc-grid-link__go" onClick={() => p.onLink?.('follow')}>
+              <span>{link.label}</span>
+            </button>
+          )}
+          {link.labels.edit && (
+            <button type="button" className="rc-grid-link__btn" aria-label={link.labels.edit} title={link.labels.edit} onClick={() => p.onLink?.('edit')}>
+              <Pencil size={13} aria-hidden="true" />
+            </button>
+          )}
+          {link.labels.remove && (
+            <button type="button" className="rc-grid-link__btn" aria-label={link.labels.remove} title={link.labels.remove} onClick={() => p.onLink?.('remove')}>
+              <Link2Off size={13} aria-hidden="true" />
+            </button>
+          )}
+          {link.tip && <span className="rc-grid-link__tip">{link.tip}</span>}
         </div>
       )}
       {p.editing && !fromBar && assist.panel && (

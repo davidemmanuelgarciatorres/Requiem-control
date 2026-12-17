@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape, quoteattr
 
 from app.errors import ApiError
-from app.sheets import values
+from app.sheets import links, values
 from app.sheets.calc import xl
 from app.sheets.calc.lexer import is_formula, tokenize
 from app.sheets.files.formulas import excel_sheet_names, from_excel, to_excel
@@ -322,9 +322,13 @@ def _worksheet(
         if (r, c) in covered:
             continue
         attrs = f' ss:Index="{c + 1}"'
-        sid = styles.id(style)
+        lk = (style or {}).get("lk")
+        sid = styles.id({k: v for k, v in (style or {}).items() if k != "lk"})
         if sid:
             attrs += f' ss:StyleID="{sid}"'
+        if lk:  # el hipervínculo, como Excel 2003: la dirección o «#Hoja!A1» y su información en pantalla
+            attrs += f" ss:HRef={quoteattr(lk['u'] if lk.get('u') else '#' + str(lk.get('l')))}"
+            attrs += f" ss:HRefScreenTip={quoteattr(lk['t'])}" if lk.get("t") else ""
         m = merges.get((r, c))
         if m:
             attrs += f' ss:MergeAcross="{m[3] - m[1]}"' if m[3] > m[1] else ""
@@ -629,6 +633,12 @@ def _read_sheet(ws: ElementTree.Element, styles: dict[str, dict[str, Any] | None
             if across > 0 or down > 0:
                 out.merges.append([r, c, min(r + max(down, 0), MAX_ROWS - 1), min(c + max(across, 0), MAX_COLS - 1)])
             style = styles.get(cell.get(q("ss:StyleID")) or default_style or "")
+            if href := cell.get(q("ss:HRef")):
+                lk = links.from_file(href, None, cell.get(q("ss:HRefScreenTip")))
+                if lk is None:
+                    report.warn("hyperlinks", name)  # un archivo de la computadora o un programa: queda el texto
+                else:
+                    style = {**(style or {}), "lk": lk}
             content = _cell(cell, style, (r, c), name, report)
             if content is not None:
                 out.cells[(r, c)] = content
@@ -642,8 +652,6 @@ def _read_sheet(ws: ElementTree.Element, styles: dict[str, dict[str, Any] | None
             c += max(across, 0)
             if cell.find(q("ss:Comment")) is not None:
                 report.warn("comments", name)
-            if cell.get(q("ss:HRef")):
-                report.warn("hyperlinks", name)
     out.hidden_rows = ranges(hidden_rows)
     out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
     out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))

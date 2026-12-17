@@ -46,7 +46,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(1, 'insertSheet', 'insertRowAbove', 'insertColLeft'), sep,
     ...at(4, 'table', 'pivotTable', 'chart', 'pivotChart'), sep,
     ...at(4, 'image', 'imageInCell', 'imageOverCells', 'shapes', 'icons', 'drawing', 'diagram', 'textBox'), sep,
-    ...at(4, 'link'), ...at(11, 'comment', 'note'), ...at(4, 'checkbox', 'dropdown'), sep,
+    { id: 'link', phase: 4, shortcut: 'Ctrl+K' }, ...at(11, 'comment', 'note'), ...at(4, 'checkbox', 'dropdown'), sep,
     ...at(2, 'function'), ...at(10, 'namedFunction', 'form'), ...at(4, 'symbol', 'equation'), ...at(3, 'header', 'footer'),
     ...at(8, 'smartChips'), ...at(10, 'interactive'),
   ],
@@ -119,7 +119,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
 export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'find', 'replace', 'sortAsc', 'sortDesc', 'sort', 'filter', 'clearFilter', 'reapplyFilter', 'advancedFilter', 'validation', 'dropdown', 'circleInvalid', 'clearCircles',
-  'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable', 'cellStyles',
+  'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable', 'cellStyles', 'link',
   'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
   'tableBandedCols', 'tableFilterButton', 'tableStyles',
 ]);

@@ -1681,6 +1681,90 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('hyperlinks: Ctrl+K inserts a web link with its tip, a place in the workbook followed with the card, Ctrl+click and Alt+Enter, edit, remove, undo and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Sitio');
+    const dialog = page.getByRole('dialog', { name: 'Insertar hipervínculo' });
+    const card = page.getByRole('group', { name: 'Hipervínculo de la celda' });
+
+    // Ctrl+K, como Excel: el texto de la celda ya está y «www» se vuelve una página segura (https).
+    await goTo(page, 'A1');
+    await page.keyboard.press('Control+k');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Texto que se muestra')).toHaveValue('Sitio');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByLabel('Dirección', { exact: true }).fill('javascript:alert(1)');
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('no se puede abrir de forma segura');
+    await dialog.getByLabel('Dirección', { exact: true }).fill('www.ejemplo.com');
+    await dialog.getByLabel('Información en pantalla').fill('Abrir el sitio');
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(cell(page, 'A1')).toHaveText('Sitio');
+    await expect(cell(page, 'A1')).toHaveCSS('text-decoration-line', 'underline');
+    // La tarjeta bajo la celda: abre la página en otra pestaña (sin darle acceso a esta) y muestra la información.
+    const go = card.getByRole('link', { name: 'https://www.ejemplo.com' });
+    await expect(go).toHaveAttribute('href', 'https://www.ejemplo.com');
+    await expect(go).toHaveAttribute('target', '_blank');
+    await expect(go).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(card).toContainText('Abrir el sitio');
+
+    // Un lugar de este libro, desde Insertar → Hipervínculo en una celda vacía: la celda muestra el lugar.
+    await goTo(page, 'A2');
+    await expect(card).toHaveCount(0);
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: /^Hipervínculo/ }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('radio', { name: 'Lugar de este libro' }).check();
+    await dialog.getByLabel('Referencia de celda').fill('c5');
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(cell(page, 'A2')).toHaveText("'Hoja 1'!C5");
+    await card.getByRole('button', { name: "'Hoja 1'!C5" }).click();
+    await expect(nameBox(page)).toHaveValue('C5');
+    // Ctrl+clic en la celda y Alt+Intro también siguen el vínculo.
+    await cell(page, 'A2').click({ modifiers: ['ControlOrMeta'] });
+    await expect(nameBox(page)).toHaveValue('C5');
+    await goTo(page, 'A2');
+    await page.keyboard.press('Alt+Enter');
+    await expect(nameBox(page)).toHaveValue('C5');
+
+    // Modificar desde la tarjeta: el cuadro trae lo que la celda tiene.
+    await goTo(page, 'A1');
+    await card.getByRole('button', { name: 'Modificar hipervínculo' }).click();
+    const edit = page.getByRole('dialog', { name: 'Modificar hipervínculo' });
+    await expect(edit.getByLabel('Dirección', { exact: true })).toHaveValue('https://www.ejemplo.com');
+    await edit.getByLabel('Dirección', { exact: true }).fill('https://ejemplo.com/precios');
+    await edit.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(card.getByRole('link', { name: 'https://ejemplo.com/precios' })).toBeVisible();
+    await expect(cell(page, 'A1')).toHaveText('Sitio');
+
+    // Quitar: la celda conserva su texto pero deja de verse como vínculo; deshacer lo devuelve.
+    await card.getByRole('button', { name: 'Quitar hipervínculo' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Se quitó el hipervínculo de A1.' })).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await expect(cell(page, 'A1')).toHaveText('Sitio');
+    await expect(cell(page, 'A1')).not.toHaveCSS('text-decoration-line', 'underline');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(card.getByRole('link', { name: 'https://ejemplo.com/precios' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Al recargar, los dos vínculos siguen.
+    await page.reload();
+    await goTo(page, 'A1');
+    await expect(card.getByRole('link', { name: 'https://ejemplo.com/precios' })).toBeVisible();
+    await goTo(page, 'A2');
+    await expect(card.getByRole('button', { name: "'Hoja 1'!C5" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

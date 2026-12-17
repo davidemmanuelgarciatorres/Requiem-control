@@ -23,7 +23,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_validations
+from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_links, odf_validations
 from app.sheets.files.condformats import Neutral
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
@@ -58,6 +58,7 @@ _NS = {
     "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
     "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
     "manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0",
+    "xlink": "http://www.w3.org/1999/xlink",
 }
 _UNITS = {"cm": 96 / 2.54, "mm": 96 / 25.4, "in": 96.0, "pt": 96 / 72, "pc": 16.0, "px": 1.0}
 _LENGTH = re.compile(r"^\s*([0-9.]+)\s*(cm|mm|in|pt|pc|px)\s*$")
@@ -726,8 +727,12 @@ class _Reader:
         style = self.cell_style(cell.get(q("table:style-name")) or self._column_style(c, cols, starts))
         if cell.find(q("office:annotation")) is not None:
             self.report.warn("comments", sheet.name)
-        if cell.find(f".//{q('text:a')}") is not None:
-            self.report.warn("hyperlinks", sheet.name)
+        if (anchor := cell.find(f".//{q('text:a')}")) is not None:
+            lk = odf_links.read(anchor.get(q("xlink:href")), anchor.get(q("office:title")))
+            if lk is None:
+                self.report.warn("hyperlinks", sheet.name)  # un archivo de la computadora o un programa: queda el texto
+            else:
+                style = {**(style or {}), "lk": lk}
         typed = _typed(cell)
         formula = cell.get(q("table:formula"))
         if formula:

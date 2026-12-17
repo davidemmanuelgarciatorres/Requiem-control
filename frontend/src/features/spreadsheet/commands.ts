@@ -59,6 +59,8 @@ export type CommandContext = {
   condFormat: () => void;
   /** Inicio → Estilos de celda (la galería de estilos integrados). */
   cellStyles: () => void;
+  /** Insertar → Hipervínculo (Ctrl+K): el cuadro para insertar o modificar el vínculo de la celda activa. */
+  link: () => void;
   /** Insertar → Tabla (el cuadro «Crear tabla»), Inicio → Dar formato como tabla (la galería de estilos) y, en Diseño de
    * tabla, cambiar el nombre o el tamaño de la tabla activa o convertirla en rango. */
   tables: (action: 'insert' | 'format' | 'rename' | 'resize' | 'convert') => void;
@@ -272,6 +274,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     clearCircles: () => ctx.validation('clearCircles'),
     conditionalFormat: () => ctx.condFormat(),
     cellStyles: () => ctx.cellStyles(),
+    link: () => ctx.link(),
     formatAsTable: () => ctx.tables('format'),
     table: () => ctx.tables('insert'),
     // Diseño de tabla (menú contextual)

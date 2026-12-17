@@ -6,7 +6,8 @@ bg relleno · ha alineación horizontal · va alineación vertical · wr ajustar
 nf formato numérico (códigos de Excel: "#,##0.00", "0%", "dd/mm/yyyy"…) · bt/bb/bl/br bordes por lado ·
 ts subíndice o superíndice (sub|super) · rot texto girado (grados de -90 a 90; positivo = hacia arriba, como Excel) ·
 vt texto vertical (letras una debajo de otra) · sh reducir hasta ajustar · cn estilo de celda integrado de Excel que
-tiene la celda (su nombre en inglés: «Good», «Heading 1»; ver `cell_styles.py`).
+tiene la celda (su nombre en inglés: «Good», «Heading 1»; ver `cell_styles.py`) · lk hipervínculo de la celda
+({u: dirección} o {l: lugar del libro}, con t: información en pantalla; ver `links.py`).
 """
 
 from typing import Any, Literal
@@ -14,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.sheets import cell_styles
+from app.sheets.links import Link
 
 FONTS = ("Inter", "Arial", "Calibri", "Verdana", "Georgia", "Times New Roman", "Courier New", "Roboto Mono")
 Color = str
@@ -52,6 +54,7 @@ class StylePatch(BaseModel):
     vt: bool | None = None
     sh: bool | None = None
     cn: str | None = None
+    lk: Link | None = None
 
     @field_validator("cn")
     @classmethod
@@ -67,7 +70,7 @@ class StylePatch(BaseModel):
 
 
 def _plain(value: Any) -> Any:
-    return value.model_dump() if isinstance(value, BaseModel) else value
+    return value.model_dump(exclude_none=True) if isinstance(value, BaseModel) else value
 
 
 def merge_style(old: dict[str, Any] | None, patch: StylePatch) -> dict[str, Any] | None:

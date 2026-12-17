@@ -12,6 +12,7 @@ import xlrd
 from xlrd.biffh import XLRDError
 
 from app.errors import ApiError
+from app.sheets import links
 from app.sheets.files.model import BookData, NameData, Report, SheetData, ranges
 from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, _overlaps, _px, _valid, input_for
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -146,12 +147,19 @@ class _Reader:
                 if _overlaps(box, out.merges):
                     continue
                 out.merges.append(box)
+        unsafe = 0
         for r in range(sh.nrows):
             for c in range(min(sh.row_len(r), MAX_COLS)):
                 ctype = sh.cell_type(r, c)
                 if ctype == xlrd.XL_CELL_EMPTY:
                     continue
                 style = self.style(sh.cell_xf_index(r, c))
+                if (link := sh.hyperlink_map.get((r, c))) is not None:
+                    lk = _link(link)
+                    if lk is None:
+                        unsafe += 1  # un archivo de la computadora o un programa: queda el texto
+                    else:
+                        style = {**(style or {}), "lk": lk}
                 value = self._value(ctype, sh.cell_value(r, c))
                 if value is None:
                     if style:
@@ -169,7 +177,7 @@ class _Reader:
             out.frozen_rows = min(max(int(sh.horz_split_pos or 0), 0), 500)
             out.frozen_cols = min(max(int(sh.vert_split_pos or 0), 0), 100)
         self.report.warn("comments", name, len(sh.cell_note_map))
-        self.report.warn("hyperlinks", name, len(sh.hyperlink_list))
+        self.report.warn("hyperlinks", name, unsafe)
         out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
         out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))
         return out
@@ -243,3 +251,12 @@ class _Reader:
             ref = first if (rhi - rlo, chi - clo) == (1, 1) else f"{first}:{last}"
             out.append(NameData(n.name, f"={quoted}!{ref}", None if n.scope < 0 else n.scope))
         return out
+
+
+def _link(link: Any) -> dict[str, Any] | None:
+    """Un hipervínculo de xlrd: una dirección (`url`) o un lugar del libro (`workbook`, en `textmark`)."""
+    if link.type == "url":
+        return links.from_file(link.url_or_path, link.textmark, link.quicktip)
+    if link.type == "workbook":
+        return links.from_file(None, link.textmark, link.quicktip)
+    return None  # archivos de la computadora o de la red

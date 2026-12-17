@@ -26,6 +26,7 @@ from app.sheets import (
     condformat,
     display,
     filtering,
+    links,
     page,
     ranged,
     search,
@@ -184,6 +185,18 @@ class CellStyleApply(_SheetOp):
         if v not in cell_styles.BY_NAME:
             raise ValueError("Ese estilo de celda no existe.")
         return v
+
+
+class LinkSet(_SheetOp):
+    """Insertar, cambiar o quitar un hipervínculo (Insertar → Vínculo, Ctrl+K). Con vínculo, las celdas lo llevan con
+    el azul subrayado de Excel; sin él (`null`), se quitan el vínculo y ese aspecto. `text` (una sola celda) es lo que
+    muestra la celda, siempre como texto."""
+
+    type: Literal["link"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=20)
+    link: links.Link | None
+    text: str | None = Field(default=None, max_length=values.MAX_INPUT - 1)
+    visible: bool = False  # solo lo que se ve, como «style»
 
 
 class Dims(_SheetOp):
@@ -645,6 +658,7 @@ Op = Annotated[
     | Clear
     | StyleRanges
     | CellStyleApply
+    | LinkSet
     | Dims
     | ShiftCells
     | Resize
@@ -1296,7 +1310,7 @@ class Applier:
         states = []
         for x in existing:
             raw = None if op.what in ("all", "contents") else x.input
-            style = None if op.what in ("all", "formats") else x.style
+            style = links.kept(x.style) if op.what == "formats" else None if op.what == "all" else x.style
             states.append(self._state(x.row, x.col, raw, style, auto=False))
         self._write(sheet, states, values_changed=op.what != "formats")
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}, *checks]
@@ -1336,8 +1350,17 @@ class Applier:
         return holes
 
     def _op_style(self, op: StyleRanges) -> list[dict[str, Any]]:
-        sheet = self.sheet(op.sheet)
-        rects = [self._rect(sheet, v) for v in op.ranges]
+        return self._restyle(self.sheet(op.sheet), op.ranges, op.visible, lambda old: merge_style(old, op.patch))
+
+    def _restyle(
+        self,
+        sheet: WorkbookSheet,
+        ranges: list[list[int]],
+        visible: bool,
+        change: Callable[[dict[str, Any] | None], dict[str, Any] | None],
+    ) -> list[dict[str, Any]]:
+        """Cambia el formato de las celdas de los rangos (con el filtro, solo las filas que se ven), con deshacer."""
+        rects = [self._rect(sheet, v) for v in ranges]
         area = sum(r.area for r in rects)
         if area > MAX_STYLE_AREA:
             raise _limit("sheet.style_area", "Selecciona menos celdas para dar formato.", limit=MAX_STYLE_AREA)
@@ -1345,12 +1368,12 @@ class Applier:
         existing: dict[tuple[int, int], Any] = {}
         for rect in rects:
             existing.update({(x.row, x.col): x for x in self._cells_in(sheet, rect)})
-        skip = filtering.filtered(sheet) if op.visible else set()
+        skip = filtering.filtered(sheet) if visible else set()
         coords = list(dict.fromkeys(rc for rect in rects for rc in rect.cells() if rc[0] not in skip))
         states, prev = [], []
         for r, c in coords:
             before = existing.get((r, c))
-            style = merge_style(before.style if before else None, op.patch)
+            style = change(before.style if before else None)
             states.append(
                 {
                     "r": r,
@@ -1369,6 +1392,26 @@ class Applier:
         return self._op_style(
             StyleRanges(type="style", sheet=op.sheet, ranges=op.ranges, patch=patch, visible=op.visible)
         )
+
+    def _op_link(self, op: LinkSet) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        if op.link is None:
+            change: Callable[[dict[str, Any] | None], dict[str, Any] | None] = links.remove
+        else:
+            patch = StylePatch.model_validate({**links.LOOK, "lk": op.link.model_dump(exclude_none=True)})
+            change = lambda old: merge_style(old, patch)  # noqa: E731
+        inverse = self._restyle(sheet, op.ranges, op.visible, change)
+        if op.text is None:
+            return inverse
+        r0, c0, r1, c1 = op.ranges[0]
+        merged = [r0, c0, r1, c1] in [list(m) for m in sheet.merges]
+        if len(op.ranges) > 1 or not ((r0, c0) == (r1, c1) or merged):
+            raise _limit("sheet.link_text", "El texto que se muestra va en una sola celda.")
+        shown = op.text if values.parse_input(op.text).value == {"t": "s", "v": op.text} else "'" + op.text
+        cell = self._cells_at(sheet, [(r0, c0)]).get((r0, c0))
+        before = {"type": "restore_cells", "sheet": str(sheet.id), "cells": [self._prev(r0, c0, cell)]}
+        self._write(sheet, [self._state(r0, c0, shown, cell.style if cell else None, auto=False)])
+        return [before, *inverse]  # al deshacer, lo de antes del formato se aplica al final
 
     def _op_copy(self, op: CopyRange) -> list[dict[str, Any]]:
         src_sheet, dst_sheet = self.sheet(op.src_sheet), self.sheet(op.sheet)
@@ -1432,7 +1475,7 @@ class Applier:
                     "c": c,
                     "input": old.input if old else None,
                     "value": old.value if old else None,
-                    "style": x.style if x else None,
+                    "style": links.pasted_formats(x.style if x else None, old.style if old else None),
                 }
             states.append(state)
             prev.append(self._prev(r, c, old))
@@ -3670,6 +3713,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "structure"
     if any(t.startswith("sheet_") for t in types):
         return "sheets"
+    if types == {"link"}:
+        return "link"
     if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

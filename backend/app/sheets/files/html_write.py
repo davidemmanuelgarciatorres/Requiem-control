@@ -9,6 +9,7 @@ from html import escape
 from typing import Any
 
 from app.models import WorkbookSheet
+from app.sheets import links
 from app.sheets.display import display
 from app.sheets.files.table import SheetTable
 
@@ -78,6 +79,9 @@ def _inner(html: str, style: dict[str, Any] | None) -> str:
         html = f"<{tag}>{html}</{tag}>"
     if st.get("rot") and not st.get("vt"):
         html = f'<span style="display:inline-block;transform:rotate({-int(st["rot"])}deg)">{html}</span>'
+    if (lk := st.get("lk")) and (href := links.address(str(lk.get("u") or ""))):  # solo las direcciones seguras
+        tip = f' title="{escape(str(lk["t"]))}"' if lk.get("t") else ""
+        html = f'<a href="{escape(href)}"{tip} rel="noopener noreferrer">{html}</a>'
     return html
 
 

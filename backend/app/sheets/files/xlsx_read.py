@@ -28,7 +28,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import ValidationError
 
 from app.errors import ApiError
-from app.sheets import cell_styles, page, values
+from app.sheets import cell_styles, links, page, values
 from app.sheets.calc import numfmt, xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
@@ -168,14 +168,18 @@ class _Reader:
         index = len(self.from_cache)
         self.from_cache[index] = set()
         max_r = max_c = 0
-        comments = links = 0
+        comments = unsafe = 0
         for (row, col), cell in ws._cells.items():
             if isinstance(cell, MergedCell) or row > MAX_ROWS or col > MAX_COLS:
                 continue
             key = (row - 1, col - 1)
             comments += cell.comment is not None
-            links += cell.hyperlink is not None
             style = self.style(cell)
+            if (link := cell.hyperlink) is not None:
+                if (lk := links.from_file(link.target, link.location, link.tooltip)) is not None:
+                    style = {**(style or {}), "lk": lk}  # el vínculo de cada celda, encima del formato compartido
+                else:
+                    unsafe += 1  # un archivo de la computadora o un programa: queda el texto
             raw, value = self.content(cell, out, key, index)
             if raw is None and style is None and key not in self.from_cache[index]:
                 continue
@@ -202,7 +206,7 @@ class _Reader:
         xlsx_tables.read(ws, out, self.report, self.dxfs, self.color)
         out.row_count = min(MAX_ROWS, max(1000, max_r + 1, out.frozen_rows + 1))
         out.col_count = min(MAX_COLS, max(26, max_c + 1, out.frozen_cols + 1))
-        self.sheet_warnings(ws, comments, links)
+        self.sheet_warnings(ws, comments, unsafe)
         return out
 
     def page_setup(self, ws: Worksheet) -> dict[str, Any]:
@@ -310,13 +314,13 @@ class _Reader:
             self.report.warn("frozen_too_large", self.sheet_name)
         out.frozen_rows, out.frozen_cols = min(max(rows, 0), 500), min(max(cols, 0), 100)
 
-    def sheet_warnings(self, ws: Worksheet, comments: int, links: int) -> None:
+    def sheet_warnings(self, ws: Worksheet, comments: int, unsafe_links: int) -> None:
         name, warn = ws.title, self.report.warn
         warn("charts", name, len(getattr(ws, "_charts", [])))
         warn("images", name, len(getattr(ws, "_images", [])))
         warn("pivots", name, len(getattr(ws, "_pivots", [])))
         warn("comments", name, comments)
-        warn("hyperlinks", name, links)
+        warn("hyperlinks", name, unsafe_links)
         warn("protection", name, int(bool(ws.protection and ws.protection.sheet)))
         grouped = any(d.outline_level for d in ws.row_dimensions.values()) or any(
             d.outline_level for d in ws.column_dimensions.values()

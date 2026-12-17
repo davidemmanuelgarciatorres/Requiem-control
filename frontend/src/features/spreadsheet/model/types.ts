@@ -20,7 +20,12 @@ export type CellStyle = {
   ts?: 'sub' | 'super'; rot?: number; vt?: boolean; sh?: boolean;
   /** Estilo de celda aplicado (Inicio → Estilos de celda; su nombre en inglés, como lo guarda Excel). */
   cn?: string;
+  /** Hipervínculo (Insertar → Vínculo): viaja con la celda, como su formato. Ver model/links.ts. */
+  lk?: CellLink;
 };
+/** Una dirección (`u`: web, correo, teléfono…) o un lugar de este libro (`l`: `Hoja2!A1` o un nombre), con su
+ *  información en pantalla (`t`). */
+export type CellLink = { u?: string; l?: string; t?: string };
 export type StylePatch = { [K in keyof CellStyle]?: CellStyle[K] | null };
 
 export type Cell = { r: number; c: number; i: string | null; v: CellValue | null; s: CellStyle | null };

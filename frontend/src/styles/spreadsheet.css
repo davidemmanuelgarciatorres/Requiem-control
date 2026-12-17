@@ -503,6 +503,24 @@
   color: var(--rc-text-secondary); font-size: var(--rc-fs-xs); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .rc-grid-tip b { color: var(--rc-text); font-weight: 600; }
+/* La tarjeta del hipervínculo de la celda activa (abrir, modificar, quitar). */
+.rc-grid-link {
+  position: absolute; z-index: 7; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; max-width: 312px; padding: 4px 4px 4px 6px;
+  border: 1px solid var(--rc-glass-border-strong); border-radius: var(--rc-radius-sm); background: var(--rc-bg-elevated); box-shadow: var(--rc-shadow-1);
+  font-size: var(--rc-fs-xs); line-height: 1.35;
+}
+.rc-grid-link__go {
+  display: inline-flex; align-items: center; gap: 5px; flex: 1 1 0; min-width: 0; min-height: 28px; padding: 0 6px; border: 0; border-radius: 4px;
+  background: none; color: var(--rc-accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.rc-grid-link__go span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-grid-link__go:hover, .rc-grid-link__go:focus-visible { background: var(--rc-glass-bg-hover); }
+.rc-grid-link__btn {
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px;
+  background: none; color: var(--rc-text-secondary); cursor: pointer;
+}
+.rc-grid-link__btn:hover, .rc-grid-link__btn:focus-visible { background: var(--rc-glass-bg-hover); color: var(--rc-text); }
+.rc-grid-link__tip { flex-basis: 100%; padding: 0 6px 2px; color: var(--rc-text-secondary); overflow-wrap: anywhere; }
 .rc-grid-circle { position: absolute; z-index: 2; box-sizing: border-box; pointer-events: none; border: 2px solid var(--rc-danger); border-radius: 50%; }
 .rc-validation__style { display: flex; align-items: flex-start; gap: 12px; }
 .rc-validation__style .rc-field { flex: 1; min-width: 0; }

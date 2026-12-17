@@ -20,6 +20,7 @@ from openpyxl.styles import Alignment, Border, Font, NamedStyle, PatternFill, Si
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet import _writer as sheet_writer
+from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.page import PageMargins
 from openpyxl.worksheet.pagebreak import Break
 from openpyxl.worksheet.properties import PageSetupProperties
@@ -282,6 +283,9 @@ def _constant(cell: XCell, value: dict[str, Any] | None, raw: str | None) -> Non
 
 
 def _apply_style(cell: XCell, style: dict[str, Any], cache: dict[str, dict[str, Any]]) -> None:
+    if lk := style.get("lk"):  # el hipervínculo (Excel lo guarda aparte del formato, en <hyperlinks>)
+        cell.hyperlink = Hyperlink(ref=cell.coordinate, target=lk.get("u"), location=lk.get("l"), tooltip=lk.get("t"))
+        style = {k: v for k, v in style.items() if k != "lk"}
     key = json.dumps(style, sort_keys=True)
     named = style.get("cn")
     if named not in cell_styles.BY_NAME:
