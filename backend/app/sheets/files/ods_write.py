@@ -20,6 +20,7 @@ from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
 from app.sheets import cell_styles, condformat, filtering, ranged, validation, values
+from app.sheets import outline as ol
 from app.sheets import tables as tbl
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
@@ -540,6 +541,39 @@ class _Marks:
         return self.bounds[bisect.bisect_right(self.bounds, start) : bisect.bisect_left(self.bounds, end)]
 
 
+class _Groups:
+    """Datos → Agrupar: abre y cierra `table:table-row-group` (o `table:table-column-group`) alrededor de las filas
+    (o columnas), anidados como los niveles del esquema. Un grupo contraído lleva `table:display="false"`."""
+
+    def __init__(self, o: ol.Outline, axis: ol.Axis) -> None:
+        self.tag = "table:table-row-group" if axis == "row" else "table:table-column-group"
+        closed = {(a, n) for a, _, n in ol.closed_groups(o, axis)}
+        self.pending = [(a, b, (a, n) in closed) for a, b, n in ol.all_groups(o.spans(axis))]
+        self.cuts = sorted({p for a, b, _ in self.pending for p in (a, b + 1)})
+        self.last = max((b for _, b, _ in self.pending), default=-1)
+        self.open: list[int] = []
+        self.i = 0
+
+    def between(self, start: int, end: int) -> list[int]:
+        """Dónde empieza o termina un grupo entre `start` y `end` (sin incluirlos): ahí se parte una corrida."""
+        return self.cuts[bisect.bisect_right(self.cuts, start) : bisect.bisect_left(self.cuts, end)]
+
+    def before(self, i: int, out: list[str]) -> None:
+        """Antes de la fila (o columna) `i`: cierra los grupos que ya terminaron y abre los que empiezan en ella."""
+        while self.open and self.open[-1] < i:
+            self.open.pop()
+            out.append(f"</{self.tag}>")
+        while self.i < len(self.pending) and self.pending[self.i][0] <= i:
+            _, b, closed = self.pending[self.i]
+            self.i += 1
+            out.append(f"<{self.tag}" + (' table:display="false"' if closed else "") + ">")
+            self.open.append(b)
+
+    def finish(self, out: list[str]) -> None:
+        out.extend(f"</{self.tag}>" for _ in self.open)
+        self.open = []
+
+
 def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Mark] | None = None) -> str:
     s = rows.sheet
     styles: _Styles = ctx["styles"]
@@ -552,9 +586,12 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
     hidden_cols = [list(x) for x in s.hidden_cols or []]
     merges = [list(m) for m in s.merges or []]
     marks = marks or []
+    outline = ol.load(getattr(s, "outline", None))
+    row_groups, col_groups = _Groups(outline, "row"), _Groups(outline, "col")
     ncols = max(
         [
             max_c + 1,
+            col_groups.last + 1,
             *[c + 1 for c in widths],
             *[b + 1 for _, b in hidden_cols],
             *[m[3] + 1 for m in merges],
@@ -570,8 +607,9 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
         px = widths.get(c, DEFAULT_COL_PX)
         hid = any(a <= c <= b for a, b in hidden_cols)
         end = c + 1
+        stop = next(iter(col_groups.between(c, ncols)), ncols)  # una corrida no cruza el borde de un grupo
         while (
-            end < ncols and widths.get(end, DEFAULT_COL_PX) == px and any(a <= end <= b for a, b in hidden_cols) == hid
+            end < stop and widths.get(end, DEFAULT_COL_PX) == px and any(a <= end <= b for a, b in hidden_cols) == hid
         ):
             end += 1
         attrs = f'table:style-name="{styles.column(px)}"'
@@ -579,8 +617,10 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
             attrs += f' table:number-columns-repeated="{end - c}"'
         if hid:
             attrs += ' table:visibility="collapse"'
+        col_groups.before(c, out)
         out.append(f'<table:table-column {attrs} table:default-cell-style-name="Default"/>')
         c = end
+    col_groups.finish(out)
     # filas: solo las que tienen algo se escriben una por una; los huecos van como filas repetidas. Las ocultas a mano
     # van como «collapse» y las que oculta el filtro, como «filter» (así LibreOffice las distingue, igual que REQUIEM).
     heights = {int(k): int(v) for k, v in (s.row_heights or {}).items()}
@@ -625,16 +665,20 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
                 *[a for a, _ in [*by_hand, *by_filter] if start < a < end],
                 *[b + 1 for _, b in [*by_hand, *by_filter] if start < b + 1 < end],
                 *checks.cuts(start, end),
+                *row_groups.between(start, end),
             }
         )
         for a, b in itertools.pairwise(points):
             vis = visibility(a)
             rep = f' table:number-rows-repeated="{b - a}"' if b - a > 1 else ""
             body = _row_cells(a, [], [], {}, ncols, ctx, checks.at(a), [])
+            row_groups.before(a, out)
             out.append(f'<table:table-row table:style-name="{default_row}"{rep}{vis}>{body}</table:table-row>')
 
     cur = 0
-    last = max([*special, *[b for _, b in hidden_rows if b < 1_048_576], *[m[2] for m in marks]], default=-1)
+    last = max(
+        [*special, *[b for _, b in hidden_rows if b < 1_048_576], *[m[2] for m in marks], row_groups.last], default=-1
+    )
     for r in special:
         if r > cur:
             gap(cur, r)
@@ -643,12 +687,14 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
         body = _row_cells(
             r, cells.get(r, []), covered.get(r, []), tops, ncols, ctx, checks.at(r), tops_by_row.get(r, [])
         )
+        row_groups.before(r, out)
         out.append(f'<table:table-row table:style-name="{style}"{vis}>{body}</table:table-row>')
         cur = r + 1
     if last + 1 > cur:
         gap(cur, last + 1)
     if not special and last < 0:
         gap(0, 1)
+    row_groups.finish(out)
     cond: _CondStyles = ctx["cond"]
     rules = condformat.load(getattr(s, "cond_formats", None))
     dmy = bool(ctx["settings"].get("dmy", True))

@@ -29,6 +29,7 @@ from pydantic import ValidationError
 
 from app.errors import ApiError
 from app.sheets import cell_styles, links, page, values
+from app.sheets import outline as ol
 from app.sheets.calc import numfmt, xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
@@ -201,6 +202,7 @@ class _Reader:
         max_c = self.columns(ws, out, max_c)
         max_r = self.rows(ws, out, max_r)
         self.panes(ws, out)
+        self.outline(ws, out)
         out.page_setup = self.page_setup(ws)
         autofilter.read_xlsx(ws, out, self.dxfs, self.color, self.report)
         xlsx_tables.read(ws, out, self.report, self.dxfs, self.color)
@@ -300,6 +302,42 @@ class _Reader:
         out.hidden_rows = ranges(hidden)
         return max([max_r, *hidden]) if hidden else max_r
 
+    def outline(self, ws: Worksheet, out: SheetData) -> None:
+        """Datos → Agrupar: el nivel de cada fila y columna (`outlineLevel`), los resúmenes marcados `collapsed` (su
+        grupo está contraído; lo oculto ya viene en las filas ocultas) y dónde van los resúmenes (`outlinePr`)."""
+        rows: dict[int, int] = {}
+        cols: dict[int, int] = {}
+        row_marks: list[int] = []
+        col_marks: list[int] = []
+        for idx, dim in ws.row_dimensions.items():
+            if idx - 1 < MAX_ROWS:
+                if dim.outlineLevel:
+                    rows[idx - 1] = int(dim.outlineLevel)
+                if dim.collapsed:
+                    row_marks.append(idx - 1)
+        for col in ws.column_dimensions.values():
+            if not col.min:
+                continue
+            for c in range(col.min - 1, min(col.max or col.min, MAX_COLS)):
+                if col.outlineLevel:
+                    cols[c] = int(col.outlineLevel)
+                if col.collapsed:
+                    col_marks.append(c)
+        if not rows and not cols:
+            return
+        props = ws.sheet_properties.outlinePr
+        state = ol.Outline(below=props is None or props.summaryBelow is not False)
+        state.right = props is None or props.summaryRight is not False
+        try:
+            state.set("row", ol.from_levels(rows), [])
+            state.set("col", ol.from_levels(cols), [])
+        except ol.OutlineError:
+            self.report.warn("groups", self.sheet_name)
+            return
+        state.set("row", state.rows, ol.closed_by_summary(state, "row", row_marks))
+        state.set("col", state.cols, ol.closed_by_summary(state, "col", col_marks))
+        out.outline = ol.dump(state)
+
     def panes(self, ws: Worksheet, out: SheetData) -> None:
         pane = ws.sheet_view.pane
         if pane is None or pane.state not in ("frozen", "frozenSplit") or not pane.topLeftCell:
@@ -322,10 +360,6 @@ class _Reader:
         warn("comments", name, comments)
         warn("hyperlinks", name, unsafe_links)
         warn("protection", name, int(bool(ws.protection and ws.protection.sheet)))
-        grouped = any(d.outline_level for d in ws.row_dimensions.values()) or any(
-            d.outline_level for d in ws.column_dimensions.values()
-        )
-        warn("groups", name, int(grouped))
 
     def workbook_warnings(self) -> None:
         wb, warn = self.wb, self.report.warn

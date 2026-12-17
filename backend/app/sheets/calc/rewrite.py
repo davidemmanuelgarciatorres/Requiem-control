@@ -10,7 +10,7 @@ from dataclasses import replace
 from app.sheets.calc import structured as st
 from app.sheets.calc.lexer import Ref, Token, is_formula, ref_text, tokenize
 from app.sheets.calc.xl import XlError
-from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
+from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect, Steps
 
 Adjust = Callable[[Ref], Ref | None]
 
@@ -298,6 +298,25 @@ def delete(home: str, target: str, axis: str, at: int, n: int, band: Band = None
         a2 = a if a < at else (at if a <= end else a - n)
         b2 = b - n if b > end else (at - 1 if b >= at else b)
         return replace(ref, r0=a2, r1=b2) if axis == "row" else replace(ref, c0=a2, c1=b2)
+
+    return fn
+
+
+def steps(home: str, target: str, axis: str, change: Steps) -> Adjust:
+    """Insertar o eliminar filas (o columnas) enteras en varios lugares de la hoja `target` a la vez: lo mismo que
+    `insert` o `delete` paso a paso."""
+    top = MAX_ROWS if axis == "row" else MAX_COLS
+
+    def fn(ref: Ref) -> Ref | None:
+        if not _same_sheet(ref, home, target):
+            return ref
+        a, b = (ref.r0, ref.r1) if axis == "row" else (ref.c0, ref.c1)
+        if a is None or b is None:
+            return ref
+        span = change.span(a, b)
+        if span is None or span[1] >= top:
+            return None
+        return replace(ref, r0=span[0], r1=span[1]) if axis == "row" else replace(ref, c0=span[0], c1=span[1])
 
     return fn
 

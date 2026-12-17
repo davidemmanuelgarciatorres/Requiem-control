@@ -1528,7 +1528,7 @@ export const es = {
       paper_size: "Tamaños de papel que REQUIEM no tiene: se usa Carta (cámbialo en Diseño de página).",
       print_areas: "Hojas con varias áreas de impresión: se usa la primera.",
       header_variants: "Encabezados o pies distintos en la primera página o en las páginas pares: se usa en todas el de las demás páginas.",
-      groups: "Grupos de filas o columnas: no se importaron.",
+      groups: "Grupos de filas o columnas: no se importaron (más de 7 niveles o un esquema que no es válido).",
       other_sheets: "El archivo tiene {n} hojas más: en la celda seleccionada solo se importa la primera (impórtalo como hojas nuevas para traerlas todas).",
       merges_here: "Celdas combinadas ({n}): en la celda seleccionada no se combinan (impórtalo como hojas nuevas para conservarlas).",
       xls_values: "Libro .xls (Excel 97-2003): se importaron los valores y el formato; si tenía fórmulas, quedan sus resultados sin la fórmula. Para conservarlas, guárdalo como .xlsx en Excel.",

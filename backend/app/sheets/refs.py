@@ -1,8 +1,10 @@
 """Direcciones de celdas (A1), columnas y rectángulos. Filas y columnas empiezan en 0 internamente."""
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import accumulate
 
 MAX_ROWS = 1_048_576  # mismos límites que Excel
 MAX_COLS = 16_384
@@ -99,3 +101,63 @@ class Rect:
     def label(self) -> str:
         start = a1(self.r0, self.c0)
         return start if self.area == 1 else f"{start}:{a1(self.r1, self.c1)}"
+
+
+class Steps:
+    """Insertar (o eliminar) filas o columnas en varios lugares a la vez. `steps`: (posición, cuántas), en índices de
+    antes del cambio; al eliminar, los tramos no se encimen. El resultado es el mismo que hacerlo paso a paso de abajo
+    hacia arriba (o de derecha a izquierda), pero cada índice se calcula de una vez (Subtotal inserta o quita cientos
+    de filas sueltas)."""
+
+    def __init__(self, steps: list[tuple[int, int]], insert: bool) -> None:
+        merged: dict[int, int] = {}
+        for at, count in steps:
+            if at < 0 or count < 1:
+                raise ValueError("paso inválido")
+            if not insert and at in merged:
+                raise ValueError("tramos encimados")
+            merged[at] = merged.get(at, 0) + count
+        self.insert = insert
+        self.ats = sorted(merged)
+        self.counts = [merged[a] for a in self.ats]
+        self.before = list(accumulate(self.counts, initial=0))  # cuántas hay antes de cada tramo
+        if not insert and any(a + n > b for a, n, b in zip(self.ats, self.counts, self.ats[1:], strict=False)):
+            raise ValueError("tramos encimados")
+        self.total = self.before[-1]
+
+    def _upto(self, i: int) -> int:
+        """Insertadas en posiciones ≤ i, o eliminadas con índice < i."""
+        if self.insert:
+            return self.before[bisect_right(self.ats, i)]
+        k = bisect_right(self.ats, i - 1)
+        return 0 if k == 0 else self.before[k - 1] + min(self.counts[k - 1], i - self.ats[k - 1])
+
+    def deleted(self, i: int) -> bool:
+        if self.insert:
+            return False
+        k = bisect_right(self.ats, i)
+        return k > 0 and i < self.ats[k - 1] + self.counts[k - 1]
+
+    def index(self, i: int) -> int | None:
+        """Dónde queda la fila (o columna) `i` (None si se eliminó)."""
+        if self.deleted(i):
+            return None
+        return i + self._upto(i) if self.insert else i - self._upto(i)
+
+    def start(self, i: int) -> int:
+        """Como `index`, pero una eliminada queda en la siguiente que sigue (como el inicio de un rango)."""
+        return i + self._upto(i) if self.insert else i - self._upto(i)
+
+    def span(self, a: int, b: int) -> tuple[int, int] | None:
+        """El tramo [a, b] después del cambio (crece si se inserta dentro; None si se eliminó entero)."""
+        if self.insert:
+            return (a + self._upto(a), b + self._upto(b))
+        a2, b2 = a - self._upto(a), b - self._upto(b + 1)
+        return (a2, b2) if b2 >= a2 else None
+
+    def undo(self) -> list[tuple[int, int]]:
+        """Los pasos que lo deshacen (de abajo hacia arriba, en índices de después del cambio): eliminar lo insertado o
+        volver a insertar lo eliminado."""
+        sign = 1 if self.insert else -1
+        pairs = list(enumerate(zip(self.ats, self.counts, strict=True)))
+        return [(a + sign * self.before[k], n) for k, (a, n) in reversed(pairs)]

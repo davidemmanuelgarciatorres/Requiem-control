@@ -23,11 +23,12 @@ from openpyxl.worksheet import _writer as sheet_writer
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.page import PageMargins
 from openpyxl.worksheet.pagebreak import Break
-from openpyxl.worksheet.properties import PageSetupProperties
+from openpyxl.worksheet.properties import Outline, PageSetupProperties
 from openpyxl.writer.theme import theme_xml
 from openpyxl.xml.functions import Element, SubElement
 
 from app.sheets import cell_styles, filtering, page
+from app.sheets import outline as ol
 from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
 from app.sheets.files import autofilter, condformats, validations, xlsx_tables
@@ -175,6 +176,7 @@ def build_xlsx(
         for a, b in autofilter.merged_hidden(s):  # las ocultas a mano y las que oculta el filtro
             for r in range(a, b + 1):
                 ws.row_dimensions[r + 1].hidden = True
+        _outline(ws, ol.load(s.outline))
         for r0, c0, r1, c1 in s.merges or []:  # después de las celdas: Excel solo conserva la de arriba a la izquierda
             ws.merge_cells(start_row=r0 + 1, start_column=c0 + 1, end_row=r1 + 1, end_column=c1 + 1)
         if s.frozen_rows or s.frozen_cols:
@@ -198,6 +200,27 @@ def build_xlsx(
     buf = io.BytesIO()
     book.save(buf)
     return buf.getvalue()
+
+
+def _outline(ws: Any, o: ol.Outline) -> None:
+    """Datos → Agrupar: el nivel de cada fila y columna; el resumen de un grupo contraído lleva `collapsed` (sus filas
+    ya van ocultas) y `outlinePr` dice si los resúmenes van debajo y a la derecha."""
+    if not o.rows and not o.cols:
+        return
+    for a, b, n in o.rows:
+        for r in range(a, b + 1):
+            ws.row_dimensions[r + 1].outlineLevel = n
+    for a, b, n in o.cols:
+        for c in range(a, b + 1):
+            ws.column_dimensions[get_column_letter(c + 1)].outlineLevel = n
+    for a, b, _ in ol.closed_groups(o, "row"):
+        if 0 <= (at := ol.summary_index(o, "row", a, b)) < 1_048_576:
+            ws.row_dimensions[at + 1].collapsed = True
+    for a, b, _ in ol.closed_groups(o, "col"):
+        if 0 <= (at := ol.summary_index(o, "col", a, b)) < 16_384:
+            ws.column_dimensions[get_column_letter(at + 1)].collapsed = True
+    ws.sheet_properties.outlinePr = Outline(summaryBelow=o.below, summaryRight=o.right)
+    ws.sheet_format.outlineLevelRow = ol.max_level(o.rows)
 
 
 def _page_setup(ws: Any, setup: page.PageSetup) -> None:

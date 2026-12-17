@@ -284,6 +284,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             hidden_cols=s.hidden_cols,
             merges=s.merges,
             page_setup=s.page_setup,
+            outline=s.outline,
             validations=validations.rules_for(s, wb.settings, book.report),
             cond_formats=condformats.rules_for(s, wb.settings, book.report),
         )

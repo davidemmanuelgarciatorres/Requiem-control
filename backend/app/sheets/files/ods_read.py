@@ -10,6 +10,7 @@ ejecutan.
 
 import bisect
 import io
+import itertools
 import math
 import re
 import zipfile
@@ -19,6 +20,7 @@ from xml.etree import ElementTree
 
 from app.errors import ApiError
 from app.sheets import cell_styles, values
+from app.sheets import outline as ol
 from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
@@ -429,7 +431,6 @@ class _Reader:
         cols: list[tuple[int, int, str | None]] = []  # (desde, hasta, estilo de celda predeterminado)
         col_starts: list[int] = []
         state: dict[str, Any] = {}
-        depth_group = 0
         for event, el in ElementTree.iterparse(stream, events=("start", "end")):  # noqa: S314 - expat ≥ 2.4
             tag = el.tag
             if event == "start":
@@ -440,10 +441,10 @@ class _Reader:
                         )
                     self._start_sheet(el, state)
                     cols, col_starts = [], []
-                elif tag in (q("table:table-row-group"), q("table:table-column-group")):
-                    depth_group += 1
-                    if self.sheet:
-                        self.report.warn("groups", self.sheet.name)
+                elif tag in (q("table:table-row-group"), q("table:table-column-group")) and self.sheet is not None:
+                    axis = "row" if tag == q("table:table-row-group") else "col"
+                    closed = el.get(q("table:display")) == "false"
+                    state["open_groups"].append((axis, state["r" if axis == "row" else "col"], closed))
                 continue
             if tag in (q("office:automatic-styles"), q("office:font-face-decls")):
                 self._collect(el)
@@ -482,8 +483,12 @@ class _Reader:
                 self.saw_extension = True
                 self.sheet.cond_formats.extend(odf_condformats.read(el, self.sheet.name, self.cond_style, self.report))
                 el.clear()
-            elif tag in (q("table:table-row-group"), q("table:table-column-group")):
-                depth_group -= 1
+            elif tag in (q("table:table-row-group"), q("table:table-column-group")) and state.get("open_groups"):
+                axis, start, closed = state["open_groups"].pop()
+                end = state["r" if axis == "row" else "col"] - 1
+                depth = 1 + sum(1 for g in state["open_groups"] if g[0] == axis)
+                if end >= start:
+                    state["groups"].append((axis, start, end, depth, closed))
 
     def _named(self, el: ElementTree.Element, scope: int | None) -> None:
         """`table:named-range` (un rango) o `table:named-expression` (una fórmula) → nombre definido."""
@@ -619,6 +624,8 @@ class _Reader:
             vlast={},
             maps={},
             mlast={},
+            open_groups=[],
+            groups=[],
         )
 
     def _column(self, el: ElementTree.Element, state: dict[str, Any], cols: list[Any], starts: list[int]) -> None:
@@ -752,6 +759,29 @@ class _Reader:
             return (None, None, style, None, False) if style else None
         return input_for(typed, (style or {}).get("nf")), typed, style, None, False
 
+    def _outline(self, sheet: SheetData, found: list[tuple[str, int, int, int, bool]]) -> None:
+        """Datos → Agrupar: cada `table:table-row-group` (o de columnas) es un grupo; los anidados, un nivel más. Uno
+        con `table:display="false"` está contraído (sus filas ya vienen ocultas)."""
+        state = ol.Outline()
+        try:
+            for axis in ("row", "col"):
+                top = MAX_ROWS if axis == "row" else MAX_COLS
+                mine = [(a, min(b, top - 1), n, c) for x, a, b, n, c in found if x == axis and a < top]
+                # nivel de cada tramo: cuántos grupos lo contienen (en el archivo van anidados)
+                points = sorted({p for a, b, _, _ in mine for p in (a, b + 1)})
+                spans = []
+                for a, b in itertools.pairwise(points):
+                    n = sum(1 for s, e, _, _ in mine if s <= a and b - 1 <= e)
+                    if n > ol.MAX_LEVEL:
+                        raise ol.OutlineError("sheet.outline_depth", "El esquema tiene más de 7 niveles.")
+                    if n:
+                        spans.append((a, b - 1, n))
+                state.set(axis, spans, [(a, n) for a, _, n, c in mine if c])
+        except ol.OutlineError:
+            self.report.warn("groups", sheet.name)
+            return
+        sheet.outline = ol.dump(state)
+
     def _finish_sheet(self, state: dict[str, Any]) -> None:
         sheet = self.sheet
         assert sheet is not None
@@ -776,6 +806,8 @@ class _Reader:
         hidden_end = max([0] + [b for _, b in [*sheet.hidden_rows, *sheet.filter_rows] if b < 1_000_000])
         sheet.row_count = min(MAX_ROWS, max(1000, max_r + 1, sheet.frozen_rows + 1, min(hidden_end + 1, MAX_ROWS)))
         sheet.col_count = min(MAX_COLS, max(26, max_c + 1, sheet.frozen_cols + 1))
+        if state["groups"]:
+            self._outline(sheet, state["groups"])
         if state["maps"]:
             self.map_rules[len(self.sheets)] = self._map_rules(state)
         self.sheets.append(sheet)

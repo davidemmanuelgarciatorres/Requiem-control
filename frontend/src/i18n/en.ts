@@ -1527,7 +1527,7 @@ export const en: Dictionary = {
       paper_size: "Paper sizes REQUIEM doesn't have: Letter is used (change it in Page layout).",
       print_areas: "Sheets with several print areas: the first one is used.",
       header_variants: "Different headers or footers on the first page or even pages: the one for the other pages is used on all of them.",
-      groups: "Row or column groups: not imported.",
+      groups: "Row or column groups: not imported (more than 7 levels or an outline that is not valid).",
       other_sheets: "The file has {n} more sheets: at the selected cell only the first one is imported (import it as new sheets to bring them all).",
       merges_here: "Merged cells ({n}): at the selected cell they are not merged (import it as new sheets to keep them).",
       xls_values: "Excel 97-2003 workbook (.xls): values and formatting were imported; any formulas keep their results without the formula. To keep them, save it as .xlsx in Excel.",

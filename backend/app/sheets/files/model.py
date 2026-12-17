@@ -44,6 +44,8 @@ class SheetData:
     # Filtros de esas tablas (XLSX): el rango de la tabla y sus criterios, como los del filtro de la hoja; se guardan
     # con la hoja ya calculada, cuando se sabe qué filas ocultan (`autofilter.place`).
     table_filters: list[dict[str, Any]] = field(default_factory=list)
+    # Esquema (Datos → Agrupar): niveles de filas y columnas y grupos contraídos, como `app.sheets.outline.dump`.
+    outline: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

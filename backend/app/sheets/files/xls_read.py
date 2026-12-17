@@ -13,6 +13,7 @@ from xlrd.biffh import XLRDError
 
 from app.errors import ApiError
 from app.sheets import links
+from app.sheets import outline as ol
 from app.sheets.files.model import BookData, NameData, Report, SheetData, ranges
 from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, _overlaps, _px, _valid, input_for
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -173,6 +174,7 @@ class _Reader:
                     )
         self.columns(sh, out, max_c)
         self.rows(sh, out)
+        self.outline(sh, out)
         if getattr(sh, "panes_are_frozen", 0):
             out.frozen_rows = min(max(int(sh.horz_split_pos or 0), 0), 500)
             out.frozen_cols = min(max(int(sh.vert_split_pos or 0), 0), 100)
@@ -230,6 +232,31 @@ class _Reader:
                 if px != DEFAULT_ROW_PX:
                     out.row_heights[str(r)] = px
         out.hidden_rows = ranges(hidden)
+
+    def outline(self, sh: Any, out: SheetData) -> None:
+        """Datos → Agrupar: el nivel de cada fila y columna. XLS marca `collapsed` en las columnas de resumen; de las
+        filas no lo dice, así que un grupo con todas sus filas ocultas se toma como contraído (así lo deja Excel; si
+        hay varios anidados, el de afuera)."""
+        rows = {r: int(i.outline_level) for r, i in sh.rowinfo_map.items() if r < MAX_ROWS and i.outline_level}
+        cols = {c: int(i.outline_level) for c, i in sh.colinfo_map.items() if c < MAX_COLS and i.outline_level}
+        if not rows and not cols:
+            return
+        state = ol.Outline()
+        try:
+            state.set("row", ol.from_levels(rows), [])
+            state.set("col", ol.from_levels(cols), [])
+        except ol.OutlineError:
+            self.report.warn("groups", self.sheet_name)
+            return
+        closed: list[tuple[int, int, int]] = []
+        for a, b, n in ol.all_groups(state.rows):  # de afuera hacia adentro
+            inside = any(x <= a and b <= y for x, y, _ in closed)
+            if not inside and any(x <= a and b <= y for x, y in out.hidden_rows):
+                closed.append((a, b, n))
+        state.set("row", state.rows, [(a, n) for a, _, n in closed])
+        marks = [c for c, i in sh.colinfo_map.items() if c < MAX_COLS and getattr(i, "collapsed", 0)]
+        state.set("col", state.cols, ol.closed_by_summary(state, "col", marks))
+        out.outline = ol.dump(state)
 
     def names(self) -> list[NameData]:
         out: list[NameData] = []

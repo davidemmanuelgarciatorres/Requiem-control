@@ -35,6 +35,8 @@ from app.sheets import (
     validation,
     values,
 )
+from app.sheets import outline as ol
+from app.sheets import subtotals as sbt
 from app.sheets import tables as tbl
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
@@ -44,7 +46,7 @@ from app.sheets.calc.engine import CALC_VERSION, Recalc, auto_format
 from app.sheets.calc.parser import ParseError
 from app.sheets.calc.parser import parse as parse_formula_strict
 from app.sheets.ranged import shift_span as _shift_span
-from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
+from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect, Steps, col_letters
 from app.sheets.styles import COLOR_PATTERN, StylePatch, merge_style, validate_style
 
 MAX_BATCH_CELLS = 50_000  # celdas que puede tocar un lote (p. ej. un pegado grande)
@@ -61,6 +63,7 @@ _FORBIDDEN_NAME = set("[]:*?/\\")
 STRUCTURAL = {
     "insert_rows",
     "delete_rows",
+    "rows_many",
     "insert_cols",
     "delete_cols",
     "insert_cells",
@@ -79,6 +82,16 @@ TABLE_OPS = {"table_add", "table_update", "table_delete", "table_restore"}
 FILTER_OPS = {"filter", "filter_column", "filter_apply", "filter_restore", "table_filter_restore", "advanced_filter"}
 VALIDATION_OPS = {"validation", "validation_restore"}
 CONDFORMAT_OPS = {"cf_add", "cf_edit", "cf_delete", "cf_move", "cf_clear", "cf_restore"}
+OUTLINE_OPS = {
+    "outline_group",
+    "outline_ungroup",
+    "outline_toggle",
+    "outline_show",
+    "outline_clear",
+    "outline_settings",
+    "subtotals",
+    "subtotals_remove",
+}
 
 
 _PERMUTE_SQL = {
@@ -205,6 +218,17 @@ class Dims(_SheetOp):
     count: int = Field(ge=1, le=100_000)
 
 
+class RowsMany(_SheetOp):
+    """Insertar (o eliminar) filas en varios lugares a la vez: (posición, cuántas) de abajo hacia arriba, en índices de
+    antes del cambio. Lo usan Subtotal y su deshacer."""
+
+    type: Literal["rows_many"]
+    insert: bool
+    steps: list[tuple[Annotated[int, Field(ge=0, le=MAX_ROWS)], Annotated[int, Field(ge=1, le=100_000)]]] = Field(
+        min_length=1, max_length=20_000
+    )
+
+
 class ShiftCells(_SheetOp):
     """Insertar celdas en `range` desplazando las demás hacia abajo o a la derecha, o eliminarlas desplazando hacia
     arriba o a la izquierda, como en Excel. Solo se mueven las celdas de esas columnas (o filas)."""
@@ -270,6 +294,70 @@ class SheetMeta(BaseModel):
     validations: list[dict[str, Any]] | None = Field(default=None, max_length=validation.MAX_RULES)  # (ni validación)
     cond_formats: list[dict[str, Any]] | None = Field(default=None, max_length=condformat.MAX_RULES)  # (ni formato c.)
     tables: list[tbl.Table] | None = Field(default=None, max_length=tbl.MAX_TABLES)  # (ni las tablas)
+    outline: dict[str, Any] | None = None  # (ni el esquema)
+
+
+class OutlineRange(_SheetOp):
+    """Datos → Agrupar / Desagrupar: sube o baja un nivel de esquema las filas (o columnas) de start a end."""
+
+    type: Literal["outline_group", "outline_ungroup"]
+    axis: Literal["row", "col"]
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
+class OutlineToggle(_SheetOp):
+    """El botón «−» / «+» de un grupo: contraer u ocultar el detalle, o expandirlo."""
+
+    type: Literal["outline_toggle"]
+    axis: Literal["row", "col"]
+    index: int = Field(ge=0)
+    level: int = Field(ge=1, le=ol.MAX_LEVEL)
+    collapse: bool
+
+
+class OutlineShow(_SheetOp):
+    """Los botones de nivel (1, 2, 3…) del esquema."""
+
+    type: Literal["outline_show"]
+    axis: Literal["row", "col"]
+    level: int = Field(ge=1, le=ol.MAX_LEVEL + 1)
+
+
+class OutlineClear(_SheetOp):
+    """Datos → Desagrupar → Borrar esquema: quita todos los grupos (las filas ocultas siguen ocultas, como Excel)."""
+
+    type: Literal["outline_clear"]
+    axis: Literal["row", "col"] | None = None
+
+
+class OutlineSettings(_SheetOp):
+    """Dónde van las filas y columnas de resumen (Excel: Datos → Esquema → Configuración)."""
+
+    type: Literal["outline_settings"]
+    below: bool
+    right: bool
+
+
+class SubtotalsOp(_SheetOp):
+    """Datos → Subtotal: en cada cambio de `by`, una fila con SUBTOTAL(`fn`) para las columnas `cols`, un total
+    general y el esquema, como Excel. `range` es la lista con su fila de encabezados."""
+
+    type: Literal["subtotals"]
+    range: list[int]
+    by: int = Field(ge=0)
+    fn: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] = 9
+    cols: list[int] = Field(min_length=1, max_length=256)
+    replace: bool = True
+    page_breaks: bool = False
+    below: bool = True
+
+
+class SubtotalsRemove(_SheetOp):
+    """Datos → Subtotal → Quitar todos: las filas con SUBTOTAL de la lista y su esquema."""
+
+    type: Literal["subtotals_remove"]
+    range: list[int]
 
 
 class SheetMetaSet(_SheetOp):
@@ -660,6 +748,7 @@ Op = Annotated[
     | CellStyleApply
     | LinkSet
     | Dims
+    | RowsMany
     | ShiftCells
     | Resize
     | Visibility
@@ -699,6 +788,13 @@ Op = Annotated[
     | TableDelete
     | TableRestore
     | TableFilterRestore
+    | OutlineRange
+    | OutlineToggle
+    | OutlineShow
+    | OutlineClear
+    | OutlineSettings
+    | SubtotalsOp
+    | SubtotalsRemove
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -1049,6 +1145,7 @@ class Applier:
             "validations": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.validations or []],
             "cond_formats": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.cond_formats or []],
             "tables": tbl.dump(tbl.load(sheet.tables)),
+            "outline": ol.dump(ol.load(sheet.outline)),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -1578,6 +1675,13 @@ class Applier:
         axis = "row" if op.type.endswith("rows") else "col"
         return self._dims(self.sheet(op.sheet), axis, op.at, op.count, insert=False)
 
+    def _op_rows_many(self, op: RowsMany) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        try:
+            return self._dims_many(sheet, "row", list(op.steps), op.insert)
+        except ValueError as e:  # pasos desordenados o encimados
+            raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.") from e
+
     def _op_insert_cells(self, op: ShiftCells) -> list[dict[str, Any]]:
         return self._shift_range(op, insert=True)
 
@@ -1600,12 +1704,12 @@ class Applier:
         return self._dims(sheet, "col", rect.c0, c1 - rect.c0 + 1, insert, (rect.r0, r1))
 
     def _shifted_merges(
-        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band
+        self, current: list[list[int]], axis: str, at: int, count: int, insert: bool, band: rw.Band
     ) -> list[list[int]]:
         """Las combinaciones después de insertar o eliminar (crecen si se inserta dentro). Al mover solo unas
         celdas, una combinación que quedaría partida impide la operación, como en Excel."""
         merges = []
-        for m in sheet.merges or []:
+        for m in current:
             r0, c0, r1, c1 = m
             lo, hi = (r0, r1) if axis == "row" else (c0, c1)
             if band is not None and not _cross_in_band(m, axis, band):
@@ -1626,14 +1730,14 @@ class Applier:
         return merges
 
     def _shifted_filter(
-        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band
+        self, current: dict[str, Any], axis: str, at: int, count: int, insert: bool, band: rw.Band
     ) -> tuple[dict[str, Any], bool]:
         """El filtro después de insertar o eliminar. Al mover solo unas celdas, el filtro se mueve si está entero en
         ellas; si solo una parte se movería, la operación no se hace (descuadraría sus columnas)."""
         if band is not None:
-            state = filtering.load(sheet.auto_filter)
+            state = filtering.load(current)
             if state is None or _cross_outside_band(state.range, axis, band):
-                return dict(sheet.auto_filter or {}), False
+                return dict(current), False
             if not _cross_in_band(state.range, axis, band):
                 hi = state.range[2] if axis == "row" else state.range[3]
                 if hi >= at:
@@ -1642,8 +1746,8 @@ class Applier:
                         "No se puede mover solo una parte del rango con filtro. Selecciona todas sus columnas (o "
                         "quita el filtro).",
                     )
-                return dict(sheet.auto_filter or {}), False
-        return _shift_filter(sheet.auto_filter, axis, at, count, insert)
+                return dict(current), False
+        return _shift_filter(current, axis, at, count, insert)
 
     def _dims(
         self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band = None
@@ -1652,36 +1756,69 @@ class Applier:
         combinaciones, filtro, reglas…). Con `band` se insertan o eliminan celdas: solo se mueven las de esas
         columnas (al mover filas) o filas (al mover columnas); los tamaños, lo oculto, lo inmovilizado, los títulos
         de impresión y los saltos de página no cambian."""
+        return self._dims_many(sheet, axis, [(at, count)], insert, band)
+
+    def _dims_many(
+        self, sheet: WorkbookSheet, axis: str, steps: list[tuple[int, int]], insert: bool, band: rw.Band = None
+    ) -> list[dict[str, Any]]:
+        """`_dims` en varios lugares a la vez. `steps`: (posición, cuántas) de abajo hacia arriba, en índices de antes
+        del cambio. Da lo mismo que hacerlo paso a paso, pero las celdas se mueven y las fórmulas se reescriben una
+        sola vez (Subtotal inserta o quita cientos de filas sueltas). Varios pasos: solo filas enteras."""
         limit, count_attr = (MAX_ROWS, "row_count") if axis == "row" else (MAX_COLS, "col_count")
         total = getattr(sheet, count_attr)
-        if at > total or (not insert and at >= total):
-            raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
-        count = count if insert else min(count, total - at)
+        multi = len(steps) > 1
+        if multi and (band is not None or axis != "row"):
+            raise ValueError("varios pasos solo con filas enteras")
+        norm: list[tuple[int, int]] = []
+        for at, count in steps:
+            if at > total or (not insert and at >= total) or (norm and at > norm[-1][0]):
+                raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
+            count = count if insert else min(count, total - at)
+            if norm and not insert and at + count > norm[-1][0]:
+                raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
+            norm.append((at, count))
+        added = sum(c for _, c in norm)
         # Primero lo que puede impedir la operación, antes de cambiar nada.
-        merges = self._shifted_merges(sheet, axis, at, count, insert, band)
-        auto_filter, lost = self._shifted_filter(sheet, axis, at, count, insert, band)
+        merges = [list(m) for m in sheet.merges or []]
+        auto_filter: dict[str, Any] = dict(sheet.auto_filter or {})
+        lost = False
         tables = tbl.load(sheet.tables)
-        if band is not None and (cut := tbl.splits(tables, axis, at, band)) is not None:
-            raise _limit(
-                "sheet.table_split",
-                "No se puede desplazar solo una parte de una tabla. Incluye toda la tabla en la selección.",
-                table=cut.name,
-            )
-        if not insert and (empty := tbl.emptied(tables, axis, at, count, band)) is not None:
-            raise _limit("sheet.table_empty", "Una tabla se quedaría sin filas de datos.", table=empty.name)
+        word = tbl.words(self.settings)[1]
+        fresh: list[tuple[tbl.Table, list[int]]] = []
+        refilter: list[str] = []
+        for at, count in norm:
+            merges = self._shifted_merges(merges, axis, at, count, insert, band)
+            auto_filter, gone = self._shifted_filter(auto_filter, axis, at, count, insert, band)
+            lost = lost or gone
+            if band is not None and (cut := tbl.splits(tables, axis, at, band)) is not None:
+                raise _limit(
+                    "sheet.table_split",
+                    "No se puede desplazar solo una parte de una tabla. Incluye toda la tabla en la selección.",
+                    table=cut.name,
+                )
+            if not insert and (empty := tbl.emptied(tables, axis, at, count, band)) is not None:
+                raise _limit("sheet.table_empty", "Una tabla se quedaría sin filas de datos.", table=empty.name)
+            tables, new_cols, lost_cols = tbl.shift(tables, axis, at, count, insert, word, band)
+            fresh += new_cols
+            refilter += lost_cols
         sql = _AXIS_SQL[axis]
         bounds = {} if band is None else {"lo": band[0], "hi": band[1]}
         used = None
         if insert:
             used = self.db.execute(text(sql["max" if band is None else "max_band"]), {"s": sheet.id, **bounds}).scalar()
-            if used is not None and used + count >= limit:  # como Excel: no se pierden datos al insertar
+            if used is not None and used + added >= limit:  # como Excel: no se pierden datos al insertar
                 raise _limit("sheet.too_big", "La hoja llegaría al máximo de filas o columnas.")
         inverse_meta = self._meta_inverse(sheet)
+        change = Steps(norm, insert)
+        make, moved = self._dims_maps(axis, norm, change, insert, band)
         captured: list[dict[str, Any]] = []
-        rewritten, moved = self._dims_formulas(sheet, axis, at, count, insert, band)
-        if insert:
-            self._shift_cells(sheet, axis, at, count, band)
+        rewritten = self._dims_formulas(sheet, make, moved)
+        if multi:
+            captured = self._move_rows(sheet, change)
+        elif insert:
+            self._shift_cells(sheet, axis, norm[0][0], norm[0][1], band)
         else:
+            at, count = norm[0]
             lo, hi = band if band is not None else (0, (MAX_COLS if axis == "row" else MAX_ROWS) - 1)
             end = at + count - 1
             rect = Rect(at, lo, end, hi) if axis == "row" else Rect(lo, at, hi, end)
@@ -1694,56 +1831,62 @@ class Applier:
             sizes_attr, hidden_attr = ("row_heights", "hidden_rows") if axis == "row" else ("col_widths", "hidden_cols")
             sizes: dict[str, int] = {}
             for k, v in (getattr(sheet, sizes_attr) or {}).items():
-                n = _shift_index(int(k), at, count, insert)
+                n = change.index(int(k))
                 if n is not None:
                     sizes[str(n)] = v
             setattr(sheet, sizes_attr, sizes)
-            hidden = [
-                list(x) for x in (_shift_span(s, e, at, count, insert) for s, e in getattr(sheet, hidden_attr)) if x
-            ]
+            hidden = [list(x) for x in (change.span(s, e) for s, e in getattr(sheet, hidden_attr)) if x]
             setattr(sheet, hidden_attr, hidden)
+            sheet.outline = ol.shift_steps(sheet.outline, "row" if axis == "row" else "col", change)
         sheet.merges = merges
-        sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, at, count, insert, band)
         sheet.auto_filter = auto_filter
-        if (sheet.auto_filter or {}).get("advanced") and not sheet.auto_filter["advanced"].get("criteria_sheet"):
-            sheet.auto_filter = _shift_criteria(sheet.auto_filter, axis, at, count, insert, band)
-        criteria_moved = self._shift_criteria_elsewhere(sheet, axis, at, count, insert, band)
+        criteria_moved: list[dict[str, Any]] = []
+        decimal = str(self.settings.get("decimal", "."))
+        for at, count in norm:
+            sheet.page_setup = _shift_page_setup(sheet.page_setup, axis, at, count, insert, band)
+            if (sheet.auto_filter or {}).get("advanced") and not sheet.auto_filter["advanced"].get("criteria_sheet"):
+                sheet.auto_filter = _shift_criteria(sheet.auto_filter, axis, at, count, insert, band)
+            # deshacer deja cada filtro como estaba al principio: lo del primer paso se aplica al final
+            criteria_moved = self._shift_criteria_elsewhere(sheet, axis, at, count, insert, band) + criteria_moved
+            sheet.validations = validation.dump(
+                ranged.shift(validation.load(sheet.validations), sheet.name, axis, at, count, insert, decimal, band)
+            )
+            sheet.cond_formats = condformat.dump(
+                ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
+            )
         state = filtering.load(sheet.auto_filter) if lost else None
         if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
             sheet.auto_filter = filtering.dump(state)
-        decimal = str(self.settings.get("decimal", "."))
-        sheet.validations = validation.dump(
-            ranged.shift(validation.load(sheet.validations), sheet.name, axis, at, count, insert, decimal, band)
-        )
-        sheet.cond_formats = condformat.dump(
-            ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
-        )
-        shifted, fresh, refilter = tbl.shift(tables, axis, at, count, insert, tbl.words(self.settings)[1], band)
-        sheet.tables = tbl.dump(shifted)
+        sheet.tables = tbl.dump(tables)
         for table, cols in fresh:  # columnas nuevas dentro de una tabla: su encabezado (deshacer elimina esas celdas)
             self._header_cells(sheet, table, cols)
         self._refilter_tables(sheet, refilter)  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
-        make = rw.insert if insert else rw.delete
-        readers = self._rewrite_validations(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
-        readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name, axis, at, count, band), sheet.id)
+        readers = self._rewrite_validations(lambda home: make(home.name, sheet.name), sheet.id)
+        readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name), sheet.id)
         if band is None:
             frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
-            frozen = getattr(sheet, frozen_attr)
-            if at < frozen:
-                setattr(sheet, frozen_attr, frozen + count if insert else max(at, frozen - count))
-            setattr(sheet, count_attr, min(limit, total + count) if insert else max(1, total - count))
+            for at, count in norm:
+                frozen = getattr(sheet, frozen_attr)
+                if at < frozen:
+                    setattr(sheet, frozen_attr, frozen + count if insert else max(at, frozen - count))
+            setattr(sheet, count_attr, min(limit, total + added) if insert else max(1, total - added))
         elif insert:
             # Las celdas no se salen de la hoja: si lo que baja (o se corre) pasa del final, la hoja crece lo justo.
-            last = [used + count] if used is not None and used >= at else []
+            at = norm[0][0]
+            last = [used + added] if used is not None and used >= at else []
             last += [m[2] if axis == "row" else m[3] for m in merges]
             setattr(sheet, count_attr, min(limit, max([total, *(x + 1 for x in last)])))
         self.refetch.add(sheet.id)
         self._remap(sheet.id, moved)
         here = {"sheet": str(sheet.id)}
-        if band is None:
+        if multi:
+            undo: dict[str, Any] = {"type": "rows_many", **here, "insert": not insert, "steps": change.undo()}
+        elif band is None:
+            at, count = norm[0]
             undo = {"type": f"delete_{axis}s" if insert else f"insert_{axis}s", **here, "at": at, "count": count}
         else:
+            at, count = norm[0]
             lo, hi = band
             end = at + count - 1
             undo = {
@@ -1764,6 +1907,65 @@ class Applier:
         inverse.append(inverse_meta)
         inverse += criteria_moved
         return inverse
+
+    def _move_rows(self, sheet: WorkbookSheet, change: Steps) -> list[dict[str, Any]]:
+        """Mueve las celdas para insertar o eliminar filas en varios lugares (en un solo UPDATE). Devuelve lo
+        eliminado, para deshacer."""
+        captured: list[dict[str, Any]] = []
+        if not change.insert:
+            rows = [r for a, n in zip(change.ats, change.counts, strict=True) for r in range(a, a + n)]
+            found = self.db.execute(
+                text(
+                    "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+                    "AND row = ANY(CAST(:rows AS int[])) LIMIT :lim"
+                ),
+                {"s": sheet.id, "rows": rows, "lim": MAX_CAPTURE + 1},
+            ).all()
+            if len(found) > MAX_CAPTURE:
+                too_many = "El rango tiene demasiadas celdas con contenido."
+                raise _limit("sheet.range_too_large", too_many, limit=MAX_CAPTURE)
+            captured = [self._prev(x.row, x.col, x) for x in found]
+            self.db.execute(
+                text("DELETE FROM sheet_cells WHERE sheet_id = :s AND row = ANY(CAST(:rows AS int[]))"),
+                {"s": sheet.id, "rows": rows},
+            )
+        present = self.db.execute(
+            text("SELECT DISTINCT row FROM sheet_cells WHERE sheet_id = :s AND row >= :at"),
+            {"s": sheet.id, "at": change.ats[0]},
+        ).scalars()
+        pairs = [(r, n) for r in present if (n := change.index(r)) is not None and n != r]
+        if pairs:
+            self.db.execute(
+                text(
+                    f"UPDATE sheet_cells AS sc SET row = t.n + {_PARK} FROM unnest(CAST(:o AS int[]), "  # noqa: S608
+                    "CAST(:n AS int[])) AS t(o, n) WHERE sc.sheet_id = :s AND sc.row = t.o"
+                ),
+                {"s": sheet.id, "o": [p[0] for p in pairs], "n": [p[1] for p in pairs]},
+            )
+            self.db.execute(text(_AXIS_SQL["row"]["unshift"]), {"s": sheet.id})
+        return captured
+
+    def _dims_maps(
+        self, axis: str, steps: list[tuple[int, int]], change: Steps, insert: bool, band: rw.Band
+    ) -> tuple[Callable[[str, str], rw.Adjust], Callable[[int, int], tuple[int, int] | None]]:
+        """Cómo cambian las referencias (de la hoja `home` a la hoja `target`) y adónde va cada celda."""
+        at, count = steps[0]
+
+        def make(home: str, target: str) -> rw.Adjust:
+            if len(steps) > 1:
+                return rw.steps(home, target, axis, change)
+            return (rw.insert if insert else rw.delete)(home, target, axis, at, count, band)
+
+        def moved(r: int, c: int) -> tuple[int, int] | None:
+            i, j = (r, c) if axis == "row" else (c, r)
+            if band is not None and not band[0] <= j <= band[1]:
+                return (r, c)  # fuera de las celdas que se desplazan
+            n = change.index(i)
+            if n is None:
+                return None
+            return (n, c) if axis == "row" else (r, n)
+
+        return make, moved
 
     def _shift_criteria_elsewhere(
         self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band
@@ -1826,6 +2028,221 @@ class Applier:
             sheet.tables = tbl.dump(items)
         return inverse
 
+    # ---- esquema (Datos → Agrupar)
+
+    def _outline_axis(self, sheet: WorkbookSheet, axis: str, start: int, end: int) -> tuple[int, int]:
+        start, end = sorted((start, end))
+        total = sheet.row_count if axis == "row" else sheet.col_count
+        if start >= total:
+            raise _limit("sheet.invalid_position", "Esa posición está fuera de la hoja.")
+        return start, min(end, total - 1)
+
+    def _apply_visibility(self, sheet: WorkbookSheet, axis: str, vis: ol.Visibility) -> None:
+        attr = "hidden_rows" if axis == "row" else "hidden_cols"
+        current = [list(x) for x in getattr(sheet, attr) or []]
+        for a, b in vis.show:
+            current = _intervals_remove(current, a, b)
+        for a, b in vis.hide:
+            current = _intervals_add(current, a, b)
+        setattr(sheet, attr, current)
+
+    def _op_outline_group(self, op: OutlineRange) -> list[dict[str, Any]]:
+        return self._outline_change(op, grouping=True)
+
+    def _op_outline_ungroup(self, op: OutlineRange) -> list[dict[str, Any]]:
+        return self._outline_change(op, grouping=False)
+
+    def _outline_change(self, op: OutlineRange, grouping: bool) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        start, end = self._outline_axis(sheet, op.axis, op.start, op.end)
+        inverse = [self._meta_inverse(sheet)]
+        state = ol.load(sheet.outline)
+        try:
+            if grouping:
+                ol.group(state, op.axis, start, end)
+            else:
+                self._apply_visibility(sheet, op.axis, ol.ungroup(state, op.axis, start, end))
+        except ol.OutlineError as e:
+            raise _limit(e.code, str(e)) from e
+        sheet.outline = ol.dump(state)
+        return inverse
+
+    def _op_outline_toggle(self, op: OutlineToggle) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse = [self._meta_inverse(sheet)]
+        state = ol.load(sheet.outline)
+        try:
+            vis = ol.toggle(state, op.axis, op.index, op.level, op.collapse)
+        except ol.OutlineError as e:
+            raise _limit(e.code, str(e)) from e
+        sheet.outline = ol.dump(state)
+        self._apply_visibility(sheet, op.axis, vis)
+        return inverse
+
+    def _op_outline_show(self, op: OutlineShow) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse = [self._meta_inverse(sheet)]
+        state = ol.load(sheet.outline)
+        try:
+            vis = ol.show_level(state, op.axis, op.level)
+        except ol.OutlineError as e:
+            raise _limit(e.code, str(e)) from e
+        sheet.outline = ol.dump(state)
+        self._apply_visibility(sheet, op.axis, vis)
+        return inverse
+
+    def _op_outline_clear(self, op: OutlineClear) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        state = ol.load(sheet.outline)
+        if not (state.rows if op.axis == "row" else state.cols if op.axis == "col" else state.rows or state.cols):
+            raise _limit("sheet.outline_none", "La hoja no tiene grupos.")
+        inverse = [self._meta_inverse(sheet)]
+        for axis in ("row", "col"):
+            if op.axis in (None, axis):
+                state.set(axis, [], [])
+        sheet.outline = ol.dump(state)
+        return inverse
+
+    def _op_outline_settings(self, op: OutlineSettings) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        inverse = [self._meta_inverse(sheet)]
+        state = ol.load(sheet.outline)
+        state.below, state.right = op.below, op.right
+        sheet.outline = ol.dump(state)
+        return inverse
+
+    # ---- Datos → Subtotal
+
+    def _subtotal_list(self, sheet: WorkbookSheet, raw: list[int]) -> Rect:
+        rect = self._rect(sheet, raw)
+        if rect.rows < 2:
+            raise _limit("sheet.subtotal_range", "Selecciona una lista con una fila de encabezados y datos.")
+        for t in tbl.load(sheet.tables):
+            g = Rect.from_list(t.range)
+            if g.r0 <= rect.r1 and rect.r0 <= g.r1 and g.c0 <= rect.c1 and rect.c0 <= g.c1:
+                raise _limit(
+                    "sheet.subtotal_table",
+                    "Los subtotales no se pueden agregar en una tabla: conviértela en rango primero.",
+                    table=t.name,
+                )
+        return rect
+
+    def _subtotal_rows(self, sheet: WorkbookSheet, rect: Rect) -> list[int]:
+        """Las filas de la lista (sin encabezados) que tienen una fórmula SUBTOTAL, como las reconoce Excel."""
+        found = self._cells_in(sheet, Rect(rect.r0 + 1, rect.c0, rect.r1, rect.c1))
+        return sorted({x.row for x in found if sbt.is_subtotal(x.input)})
+
+    def _remove_subtotals(self, sheet: WorkbookSheet, rect: Rect) -> tuple[list[dict[str, Any]], int]:
+        """Elimina las filas de subtotales (todas de una vez). Devuelve la inversa y cuántas quitó."""
+        rows = self._subtotal_rows(sheet, rect)
+        if not rows:
+            return [], 0
+        return self._dims_many(sheet, "row", [(r, 1) for r in reversed(rows)], insert=False), len(rows)
+
+    def _op_subtotals_remove(self, op: SubtotalsRemove) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._subtotal_list(sheet, op.range)
+        inverse, removed = self._remove_subtotals(sheet, rect)
+        if not removed:
+            raise _limit("sheet.subtotal_none", "La lista no tiene subtotales.")
+        last = rect.r1 - removed
+        inverse = [self._meta_inverse(sheet), *inverse]
+        state = ol.load(sheet.outline)
+        state.set("row", sbt.with_levels(state.rows, rect.r0 + 1, [0] * (last - rect.r0)), state.rows_closed)
+        sheet.outline = ol.dump(state)
+        setup = page.load(sheet.page_setup)
+        if any(rect.r0 + 1 < b <= last + 1 for b in setup.row_breaks):  # los saltos entre grupos también se van
+            setup.row_breaks = [b for b in setup.row_breaks if not rect.r0 + 1 < b <= last + 1]
+            sheet.page_setup = page.dump(setup)
+        self.refetch.add(sheet.id)
+        return inverse
+
+    def _op_subtotals(self, op: SubtotalsOp) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._subtotal_list(sheet, op.range)
+        if not rect.c0 <= op.by <= rect.c1 or any(not rect.c0 <= c <= rect.c1 for c in op.cols):
+            raise _limit("sheet.subtotal_column", "Las columnas elegidas tienen que estar en la lista.")
+        spanish = str(self.settings.get("locale") or "es").lower().startswith("es")
+        separator = ";" if self.settings.get("decimal", ".") == "," else ","
+        name = "SUBTOTALES" if spanish else "SUBTOTAL"
+        inverse: list[dict[str, Any]] = []
+        first, last = rect.r0 + 1, rect.r1
+        existing = self._subtotal_rows(sheet, rect)
+        if op.replace and existing:
+            inverse, removed = self._remove_subtotals(sheet, rect)
+            last -= removed
+            existing = []
+        fresh = not existing
+        if last < first:
+            raise _limit("sheet.subtotal_range", "Selecciona una lista con una fila de encabezados y datos.")
+        found = self._cells_in(sheet, Rect(first, op.by, last, op.by))
+        by_value = {x.row: x.value for x in found}
+        styles = {x.row: x.style for x in found}
+        parts = [(first, last)] if fresh else sbt.segments(first, last, set(existing))
+        groups = [g for a, b in parts for g in sbt.split(range(a, b + 1), by_value)]
+        if not groups:
+            raise _limit("sheet.subtotal_range", "La lista no tiene datos.")
+        if len(groups) > sbt.MAX_GROUPS:
+            too_many = "Hay demasiados grupos para agregar subtotales."
+            raise _limit("sheet.subtotal_too_many", too_many, limit=sbt.MAX_GROUPS)
+        spans = ol.load(sheet.outline).rows
+        levels = None if fresh else {r: ol.level_at(spans, r) for r in range(first, last + 1)}
+        rows_levels, summaries = sbt.layout(first, last, groups, op.below, levels)
+        rows_levels = [*rows_levels, 0] if op.below else [0, *rows_levels]
+        try:  # antes de cambiar nada: más de 7 niveles es un error
+            sbt.with_levels([], first, rows_levels)
+        except ol.OutlineError as e:
+            raise _limit(e.code, str(e)) from e
+
+        # Una fila por grupo (debajo o encima de él) y la del total general, todas de una vez.
+        if op.below:
+            steps = [(last + 1, 1), *((g.b + 1, 1) for g in reversed(groups))]
+        else:
+            steps = [*((g.a, 1) for g in reversed(groups)), (first, 1)]
+        inverse = self._dims_many(sheet, "row", steps, insert=True) + inverse
+        at = Steps(steps, insert=True).start  # dónde quedó cada fila de la lista
+        states: list[dict[str, Any]] = []
+        bold = {"b": True}
+
+        def write(r: int, text_: str, a: int, b: int, style: dict[str, Any] | None) -> None:
+            shown = text_ if values.parse_input(text_).value == {"t": "s", "v": text_} else "'" + text_
+            states.append(self._state(r, op.by, shown, {**(style or {}), **bold}, auto=False))
+            for c in op.cols:
+                if c != op.by:
+                    col = col_letters(c)
+                    states.append(self._state(r, c, f"={name}({op.fn}{separator}{col}{a + 1}:{col}{b + 1})", None))
+
+        display_settings = {**self.settings}
+        for g in groups:
+            a, b = at(g.a), at(g.b)
+            shown = display.display(g.value, (styles.get(g.a) or {}).get("nf"), display_settings)
+            write(b + 1 if op.below else a - 1, sbt.label(op.fn, shown, spanish), a, b, styles.get(g.a))
+        end = last + len(steps)  # la última fila de la lista
+        grand = sbt.grand_label(op.fn, spanish)
+        if op.below:  # el total general es la última fila y abarca todas las demás
+            write(end, grand, first, end - 1, styles.get(first))
+        else:
+            write(first, grand, first + 1, end, styles.get(first))
+        self._budget(len(states))
+        self._write(sheet, states)
+
+        inverse = [self._meta_inverse(sheet), *inverse]
+        state = ol.load(sheet.outline)
+        state.below = op.below
+        state.set("row", sbt.with_levels(state.rows, first, rows_levels), state.rows_closed)
+        sheet.outline = ol.dump(state)
+        if op.page_breaks:  # un salto después de cada grupo (antes de cada uno, con el resumen arriba)
+            shift = 0 if op.below else 1
+            setup = page.load(sheet.page_setup)
+            breaks = [s + 1 + shift for s in summaries[:-1]] if op.below else [s + shift for s in summaries[1:]]
+            merged = sorted(set(setup.row_breaks) | set(breaks))
+            if len(merged) > page.MAX_BREAKS:
+                raise _limit("sheet.too_many_breaks", "Hay demasiados saltos de página.", limit=page.MAX_BREAKS)
+            setup.row_breaks = merged
+            sheet.page_setup = page.dump(setup)
+        self.refetch.add(sheet.id)
+        return inverse
+
     def _op_merge(self, op: MergeOp) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
         rect = self._rect(sheet, op.range)
@@ -1885,7 +2302,8 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            if key in ("page_setup", "auto_filter", "validations", "cond_formats", "tables") and value is None:
+            optional = ("page_setup", "auto_filter", "validations", "cond_formats", "tables", "outline")
+            if key in optional and value is None:
                 continue
             if key == "page_setup":
                 value = page.dump(page.load(value))
@@ -1897,6 +2315,8 @@ class Applier:
                 value = condformat.dump(condformat.load(value))
             elif key == "tables":
                 value = tbl.dump(tbl.load(value))
+            elif key == "outline":
+                value = ol.dump(ol.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
@@ -2089,6 +2509,7 @@ class Applier:
             hidden_cols=data.hidden_cols,
             merges=data.merges,
             page_setup=data.page_setup,
+            outline=data.outline,
             validations=validations or [],
             cond_formats=cond_formats or [],
         )
@@ -3590,29 +4011,14 @@ class Applier:
         return out
 
     def _dims_formulas(
-        self, sheet: WorkbookSheet, axis: str, at: int, count: int, insert: bool, band: rw.Band = None
-    ) -> tuple[dict[uuid.UUID, list[dict[str, Any]]], Callable[[int, int], tuple[int, int] | None]]:
-        """Antes de insertar o eliminar filas/columnas (o celdas, con `band`): ajusta las fórmulas que leen la hoja
-        (como Excel) y marca para recalcular todo lo que la lee. Devuelve lo anterior (para deshacer) y cómo se mueve
-        cada posición."""
-        end = at + count - 1
+        self,
+        sheet: WorkbookSheet,
+        make: Callable[[str, str], rw.Adjust],
+        moved: Callable[[int, int], tuple[int, int] | None],
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """Antes de insertar o eliminar filas/columnas (o celdas): ajusta las fórmulas que leen la hoja (como Excel) y
+        marca para recalcular todo lo que la lee. Devuelve lo anterior (para deshacer)."""
         decimal = self.settings.get("decimal", ".")
-
-        def make(home: str, target: str, axis: str, at: int, count: int) -> rw.Adjust:
-            return (rw.insert if insert else rw.delete)(home, target, axis, at, count, band)
-
-        def moved(r: int, c: int) -> tuple[int, int] | None:
-            i, j = (r, c) if axis == "row" else (c, r)
-            if band is not None and not band[0] <= j <= band[1]:
-                return (r, c)  # fuera de las celdas que se desplazan
-            if insert:
-                j = i + count if i >= at else i
-            elif at <= i <= end:
-                return None
-            else:
-                j = i - count if i > end else i
-            return (j, c) if axis == "row" else (r, j)
-
         readers = self.recalc.referencing(sheet.id, exclude_home=False)
         # Fórmulas de la propia hoja: se reescriben en su lugar antes de moverlas (no pasan por `_write`, que
         # anotaría posiciones que están por cambiar); el índice de la hoja se rehace al final del lote.
@@ -3624,7 +4030,7 @@ class Applier:
         for x in own:
             if moved(x.row, x.col) is None:
                 continue  # se elimina con su fila o columna
-            new = rw.rewrite(x.input, decimal, make(sheet.name, sheet.name, axis, at, count))
+            new = rw.rewrite(x.input, decimal, make(sheet.name, sheet.name))
             if new != x.input:
                 updates.append((x.row, x.col, new))
                 own_prev.append(self._prev(x.row, x.col, x))
@@ -3644,9 +4050,9 @@ class Applier:
                 },
             )
         others = self._rewrite_formulas(
-            [k for k in readers if k[0] != sheet.id], lambda home: make(home.name, sheet.name, axis, at, count)
+            [k for k in readers if k[0] != sheet.id], lambda home: make(home.name, sheet.name)
         )
-        self._rewrite_names(lambda home: make(home, sheet.name, axis, at, count))
+        self._rewrite_names(lambda home: make(home, sheet.name))
         for s, r, c in [*readers, *((sheet.id, u[0], u[1]) for u in updates)]:
             if s != sheet.id:
                 self.recalc.force.add((s, r, c))
@@ -3656,7 +4062,7 @@ class Applier:
         prev = dict(others)
         if own_prev:
             prev[sheet.id] = own_prev
-        return prev, moved
+        return prev
 
     def _remap(self, sheet_id: uuid.UUID, moved: Callable[[int, int], tuple[int, int] | None]) -> None:
         """Las celdas de la hoja cambiaron de lugar: lo anotado en este lote sigue a su celda."""
@@ -3709,6 +4115,10 @@ def batch_kind(ops: list[Any]) -> str:
         return "validation"
     if types <= CONDFORMAT_OPS:
         return "cond_format"
+    if types & {"subtotals", "subtotals_remove"} and types <= OUTLINE_OPS:
+        return "subtotals"
+    if types <= OUTLINE_OPS:
+        return "outline"
     if types & STRUCTURAL or types & {"insert_rows", "delete_rows", "insert_cols", "delete_cols"}:
         return "structure"
     if any(t.startswith("sheet_") for t in types):
