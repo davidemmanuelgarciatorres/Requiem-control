@@ -126,6 +126,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
   'tableBandedCols', 'tableFilterButton', 'tableStyles',
   'group', 'ungroup', 'showDetail', 'hideDetail', 'clearOutline', 'outlineSettings', 'subtotals', 'outlineSymbols',
+  'evaluate', 'watchWindow',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

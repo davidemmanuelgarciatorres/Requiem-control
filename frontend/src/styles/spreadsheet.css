@@ -429,6 +429,33 @@
 .rc-sheet-find__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rc-sheet-find__formula { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rc-text-muted); font-family: var(--rc-font-mono, ui-monospace, monospace); font-size: var(--rc-fs-xs); }
 
+/* --- Evaluar fórmula y Ventana Inspección ------------------------------------------ */
+.rc-sheet-eval__frames { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--rc-space-3); }
+.rc-sheet-eval__frame { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); opacity: 0.7; }
+.rc-sheet-eval__frame.is-active { opacity: 1; border-color: var(--rc-glass-border-strong); }
+.rc-sheet-eval__label { font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); }
+.rc-sheet-eval__label strong { color: var(--rc-text); font-weight: 600; }
+.rc-sheet-eval__text {
+  margin: 0; padding: 8px 10px; min-height: 2.4em; overflow-wrap: anywhere; white-space: pre-wrap; border-radius: 8px;
+  background: var(--rc-sheet-bg); color: var(--rc-text); font-family: var(--rc-font-mono, ui-monospace, monospace); font-size: var(--rc-fs-sm); line-height: 1.5;
+}
+.rc-sheet-eval__mark { text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--rc-accent); background: var(--rc-glass-bg-hover); border-radius: 3px; }
+.rc-sheet-eval__count, .rc-sheet-eval__hint, .rc-sheet-eval__note { margin: 0; font-size: var(--rc-fs-xs); color: var(--rc-text-muted); }
+.rc-sheet-eval__note { color: var(--rc-warning, var(--rc-text-secondary)); }
+.rc-sheet-eval__actions { flex-wrap: wrap; }
+.rc-sheet-watch { width: min(560px, calc(100vw - 32px)); }
+.rc-sheet-watch__actions { justify-content: flex-start; }
+.rc-sheet-watch__scroll { max-height: 240px; overflow: auto; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }
+.rc-sheet-watch__table { width: 100%; border-collapse: collapse; font-size: var(--rc-fs-sm); }
+.rc-sheet-watch__table th, .rc-sheet-watch__table td { padding: 5px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--rc-glass-border); }
+.rc-sheet-watch__table th { position: sticky; top: 0; z-index: 1; background: var(--rc-bg-elevated); color: var(--rc-text-secondary); font-weight: 600; }
+.rc-sheet-watch__table tr.is-picked td { background: var(--rc-glass-bg-hover); }
+.rc-sheet-watch__table input { width: 16px; height: 16px; margin: 0; accent-color: var(--rc-accent); }
+.rc-sheet-watch__value { font-variant-numeric: tabular-nums; }
+.rc-sheet-watch__formula { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--rc-text-muted); font-family: var(--rc-font-mono, ui-monospace, monospace); font-size: var(--rc-fs-xs); }
+.rc-sheet-watch__go { padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--rc-accent); font: inherit; font-weight: 600; cursor: pointer; }
+.rc-sheet-watch__go:hover, .rc-sheet-watch__go:focus-visible { background: var(--rc-glass-bg-hover); text-decoration: underline; }
+
 /* --- Ordenar ------------------------------------------------------------------------- */
 .rc-sheet-sort__levels { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--rc-space-3); }
 .rc-sheet-sort__level { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: end; padding: 10px 12px 12px; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }

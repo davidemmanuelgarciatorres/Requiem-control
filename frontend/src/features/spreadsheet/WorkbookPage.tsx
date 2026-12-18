@@ -20,6 +20,8 @@ import { ExportDialog, ImportDialog } from './FileDialogs';
 import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPanel';
 import { FilterMenu } from './FilterMenu';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
+import { EvaluateDialog } from './EvaluateDialog';
+import { WatchPanel } from './WatchPanel';
 import { NameManagerDialog } from './NameDialogs';
 import { OrientationDialog } from './OrientationDialog';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
@@ -70,6 +72,7 @@ type DialogState =
   | { kind: 'pageSetup'; section?: 'page' | 'margins' | 'headerFooter' | 'sheet' }
   | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
+  | { kind: 'evaluate'; sheet: string; name: string; r: number; c: number }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
   /** La ventana de una columna del filtro de la hoja (`table` null) o del de una tabla. */
@@ -169,6 +172,7 @@ function WorkbookPage({ id }: { id: string }) {
   // Buscar y reemplazar: panel abierto (y `key` cambia al volver a pedirlo) y lo último que se buscó.
   const [find, setFind] = useState<{ mode: FindMode; key: number } | null>(null);
   const [lastFind, setLastFind] = useState<FindMemory>(EMPTY_FIND);
+  const [watching, setWatching] = useState(false); // Fórmulas → Ventana Inspección
   // «Rodear con un círculo datos no válidos»: las celdas marcadas de una hoja (y su tamaño al marcarlas).
   const [circles, setCircles] = useState<{ sheet: string; cells: [number, number][]; dims: string; revision: number } | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
@@ -1243,6 +1247,11 @@ function WorkbookPage({ id }: { id: string }) {
     refStyle,
     trace: () => setDialog({ kind: 'trace' }),
     errorCheck: () => setDialog({ kind: 'errors' }),
+    evaluateFormula: () => {
+      if (!activeCell?.i?.startsWith('=')) notify(s.evaluate.notFormula);
+      else setDialog({ kind: 'evaluate', sheet: sheet.id, name: sheet.name, r: target.r, c: target.c });
+    },
+    watchWindow: () => setWatching((w) => !w),
     findReplace: openFind,
     sort: (mode) => void sort(mode),
     filter: filterCommand,
@@ -1491,7 +1500,7 @@ function WorkbookPage({ id }: { id: string }) {
         </h1>
       </header>
       <MenuBar handlers={handlers} readOnly={readOnly} contextual={activeTable ? ['tableDesign'] : []}
-        checked={{ ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols }} />
+        checked={{ ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching }} />
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
       {view.formulaBar && (
@@ -1632,6 +1641,17 @@ function WorkbookPage({ id }: { id: string }) {
           startNew={dialog.kind === 'defineName'} save={wbs.sendChecked} onGo={(to, r) => goToRange(to, toList(r))} onClose={closeDialog} />
       )}
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
+      {dialog?.kind === 'evaluate' && (
+        <EvaluateDialog workbookId={id} sheetId={dialog.sheet} sheetName={dialog.name} r={dialog.r} c={dialog.c} describeError={errorText} onClose={closeDialog} />
+      )}
+      {watching && (
+        <WatchPanel workbookId={id} revision={wb.revision} sheets={sheets} sheetId={sheet.id} rect={rect} settings={wb.settings} readOnly={readOnly}
+          send={(ops) => wbs.sendChecked(ops)} onGo={revealCell} notify={notify} describeError={errorText}
+          onClose={() => {
+            setWatching(false);
+            focusGrid();
+          }} />
+      )}
       {dialog?.kind === 'trace' && (
         <TraceDialog workbookId={id} sheetId={sheet.id} r={target.r} c={target.c} onGo={goToRange} onClose={closeDialog} />
       )}

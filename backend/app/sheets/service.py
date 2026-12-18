@@ -12,11 +12,12 @@ from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets import condformat, ranged, validation
+from app.sheets import watches as wt
+from app.sheets.calc import steps, xl
 from app.sheets.calc import structured as st
-from app.sheets.calc import xl
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.lexer import is_formula, ref_text
-from app.sheets.calc.parser import Node, names_in, refs_in, srefs_in
+from app.sheets.calc.parser import Node, RefN, names_in, refs_in, srefs_in
 from app.sheets.ops import CONDFORMAT_OPS, FILTER_OPS, TABLE_OPS, VALIDATION_OPS, Applier, OpsIn, batch_kind
 from app.sheets.refs import Rect
 
@@ -562,6 +563,80 @@ def trace(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dic
         "precedents": precedents,
         "dependents": dependents,
     }
+
+
+def evaluate_steps(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
+    """«Evaluar fórmula»: los pasos con los que se calcula la fórmula de la celda (ver calc/steps.py)."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    if r >= sheet.row_count or c >= sheet.col_count:
+        raise ApiError(422, "sheet.invalid_range", "La celda está fuera de la hoja.")
+    raw = db.execute(
+        text("SELECT input FROM sheet_cells WHERE sheet_id = :s AND row = :r AND col = :c"),
+        {"s": sheet_id, "r": r, "c": c},
+    ).scalar()
+    if not raw or not is_formula(raw):
+        raise ApiError(422, "sheet.evaluate_not_formula", "La celda no tiene una fórmula.")
+    rc = Applier(db, wb).recalc
+    rc.prepare()
+    result = steps.evaluate(rc.evaluator(sheet.id, r, c), raw, rc.decimal)
+
+    def sheet_id_of(name: str) -> str | None:
+        found = rc.sheet_named(name)
+        return str(found.id) if found else None
+
+    return {
+        "revision": wb.revision,
+        "formula": result.formula,
+        "steps": [x.out(sheet_id_of) for x in result.steps],
+        "result": result.result.text,
+        "kind": result.result.kind,
+        "truncated": result.truncated,
+        "random": result.random,
+        "invalid": result.invalid,
+    }
+
+
+def watch_values(db: Session, wb: Workbook) -> dict[str, Any]:
+    """Ventana Inspección: cada celda que se vigila en el libro, con su hoja, su contenido, su valor, su formato y el
+    nombre definido que apunta solo a ella (si hay), en el orden de las hojas y en el que se agregaron."""
+    sheets = live_sheets(db, wb.id)
+    decimal = str({**DEFAULT_SETTINGS, **(wb.settings or {})}["decimal"])
+    by_name = {s.name.casefold(): s for s in sheets}
+    named: dict[tuple[uuid.UUID, int, int], str] = {}
+    for item in sorted(wb.names or [], key=lambda x: (x.get("scope") is not None, str(x.get("name", "")).upper())):
+        node = parse_formula(str(item.get("formula", "")), decimal)
+        if isinstance(node, RefN) and node.ref.kind == "cell" and node.ref.sheet:
+            target = by_name.get(node.ref.sheet.casefold())
+            if target is not None and node.ref.r0 is not None and node.ref.c0 is not None:
+                named.setdefault((target.id, node.ref.r0, node.ref.c0), str(item["name"]))
+    out: list[dict[str, Any]] = []
+    for s in sheets:
+        cells = [(r, c) for r, c in wt.load(s.watches) if r < s.row_count and c < s.col_count]
+        if not cells:
+            continue
+        rows = db.execute(
+            text(
+                "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+                "AND (row, col) IN (SELECT * FROM unnest(CAST(:rs AS int[]), CAST(:cs AS int[])))"
+            ),
+            {"s": s.id, "rs": [r for r, _ in cells], "cs": [c for _, c in cells]},
+        ).all()
+        found = {(x.row, x.col): x for x in rows}
+        for r, c in cells:
+            x = found.get((r, c))
+            out.append(
+                {
+                    "sheet": str(s.id),
+                    "sheet_name": s.name,
+                    "r": r,
+                    "c": c,
+                    "name": named.get((s.id, r, c)),
+                    "i": x.input if x else None,
+                    "v": x.value if x else None,
+                    "s": x.style if x else None,
+                }
+            )
+    return {"revision": wb.revision, "watches": out}
 
 
 def _with_names(wb: Workbook, sheet_id: uuid.UUID, node: Node, decimal: str) -> list[tuple[Node, str | None]]:

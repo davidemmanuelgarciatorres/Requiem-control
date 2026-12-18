@@ -1,10 +1,12 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
 import type { CfMark, CfRule } from './model/condformat';
+import type { EvalResult } from './model/evaluate';
 import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
 import type { FilterValues } from './model/filter';
 import type { SortRegion } from './model/sort';
 import type { ListChoice, ValidationRule } from './model/validation';
+import type { WatchItem } from './model/watches';
 import type {
   Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
   WorkbookSummary,
@@ -31,6 +33,10 @@ export const sheetsApi = {
   find: (id: string, body: FindRequest) => api<FindResult>(`${base}/${id}/find`, { method: 'POST', body }),
   functions: () => api<FunctionInfo[]>(`${base}/functions`),
   trace: (id: string, sheet: string, r: number, c: number) => api<TraceResult>(`${base}/${id}/sheets/${sheet}/trace?r=${r}&c=${c}`),
+  /** Fórmulas → Evaluar fórmula: los pasos con los que se calcula la fórmula de la celda. */
+  evaluate: (id: string, sheet: string, r: number, c: number) => api<EvalResult>(`${base}/${id}/sheets/${sheet}/evaluate?r=${r}&c=${c}`),
+  /** Fórmulas → Ventana Inspección: las celdas que se vigilan en el libro, con su valor y su fórmula. */
+  watches: (id: string) => api<{ revision: number; watches: WatchItem[] }>(`${base}/${id}/watches`),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>

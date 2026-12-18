@@ -690,6 +690,7 @@ class WorkbookSheet(Base):
     cond_formats: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Formato cond.
     tables: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Tablas
     outline: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)  # Agrupar (esquema)
+    watches: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)  # Ventana Inspección
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

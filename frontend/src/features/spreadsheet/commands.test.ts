@@ -26,7 +26,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
-    trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
+    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
     shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'),
     t: {
@@ -222,6 +222,16 @@ describe('spreadsheet commands', () => {
     h.bold!(); // ya está en negrita → la quita
     h.decimalsMore!();
     expect((ctx.style as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([{ b: null }, { nf: '#,##0.000' }]);
+  });
+
+  it('Formulas → Evaluate Formula and Watch Window are available and open their windows', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    h.evaluate!();
+    h.watchWindow!();
+    expect(ctx.evaluateFormula).toHaveBeenCalledTimes(1);
+    expect(ctx.watchWindow).toHaveBeenCalledTimes(1);
+    expect(AVAILABLE_COMMANDS).toEqual(expect.arrayContaining(['evaluate', 'watchWindow']));
   });
 
   it('inserting rows with whole columns selected adds one row, not a thousand', () => {

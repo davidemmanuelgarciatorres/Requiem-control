@@ -88,10 +88,20 @@ _PREFIX = 70  # la negación se aplica antes que % y ^
 
 
 class _Parser:
-    def __init__(self, tokens: list[Token], decimal: str) -> None:
+    def __init__(self, tokens: list[Token], decimal: str, spans: "Spans | None" = None) -> None:
         self.tokens = [t for t in tokens if t.kind != "ws"]
         self.i = 0
         self.decimal = decimal
+        self.spans = spans
+
+    def mark(self, node: "Node", start: int, wrapped: bool = False) -> "Node":
+        """Guarda dónde está el nodo en el texto (solo si se pidió, para «Evaluar fórmula»)."""
+        if self.spans is not None:
+            last = self.tokens[self.i - 1]
+            self.spans.at[id(node)] = (start, last.pos + len(last.text))
+            if wrapped:
+                self.spans.wrapped.add(id(node))
+        return node
 
     def peek(self) -> Token | None:
         return self.tokens[self.i] if self.i < len(self.tokens) else None
@@ -104,7 +114,8 @@ class _Parser:
         return tok
 
     def expr(self, rbp: int = 0) -> Node:
-        left = self.nud(self.next())
+        first = self.next()
+        left = self.nud(first)
         while True:
             tok = self.peek()
             if tok is None or tok.kind != "op":
@@ -113,15 +124,19 @@ class _Parser:
                 if rbp >= _PERCENT:
                     return left
                 self.i += 1
-                left = Percent(left)
+                left = self.mark(Percent(left), first.pos)
                 continue
             lbp = _INFIX.get(tok.text, 0)
             if lbp <= rbp:
                 return left
             self.i += 1
-            left = Binary(tok.text, left, self.expr(lbp))
+            left = self.mark(Binary(tok.text, left, self.expr(lbp)), first.pos)
 
     def nud(self, tok: Token) -> Node:
+        node = self._nud(tok)
+        return self.mark(node, tok.pos, wrapped=tok.kind == "lparen")
+
+    def _nud(self, tok: Token) -> Node:
         if tok.kind == "num":
             return Num(float(tok.text.replace(",", ".")) if self.decimal == "," else float(tok.text))
         if tok.kind == "str":
@@ -168,14 +183,24 @@ class _Parser:
                 raise ParseError(f"no se esperaba «{end.text}»")
 
 
-def parse(formula: str, decimal: str = ".") -> Node:
-    """Lee una fórmula (con o sin el «=» inicial). Lanza ParseError si no es válida."""
+@dataclass
+class Spans:
+    """Dónde está cada nodo en el texto de la fórmula (sin el «=»), por `id` del nodo: [inicio, fin). Los que iban
+    entre paréntesis los incluyen y quedan en `wrapped`."""
+
+    at: dict[int, tuple[int, int]] = field(default_factory=dict)
+    wrapped: set[int] = field(default_factory=set)
+
+
+def parse(formula: str, decimal: str = ".", spans: Spans | None = None) -> Node:
+    """Lee una fórmula (con o sin el «=» inicial). Lanza ParseError si no es válida. Con `spans`, anota además dónde
+    está cada nodo en el texto."""
     body = formula[1:] if formula.startswith("=") else formula
     tokens = tokenize(body, decimal)
     bad = next((t for t in tokens if t.kind == "bad"), None)
     if bad is not None:
         raise ParseError(f"carácter no válido «{bad.text}»")
-    p = _Parser(tokens, decimal)
+    p = _Parser(tokens, decimal, spans)
     if p.peek() is None:
         raise ParseError("fórmula vacía")
     node = p.expr()

@@ -48,6 +48,8 @@ export type SheetMeta = {
   tables?: Table[];
   /** Esquema (Datos → Agrupar): niveles de filas y columnas y grupos contraídos. Ver model/outline.ts. */
   outline?: Outline;
+  /** Fórmulas → Ventana Inspección: las celdas de la hoja que se vigilan, [fila, columna]. Ver model/watches.ts. */
+  watches?: [number, number][];
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */

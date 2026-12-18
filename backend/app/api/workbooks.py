@@ -262,6 +262,29 @@ def trace(
     return service.trace(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
 
 
+@router.get("/{workbook_id}/watches")
+def watches(
+    workbook_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Ventana Inspección: las celdas que se vigilan en el libro, con su valor y su fórmula."""
+    return service.watch_values(db, service.get(db, ctx.require_org().id, workbook_id))
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/evaluate")
+def evaluate(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r: int = Query(ge=0),
+    c: int = Query(ge=0),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Evaluar fórmula: los pasos con los que se calcula la fórmula de la celda. Solo lee; no cambia el libro."""
+    return service.evaluate_steps(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, r, c)
+
+
 @router.get("/{workbook_id}/sheets/{sheet_id}/region")
 def region(
     workbook_id: UUID,

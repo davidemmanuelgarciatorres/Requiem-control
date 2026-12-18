@@ -38,6 +38,7 @@ from app.sheets import (
 from app.sheets import outline as ol
 from app.sheets import subtotals as sbt
 from app.sheets import tables as tbl
+from app.sheets import watches as wt
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc import structured as st
@@ -295,6 +296,7 @@ class SheetMeta(BaseModel):
     cond_formats: list[dict[str, Any]] | None = Field(default=None, max_length=condformat.MAX_RULES)  # (ni formato c.)
     tables: list[tbl.Table] | None = Field(default=None, max_length=tbl.MAX_TABLES)  # (ni las tablas)
     outline: dict[str, Any] | None = None  # (ni el esquema)
+    watches: list[list[int]] | None = Field(default=None, max_length=wt.MAX_WATCHES)  # (ni las inspecciones)
 
 
 class OutlineRange(_SheetOp):
@@ -358,6 +360,14 @@ class SubtotalsRemove(_SheetOp):
 
     type: Literal["subtotals_remove"]
     range: list[int]
+
+
+class WatchesSet(_SheetOp):
+    """Ventana Inspección: las celdas de la hoja que se vigilan (agregar o eliminar inspecciones). La inversa es la
+    lista anterior."""
+
+    type: Literal["watches"]
+    cells: list[list[int]] = Field(max_length=wt.MAX_WATCHES)
 
 
 class SheetMetaSet(_SheetOp):
@@ -795,6 +805,7 @@ Op = Annotated[
     | OutlineSettings
     | SubtotalsOp
     | SubtotalsRemove
+    | WatchesSet
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -1146,6 +1157,7 @@ class Applier:
             "cond_formats": [{**x, "ranges": [list(r) for r in x.get("ranges", [])]} for x in sheet.cond_formats or []],
             "tables": tbl.dump(tbl.load(sheet.tables)),
             "outline": ol.dump(ol.load(sheet.outline)),
+            "watches": wt.dump(wt.load(sheet.watches)),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -1854,6 +1866,7 @@ class Applier:
             sheet.cond_formats = condformat.dump(
                 ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
             )
+            sheet.watches = wt.shift(sheet.watches, axis, at, count, insert, band)
         state = filtering.load(sheet.auto_filter) if lost else None
         if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
@@ -2305,7 +2318,7 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            optional = ("page_setup", "auto_filter", "validations", "cond_formats", "tables", "outline")
+            optional = ("page_setup", "auto_filter", "validations", "cond_formats", "tables", "outline", "watches")
             if key in optional and value is None:
                 continue
             if key == "page_setup":
@@ -2320,9 +2333,20 @@ class Applier:
                 value = tbl.dump(tbl.load(value))
             elif key == "outline":
                 value = ol.dump(ol.load(value))
+            elif key == "watches":
+                value = wt.dump(wt.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
+
+    def _op_watches(self, op: WatchesSet) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        before = wt.dump(wt.load(sheet.watches))
+        for item in op.cells:
+            if len(item) != 2 or not (0 <= item[0] < sheet.row_count and 0 <= item[1] < sheet.col_count):
+                raise _limit("sheet.invalid_range", "La celda está fuera de la hoja.")
+        sheet.watches = wt.dump(wt.load(op.cells))
+        return [{"type": "watches", "sheet": str(sheet.id), "cells": before}]
 
     def _op_page_setup(self, op: PageSetupOp) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2513,6 +2537,7 @@ class Applier:
             merges=data.merges,
             page_setup=data.page_setup,
             outline=data.outline,
+            watches=wt.inside(data.watches, data.row_count, data.col_count),
             validations=validations or [],
             cond_formats=cond_formats or [],
         )
@@ -4128,6 +4153,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "sheets"
     if types == {"link"}:
         return "link"
+    if types == {"watches"}:
+        return "watch"
     if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

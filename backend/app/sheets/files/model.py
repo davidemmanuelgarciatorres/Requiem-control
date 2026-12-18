@@ -46,6 +46,8 @@ class SheetData:
     table_filters: list[dict[str, Any]] = field(default_factory=list)
     # Esquema (Datos → Agrupar): niveles de filas y columnas y grupos contraídos, como `app.sheets.outline.dump`.
     outline: dict[str, Any] = field(default_factory=dict)
+    # Ventana Inspección (XLSX `cellWatches`): las celdas que se vigilan, `[[fila, columna], …]`.
+    watches: list[list[int]] = field(default_factory=list)
 
 
 @dataclass

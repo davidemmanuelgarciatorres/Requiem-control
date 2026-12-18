@@ -1864,6 +1864,81 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('evaluate formula step by step (step in and out) and the watch window: add, live value, go, reload, delete and undo', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', '5');
+    await typeIn(page, 'A2', '=A1*2');
+    await typeIn(page, 'B1', '=A2+1');
+    await expect(cell(page, 'B1')).toHaveText('11');
+
+    // Fórmulas → Evaluar fórmula: lo subrayado se calcula; se entra en A2 (tiene fórmula) y se sale con su valor.
+    await goTo(page, 'B1');
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitem', { name: 'Evaluar fórmula' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Evaluar fórmula' });
+    await expect(dialog).toContainText("'Hoja 1'!$B$1");
+    const box = dialog.locator('.rc-sheet-eval__text');
+    await expect(box).toHaveText(['=A2+1']);
+    await expect(dialog.locator('.rc-sheet-eval__mark')).toHaveText('A2');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Paso a paso para entrar' }).click();
+    await expect(dialog).toContainText("'Hoja 1'!$A$2");
+    await expect(box).toHaveText(['=A2+1', '=A1*2']);
+    await dialog.getByRole('button', { name: 'Evaluar' }).click();
+    await expect(box.nth(1)).toHaveText('=5*2');
+    await dialog.getByRole('button', { name: 'Paso a paso para salir' }).click();
+    await expect(box).toHaveText(['=10+1']);
+    await dialog.getByRole('button', { name: 'Evaluar' }).click();
+    await expect(box).toHaveText(['11']);
+    await expect(dialog.getByRole('button', { name: 'Reiniciar' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cerrar' }).last().click();
+    await expect(dialog).toHaveCount(0);
+    await goTo(page, 'A1');
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitem', { name: 'Evaluar fórmula' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'La celda activa no tiene una fórmula.' })).toBeVisible();
+
+    // Fórmulas → Ventana de inspección: se vigila A2 y su valor sigue a los cambios.
+    await goTo(page, 'A2');
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitemcheckbox', { name: 'Ventana de inspección' }).click();
+    const panel = page.getByRole('dialog', { name: 'Ventana de inspección' });
+    await expect(panel).toContainText('No hay celdas inspeccionadas.');
+    await panel.getByRole('button', { name: 'Agregar inspección' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Se agregó 1 inspección.' })).toBeVisible();
+    const row = panel.getByRole('row').filter({ hasText: '=A1*2' });
+    await expect(row.getByRole('cell')).toHaveText(['', 'Hoja 1', '', 'A2', '10', '=A1*2']);
+    const axePanel = await new AxeBuilder({ page }).include('.rc-sheet-watch').analyze();
+    expect(axePanel.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await typeIn(page, 'A1', '7');
+    await expect(row.getByRole('cell').nth(4)).toHaveText('14');
+    await goTo(page, 'D9');
+    await row.getByRole('button', { name: 'Ir a Hoja 1!A2' }).click();
+    await expect(nameBox(page)).toHaveValue('A2');
+
+    // Es del libro: al recargar sigue ahí. Eliminar y deshacer.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'B1')).toHaveText('15');
+    await menu(page, 'Fórmulas').click();
+    await page.getByRole('menuitemcheckbox', { name: 'Ventana de inspección' }).click();
+    await expect(row.getByRole('cell').nth(4)).toHaveText('14');
+    await row.getByRole('checkbox', { name: 'Hoja 1!A2' }).check();
+    await panel.getByRole('button', { name: 'Eliminar inspección' }).click();
+    await expect(panel).toContainText('No hay celdas inspeccionadas.');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(row.getByRole('cell').nth(4)).toHaveText('14');
+    await panel.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(panel).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

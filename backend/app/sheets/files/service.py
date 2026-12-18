@@ -19,6 +19,7 @@ from app.models import SheetCell, Workbook, WorkbookSheet
 from app.sheets import filtering, table_looks
 from app.sheets import service as books
 from app.sheets import tables as tbl
+from app.sheets import watches as wt
 from app.sheets.calc import rewrite as rw
 from app.sheets.calc import structured as st
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
@@ -285,6 +286,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             merges=s.merges,
             page_setup=s.page_setup,
             outline=s.outline,
+            watches=wt.inside(s.watches, s.row_count, s.col_count),
             validations=validations.rules_for(s, wb.settings, book.report),
             cond_formats=condformats.rules_for(s, wb.settings, book.report),
         )

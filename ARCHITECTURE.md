@@ -355,7 +355,12 @@ de una vez es la operación `rows_many` (`_dims_many` en `ops.py`): `refs.Steps`
 arriba, en coordenadas originales) y con eso las fórmulas se reescriben una sola vez y las celdas se mueven con un
 solo UPDATE, en lugar de una pasada por fila; su inversa es otra `rows_many`. Subtotales (`app/sheets/subtotals.py`)
 la usa para insertar todas las filas de resumen juntas (1,000 grupos en menos de un segundo) y escribe las fórmulas
-SUBTOTALES y el esquema. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+SUBTOTALES y el esquema. «Evaluar fórmula» (`app/sheets/calc/steps.py`) usa el mismo evaluador que el recálculo: el
+analizador puede guardar dónde empieza y termina cada nodo (`Spans`, sin costo cuando no se pide) y los pasos se arman
+recorriendo el árbol en el orden de Excel, reescribiendo el texto con los valores ya calculados; el cliente solo los
+muestra (`model/evaluate.ts`) y pide los de otra celda al entrar. Las inspecciones se guardan por hoja en
+`workbook_sheets.watches` (`app/sheets/watches.py`, operación `watches` con deshacer) y se mueven en el mismo ciclo que
+las demás estructuras al insertar o eliminar; sus valores se leen juntos en una consulta (`GET …/watches`). Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

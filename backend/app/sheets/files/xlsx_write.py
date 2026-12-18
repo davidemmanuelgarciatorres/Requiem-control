@@ -31,7 +31,7 @@ from app.sheets import cell_styles, filtering, page
 from app.sheets import outline as ol
 from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter, condformats, validations, xlsx_tables
+from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_tables
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 from app.sheets.styles import excel_rotation
 from app.sheets.theme import OFFICE_THEME
@@ -188,6 +188,7 @@ def build_xlsx(
         validations.write_xlsx(ws, s, settings, names)
         condformats.write_xlsx(ws, s, settings, names)
         xlsx_tables.write(ws, book, tbl.load(s.tables), refs, settings, names)
+        cell_watches.write_xlsx(ws, s)
     _defined_names(book, sheets, names, decimal, defined or [], refs)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")

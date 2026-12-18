@@ -44,6 +44,10 @@ export type CommandContext = {
   refStyle: (kind: 'absolute' | 'relative' | 'mixed') => void;
   trace: () => void;
   errorCheck: () => void;
+  /** Fórmulas → Evaluar fórmula: el cuadro con los pasos de la fórmula de la celda activa. */
+  evaluateFormula: () => void;
+  /** Fórmulas → Ventana Inspección: abre o cierra el panel con las celdas que se vigilan. */
+  watchWindow: () => void;
   /** Inicio → Buscar y seleccionar: el panel «Buscar» o «Reemplazar». */
   findReplace: (mode: 'find' | 'replace') => void;
   /** Ordenar de A a Z, de Z a A (por la columna de la celda activa) o el diálogo «Ordenar». */
@@ -346,6 +350,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     tracePrecedents: () => ctx.trace(),
     traceDependents: () => ctx.trace(),
     errorCheck: () => ctx.errorCheck(),
+    evaluate: () => ctx.evaluateFormula(),
+    watchWindow: () => ctx.watchWindow(),
     showFormulas: () => ctx.toggle('showFormulas'),
     calcNow: () => ctx.calc('now'),
     calcSheet: () => ctx.calc('now'),

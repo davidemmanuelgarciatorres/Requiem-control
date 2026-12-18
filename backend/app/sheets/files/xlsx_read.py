@@ -35,7 +35,7 @@ from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.lexer import parse_ref
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import autofilter, condformats, validations, xlsx_cell_styles, xlsx_tables
+from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_cell_styles, xlsx_tables
 from app.sheets.files.formulas import from_excel
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData, ranges
 from app.sheets.ops import MAX_SHEET_CELLS, MAX_SHEETS
@@ -139,6 +139,7 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     validations.read_xlsx(content, sheets, report, date1904=wb.epoch == CALENDAR_MAC_1904)
     condformats.read_xlsx(content, sheets, report, reader.dxfs, reader.color)
     autofilter.read_advanced_xlsx(content, sheets, report)
+    cell_watches.read_xlsx(content, sheets, report)
     _attach_cached(content, sheets, reader.from_cache)
     return BookData(sheets, report, names=reader.names())
 
