@@ -2154,6 +2154,7 @@ class Applier:
         if any(rect.r0 + 1 < b <= last + 1 for b in setup.row_breaks):  # los saltos entre grupos también se van
             setup.row_breaks = [b for b in setup.row_breaks if not rect.r0 + 1 < b <= last + 1]
             sheet.page_setup = page.dump(setup)
+        self.info["subtotals"] = {"removed": removed, "range": [rect.r0, rect.c0, last, rect.c1]}
         self.refetch.add(sheet.id)
         return inverse
 
@@ -2240,6 +2241,8 @@ class Applier:
                 raise _limit("sheet.too_many_breaks", "Hay demasiados saltos de página.", limit=page.MAX_BREAKS)
             setup.row_breaks = merged
             sheet.page_setup = page.dump(setup)
+        # Para la interfaz: cuántos grupos y dónde quedó la lista (con sus filas de subtotales), para seleccionarla.
+        self.info["subtotals"] = {"groups": len(groups), "range": [rect.r0, rect.c0, end, rect.c1]}
         self.refetch.add(sheet.id)
         return inverse
 

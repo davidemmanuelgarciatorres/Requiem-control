@@ -158,6 +158,29 @@
 }
 .rc-grid-wrap { position: absolute; inset: 0; overflow: hidden; font-size: calc(var(--rc-sheet-cell-fs) * var(--rc-zoom)); user-select: none; -webkit-user-select: none; }
 .rc-grid-wrap.is-dragging { cursor: cell; }
+/* Margen del esquema (Datos → Agrupar), por fuera de los títulos como en Excel: una línea por grupo, su «−»/«+» en la
+   fila de resumen y los botones de nivel (1, 2, 3…) en la franja de los títulos. */
+.rc-grid-outer { position: absolute; inset: 0; overflow: hidden; }
+.rc-outline, .rc-outline-levels { position: absolute; overflow: hidden; z-index: 4; background: var(--rc-sheet-head); }
+.rc-outline--row { left: 0; bottom: 0; border-right: 1px solid var(--rc-sheet-grid); }
+.rc-outline--col { top: 0; right: 0; border-bottom: 1px solid var(--rc-sheet-grid); }
+.rc-outline__zone { position: absolute; overflow: hidden; }
+.rc-outline--row .rc-outline__zone { left: 0; right: 0; }
+.rc-outline--col .rc-outline__zone { top: 0; bottom: 0; }
+.rc-outline__line, .rc-outline__tick { position: absolute; background: var(--rc-text-muted); opacity: 0.75; pointer-events: none; }
+.rc-outline--row .rc-outline__line { width: 1px; }
+.rc-outline--col .rc-outline__line { height: 1px; }
+.rc-outline--row .rc-outline__tick { width: 5px; height: 1px; }
+.rc-outline--col .rc-outline__tick { width: 1px; height: 5px; }
+.rc-outline__toggle, .rc-outline__level {
+  position: absolute; display: grid; place-items: center; padding: 0; box-sizing: border-box; border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--rc-text-muted) 70%, transparent); background: var(--rc-sheet-bg); color: var(--rc-text);
+  font-family: inherit; font-size: calc(10px * max(1, var(--rc-zoom))); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.rc-outline__toggle:hover:not(:disabled), .rc-outline__level:hover:not(:disabled) { border-color: var(--rc-accent); color: var(--rc-accent); }
+.rc-outline__toggle:disabled, .rc-outline__level:disabled { cursor: default; opacity: 0.6; }
+.rc-outline-levels--row { border-right: 1px solid var(--rc-sheet-grid); }
+.rc-outline-levels--col { border-bottom: 1px solid var(--rc-sheet-grid); }
 .rc-grid-corner { position: absolute; left: 0; top: 0; width: var(--hw); height: var(--hh); z-index: 5; background: var(--rc-sheet-head); border-right: 1px solid var(--rc-sheet-grid); border-bottom: 1px solid var(--rc-sheet-grid); cursor: pointer; }
 .rc-grid-colheads { position: absolute; left: var(--hw); top: 0; height: var(--hh); overflow: hidden; z-index: 4; background: var(--rc-sheet-head); }
 .rc-grid-rowheads { position: absolute; left: 0; top: var(--hh); width: var(--hw); overflow: hidden; z-index: 4; background: var(--rc-sheet-head); }
@@ -638,3 +661,4 @@
   overflow: hidden; color: var(--rc-text); font-size: var(--rc-fs-xs, 12px); line-height: 1.2; text-align: left;
   white-space: nowrap; text-overflow: ellipsis;
 }
+.rc-sheet-subtotal__remove { margin-right: auto; }

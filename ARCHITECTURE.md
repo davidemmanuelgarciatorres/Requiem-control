@@ -347,8 +347,15 @@ celda (clave `lk`: una dirección o un lugar del libro, con su información en p
 código propio en ordenar, insertar o copiar; `app/sheets/links.py` admite solo http, https, mailto, ftp y tel (lo
 revisa también cualquier cambio de formato), la operación `link` pone o quita el vínculo con el aspecto de Excel y,
 con una sola celda, su texto literal, y los lectores de archivos dejan como texto (con aviso) los vínculos a archivos o
-programas; la hoja vuelve a revisar la dirección antes de abrirla en otra pestaña con `noopener noreferrer`. Detalle,
-los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
+programas; la hoja vuelve a revisar la dirección antes de abrirla en otra pestaña con `noopener noreferrer`. El esquema
+(Agrupar) se guarda por hoja en `workbook_sheets.outline` (`app/sheets/outline.py`: el nivel de cada fila y columna en
+tramos, los grupos contraídos y dónde van los resúmenes); contraer y los botones de nivel cambian las filas ocultas en
+la misma operación, y la cuadrícula solo dibuja el margen (`OutlineGutter.tsx`). Insertar o eliminar en varios lugares
+de una vez es la operación `rows_many` (`_dims_many` en `ops.py`): `refs.Steps` compone los cambios (abajo hacia
+arriba, en coordenadas originales) y con eso las fórmulas se reescriben una sola vez y las celdas se mueven con un
+solo UPDATE, en lugar de una pasada por fila; su inversa es otra `rows_many`. Subtotales (`app/sheets/subtotals.py`)
+la usa para insertar todas las filas de resumen juntas (1,000 grupos en menos de un segundo) y escribe las fórmulas
+SUBTOTALES y el esquema. Detalle, los 14 motores y el registro de funciones: [SPREADSHEET.md](SPREADSHEET.md).
 
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.

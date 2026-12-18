@@ -10,7 +10,7 @@ import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
-import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ShiftChoice, type ShiftMode, type TableOption } from './commands';
+import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type OutlineAction, type ShiftChoice, type ShiftMode, type TableOption } from './commands';
 import { CellStyleGallery } from './CellStyleGallery';
 import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
 import { CondManager } from './CondManager';
@@ -24,6 +24,8 @@ import { NameManagerDialog } from './NameDialogs';
 import { OrientationDialog } from './OrientationDialog';
 import { PageSetupDialog, PrintPreviewDialog } from './PrintDialogs';
 import { ShiftCellsDialog } from './ShiftCellsDialog';
+import { GroupDialog, OutlineSettingsDialog, SubtotalDialog } from './OutlineDialogs';
+import { defaultSubtotal, hasOutline, hideTarget, showTarget, subtotalOp, summaryAfter, type OutlineAxis, type SubtotalSpec } from './model/outline';
 import { SortDialog, SortWarningDialog } from './SortDialog';
 import { CreateTableDialog, ResizeTableDialog, TableStyleGallery, useStyleName } from './TableDialogs';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
@@ -83,6 +85,11 @@ type DialogState =
   | ({ kind: 'cfRule'; mode: 'new' | 'edit'; id?: string; initial: CfSpec; back: boolean } & CfTarget)
   | { kind: 'cfManage' }
   | { kind: 'shiftCells'; mode: ShiftMode; sheet: string; rect: Rect; initial: ShiftChoice }
+  /** Datos → Agrupar o Desagrupar sin filas ni columnas completas: ¿filas o columnas? */
+  | { kind: 'group'; mode: 'group' | 'ungroup'; sheet: string; rect: Rect }
+  | { kind: 'outlineSettings'; sheet: string }
+  /** Datos → Subtotales: la lista (con su fila de encabezados), sus columnas y lo que propone el cuadro. */
+  | { kind: 'subtotals'; sheet: string; list: Rect; columns: { index: number; name: string }[]; initial: SubtotalSpec }
   | { kind: 'tableStyles' }
   | { kind: 'cellStyles' }
   | { kind: 'link'; sheet: string; rect: Rect; draft: LinkDraft }
@@ -154,7 +161,7 @@ function WorkbookPage({ id }: { id: string }) {
   const [saved, setSaved] = useState<Record<string, Selection>>({});
   const [editing, setEditing] = useState<Editing>(null);
   const [zoom, setZoom] = useState(1);
-  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false, pageBreaks: false });
+  const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false, pageBreaks: false, outlineSymbols: true });
   const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' } | null>(null);
@@ -997,6 +1004,111 @@ function WorkbookPage({ id }: { id: string }) {
     else setDialog({ kind: 'shiftCells', mode, sheet: sheet.id, rect, initial: defaultShift(mode, rect) });
   };
 
+  // ---- esquema (Datos → Agrupar, Desagrupar, Mostrar u Ocultar detalle) y subtotales
+
+  const so = s.outline;
+  const st = s.subtotal;
+  const lineName = (axis: OutlineAxis, i: number) => (axis === 'row' ? String(i + 1) : colLetters(i));
+  const runGroup = (sh: string, r: Rect, mode: 'group' | 'ungroup', axis: OutlineAxis) => {
+    const [start, end] = axis === 'row' ? [r.r0, r.r1] : [r.c0, r.c1];
+    wbs.sendChecked([{ type: mode === 'group' ? 'outline_group' : 'outline_ungroup', sheet: sh, axis, start, end }]).then(() => {
+      const text = mode === 'group' ? (axis === 'row' ? so.groupedRows : so.groupedCols) : axis === 'row' ? so.ungroupedRows : so.ungroupedCols;
+      notify(interpolate(text, { from: lineName(axis, start), to: lineName(axis, end) }));
+    }, fail);
+  };
+  /** El botón «−»/«+» de un grupo (también Mostrar u Ocultar detalle). */
+  const toggleGroup = (axis: OutlineAxis, index: number, level: number, collapse: boolean) => {
+    if (!sheet || readOnly) return;
+    if (editing) commit('none');
+    wbs.sendChecked([{ type: 'outline_toggle', sheet: sheet.id, axis, index, level, collapse }]).then(() => undefined, fail);
+  };
+  /** Los botones de nivel (1, 2, 3…) del esquema. */
+  const showOutlineLevel = (axis: OutlineAxis, level: number) => {
+    if (!sheet || readOnly) return;
+    if (editing) commit('none');
+    wbs.sendChecked([{ type: 'outline_show', sheet: sheet.id, axis, level }]).then(() => undefined, fail);
+  };
+  /** Datos → Mostrar u Ocultar detalle: el grupo de la celda activa (de filas o, si no hay, de columnas; con columnas
+   * completas seleccionadas, de columnas). */
+  const detailCommand = (show: boolean) => {
+    if (!sheet) return;
+    const o = sheet.outline;
+    const whole = wholeLines(sheet, rect);
+    const tries: [OutlineAxis, number, number][] = [];
+    if (whole !== 'col') tries.push(['row', target.r, sheet.row_count]);
+    if (whole !== 'row') tries.push(['col', target.c, sheet.col_count]);
+    for (const [axis, i, count] of tries) {
+      const g = show ? showTarget(o, axis, i, count) : hideTarget(o, axis, i, count);
+      if (g) return toggleGroup(axis, g.start, g.level, !show);
+    }
+    notify(!hasOutline(o) ? so.noOutline : show ? so.noHidden : so.noGroup);
+  };
+  const outlineCommand = (action: OutlineAction) => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    if (action === 'group' || action === 'ungroup') {
+      // Como Excel: con filas o columnas completas seleccionadas, directo; si no, pregunta.
+      const whole = wholeLines(sheet, rect);
+      if (whole) runGroup(sh, rect, action, whole);
+      else setDialog({ kind: 'group', mode: action, sheet: sh, rect });
+    } else if (action === 'showDetail' || action === 'hideDetail') {
+      detailCommand(action === 'showDetail');
+    } else if (action === 'clear') {
+      if (!hasOutline(sheet.outline)) return notify(so.noOutline);
+      wbs.sendChecked([{ type: 'outline_clear', sheet: sh }]).then(() => notify(so.cleared), fail);
+    } else {
+      setDialog({ kind: 'outlineSettings', sheet: sh });
+    }
+  };
+  /** Datos → Subtotales, como Excel: con una celda, la lista es la región de datos que la rodea; con varias, la
+   * selección. La primera fila son los encabezados. */
+  const openSubtotals = async () => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    const one = area(rect) === 1;
+    try {
+      const region = await sheetsApi.region(id, sh, one ? { r0: target.r, c0: target.c, r1: target.r, c1: target.c } : rect, one);
+      const list = rectOf(region.range);
+      if (region.empty || list.r1 <= list.r0) return notify(st.nothing);
+      const columns = Array.from({ length: list.c1 - list.c0 + 1 }, (_, k) => {
+        const index = list.c0 + k;
+        return { index, name: region.labels[k]?.trim() || interpolate(st.column, { col: colLetters(index) }) };
+      });
+      const initial = { ...defaultSubtotal(list), below: summaryAfter(sheet.outline, 'row') };
+      setSelection({ active: contains(list, target.r, target.c) ? target : { r: list.r0, c: list.c0 }, anchor: { r: list.r0, c: list.c0 }, focus: { r: list.r1, c: list.c1 } });
+      setDialog({ kind: 'subtotals', sheet: sh, list, columns, initial });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  /** Después de agregar o quitar subtotales queda seleccionada la lista (con sus filas nuevas), como en Excel. */
+  const selectList = (range: [number, number, number, number]) => {
+    const r = rectOf(range);
+    setSelection({ active: { r: r.r0, c: r.c0 }, anchor: { r: r.r0, c: r.c0 }, focus: { r: r.r1, c: r.c1 } });
+    return r;
+  };
+  const applySubtotals = (d: { sheet: string; list: Rect }, spec: SubtotalSpec) => {
+    closeDialog();
+    wbs.sendChecked([subtotalOp(d.sheet, d.list, spec)]).then((res) => {
+      const info = res.info?.subtotals;
+      if (info) notify(interpolate(st.added, { n: info.groups ?? 0, ref: rectLabel(selectList(info.range), rows, cols) }));
+    }, fail);
+  };
+  const removeSubtotals = (d: { sheet: string; list: Rect }) => {
+    closeDialog();
+    wbs.sendChecked([{ type: 'subtotals_remove', sheet: d.sheet, range: toList(d.list) }]).then((res) => {
+      const info = res.info?.subtotals;
+      if (info) notify(interpolate(st.removed, { ref: rectLabel(selectList(info.range), rows, cols) }));
+    }, fail);
+  };
+  const outlineLabels = {
+    lane: (axis: OutlineAxis) => (axis === 'row' ? so.laneRows : so.laneCols),
+    level: (axis: OutlineAxis, n: number) => interpolate(axis === 'row' ? so.levelRows : so.levelCols, { n }),
+    toggle: (axis: OutlineAxis, collapse: boolean, from: string, to: string) => interpolate(
+      axis === 'row' ? (collapse ? so.collapseRows : so.expandRows) : collapse ? so.collapseCols : so.expandCols, { from, to },
+    ),
+  };
+
   // ---- tablas (Insertar → Tabla e Inicio → Dar formato como tabla)
 
   const tt = s.tables;
@@ -1142,6 +1254,8 @@ function WorkbookPage({ id }: { id: string }) {
     tables: tableCommand,
     tableOption,
     shiftCells,
+    outline: outlineCommand,
+    subtotals: () => void openSubtotals(),
     calc,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -1244,8 +1358,14 @@ function WorkbookPage({ id }: { id: string }) {
       openMenuAtActive();
       return true;
     }
+    // Como Excel: Alt+Shift+→ agrupa y Alt+Shift+← desagrupa.
+    if (e.altKey && e.shiftKey && !ctrl && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      handlers[e.key === 'ArrowRight' ? 'group' : 'ungroup']?.();
+      return true;
+    }
     const shortcuts: Record<string, string> = {
       g: 'goTo', s: 'save', z: 'undo', y: 'redo', b: 'bold', i: 'italic', u: 'underline', '5': 'strike', d: 'fillDown', r: 'fillRight', k: 'link',
+      '8': 'outlineSymbols',
     };
     if (ctrl && e.shiftKey && k === 'z') {
       handlers.redo?.();
@@ -1370,7 +1490,8 @@ function WorkbookPage({ id }: { id: string }) {
           {readOnly ? wb.name : <button type="button" className="rc-sheet-title__btn" title={s.cmd.rename} onClick={handlers.rename}>{wb.name}</button>}
         </h1>
       </header>
-      <MenuBar handlers={handlers} readOnly={readOnly} contextual={activeTable ? ['tableDesign'] : []} checked={activeTable ? tableChecks(activeTable) : {}} />
+      <MenuBar handlers={handlers} readOnly={readOnly} contextual={activeTable ? ['tableDesign'] : []}
+        checked={{ ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols }} />
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
       {view.formulaBar && (
@@ -1417,6 +1538,7 @@ function WorkbookPage({ id }: { id: string }) {
           onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
           readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
           showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines}
+          outline={view.outlineSymbols ? { labels: outlineLabels, readOnly, onToggle: toggleGroup, onLevel: showOutlineLevel } : null}
           filters={filters.map(({ table, filter: f }) => ({
             key: table?.id ?? null, rect: filterRect(f), active: new Set(Object.keys(f.columns).map(Number)), filtering: isFiltering(f), readOnly,
             buttons: !f.advanced,
@@ -1530,6 +1652,24 @@ function WorkbookPage({ id }: { id: string }) {
             closeDialog();
             runShift(dialog.sheet, dialog.rect, dialog.mode, choice);
           }} />
+      )}
+      {dialog?.kind === 'group' && sheet && (
+        <GroupDialog mode={dialog.mode} cells={rectLabel(dialog.rect, sheet.row_count, sheet.col_count)} onClose={closeDialog}
+          onChoose={(axis) => {
+            closeDialog();
+            runGroup(dialog.sheet, dialog.rect, dialog.mode, axis);
+          }} />
+      )}
+      {dialog?.kind === 'outlineSettings' && sheet && (
+        <OutlineSettingsDialog below={summaryAfter(sheet.outline, 'row')} right={summaryAfter(sheet.outline, 'col')} onClose={closeDialog}
+          onSave={(below, right) => {
+            closeDialog();
+            wbs.sendChecked([{ type: 'outline_settings', sheet: dialog.sheet, below, right }]).then(() => undefined, fail);
+          }} />
+      )}
+      {dialog?.kind === 'subtotals' && sheet && (
+        <SubtotalDialog list={rectLabel(dialog.list, sheet.row_count, sheet.col_count)} columns={dialog.columns} initial={dialog.initial}
+          onClose={closeDialog} onApply={(spec) => applySubtotals(dialog, spec)} onRemove={() => removeSubtotals(dialog)} />
       )}
       {dialog?.kind === 'sortWarning' && (
         <SortWarningDialog onChoose={(expand) => void chooseSortRange(dialog, expand)} onClose={closeDialog} />

@@ -32,7 +32,7 @@ export type CommandContext = {
   notify: (message: string) => void;
   zoom: (z: number | ((z: number) => number)) => void;
   zoomToSelection: () => void;
-  toggle: (what: 'gridlines' | 'headings' | 'formulaBar' | 'showFormulas') => void;
+  toggle: (what: 'gridlines' | 'headings' | 'formulaBar' | 'showFormulas' | 'outlineSymbols') => void;
   fullscreen: () => void;
   selectRange: (text: string) => boolean;
   workbook: { create: () => void; rename: () => void; duplicate: (open: boolean) => void; trash: () => void; save: () => void };
@@ -68,6 +68,11 @@ export type CommandContext = {
   tableOption: (option: TableOption) => void;
   /** Inicio → Insertar celdas o Eliminar celdas (el diálogo; con filas o columnas completas, directo). */
   shiftCells: (mode: ShiftMode) => void;
+  /** Datos → Agrupar y Desagrupar (con filas o columnas completas, directo; si no, pregunta), Mostrar u Ocultar detalle
+   * (el grupo de la celda activa), Borrar esquema y Configuración del esquema. */
+  outline: (action: OutlineAction) => void;
+  /** Datos → Subtotales: el cuadro con la lista de la celda activa. */
+  subtotals: () => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
@@ -79,6 +84,7 @@ export type CommandContext = {
 const MAX_BANDS = 150;
 
 export type ShiftMode = 'insert' | 'delete';
+export type OutlineAction = 'group' | 'ungroup' | 'showDetail' | 'hideDetail' | 'clear' | 'settings';
 /** Las casillas de «Opciones de estilo de tabla» que ya funcionan (el botón de filtro llega con los filtros de tabla). */
 export type TableOption = 'header' | 'totals' | 'banded_rows' | 'banded_cols' | 'first_col' | 'last_col' | 'filter_button';
 /** Lo que se elige en «Insertar celdas» o «Eliminar celdas»: hacia dónde se desplazan las demás, o filas o columnas
@@ -289,6 +295,14 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     tableFirstCol: () => ctx.tableOption('first_col'),
     tableLastCol: () => ctx.tableOption('last_col'),
     tableFilterButton: () => ctx.tableOption('filter_button'),
+    // Esquema y subtotales
+    group: () => ctx.outline('group'),
+    ungroup: () => ctx.outline('ungroup'),
+    showDetail: () => ctx.outline('showDetail'),
+    hideDetail: () => ctx.outline('hideDetail'),
+    clearOutline: () => ctx.outline('clear'),
+    outlineSettings: () => ctx.outline('settings'),
+    subtotals: () => ctx.subtotals(),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),
@@ -297,6 +311,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     gridlines: () => ctx.toggle('gridlines'),
     headings: () => ctx.toggle('headings'),
     formulaBar: () => ctx.toggle('formulaBar'),
+    outlineSymbols: () => ctx.toggle('outlineSymbols'),
     zoomIn: () => ctx.zoom((z) => Math.min(2, Math.round((z + 0.1) * 10) / 10)),
     zoomOut: () => ctx.zoom((z) => Math.max(0.5, Math.round((z - 0.1) * 10) / 10)),
     zoom100: () => ctx.zoom(1),

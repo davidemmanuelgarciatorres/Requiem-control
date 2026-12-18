@@ -1,5 +1,6 @@
 import type { CfRule } from './condformat';
 import type { AutoFilter } from './filter';
+import type { Outline } from './outline';
 import type { PageSetup } from './print';
 import type { Table } from './tables';
 import type { ValidationRule } from './validation';
@@ -45,6 +46,8 @@ export type SheetMeta = {
   cond_formats?: CfRule[];
   /** Tablas de la hoja (Insertar → Tabla). Ver model/tables.ts. */
   tables?: Table[];
+  /** Esquema (Datos → Agrupar): niveles de filas y columnas y grupos contraídos. Ver model/outline.ts. */
+  outline?: Outline;
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */
@@ -73,6 +76,8 @@ export type OpsResult = {
   info?: { replaced?: number; cells?: number; skipped?: number; moved?: number; table?: { id: string; name: string }; table_plain?: boolean;
     /** Filtro avanzado: cuántos registros pasan y, al copiar, dónde quedó el resultado (con sus títulos). */
     advanced?: { shown: number; total: number; range?: [number, number, number, number] };
+    /** Datos → Subtotal: cuántos grupos se agregaron (o cuántas filas de subtotales se quitaron) y dónde quedó la lista. */
+    subtotals?: { groups?: number; removed?: number; range: [number, number, number, number] };
   };
 };
 

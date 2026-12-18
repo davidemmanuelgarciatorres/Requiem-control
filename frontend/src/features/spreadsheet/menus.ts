@@ -68,7 +68,10 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(4, 'sortAsc', 'sortDesc', 'sort'), { id: 'filter', phase: 4, shortcut: 'Ctrl+Shift+L' },
     // Las vistas de filtro son personales mientras otras personas trabajan en la hoja: llegan con la colaboración.
     ...at(4, 'clearFilter', 'reapplyFilter', 'advancedFilter'), ...at(11, 'filterViews'), ...at(4, 'slicers', 'validation', 'circleInvalid', 'clearCircles', 'dropdown'), sep,
-    ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), ...at(4, 'group', 'ungroup', 'subtotals'), sep,
+    ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), sep,
+    // Esquema y subtotales, como Datos → Esquema de Excel.
+    { id: 'group', phase: 4, shortcut: 'Alt+Shift+→' }, { id: 'ungroup', phase: 4, shortcut: 'Alt+Shift+←' },
+    ...at(4, 'showDetail', 'hideDetail', 'clearOutline', 'outlineSettings', 'subtotals'), sep,
     ...at(8, 'relations', 'connections', 'queries', 'dataModel'), sep,
     ...at(9, 'whatIf', 'goalSeek', 'scenarios', 'dataTables', 'forecast'), ...at(5, 'columnStats', 'autoClean'),
   ],
@@ -80,7 +83,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   view: [
     ...at(3, 'normalView', 'printView', 'pageBreakPreview'), ...at(4, 'customViews'), sep,
     ...at(1, 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen'), sep,
-    ...at(1, 'formulaBar', 'gridlines', 'headings'), ...at(2, 'showFormulas'), ...at(11, 'showNotes', 'showComments'), sep,
+    ...at(1, 'formulaBar', 'gridlines', 'headings'), { id: 'outlineSymbols', phase: 4, shortcut: 'Ctrl+8' }, ...at(2, 'showFormulas'), ...at(11, 'showNotes', 'showComments'), sep,
     ...at(1, 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze'), ...at(4, 'split'), sep,
     ...at(1, 'newWindow'), ...at(11, 'arrangeWindows'),
   ],
@@ -122,6 +125,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'conditionalFormat', 'insertCells', 'deleteCells', 'subscript', 'superscript', 'orientation', 'shrink', 'table', 'formatAsTable', 'cellStyles', 'link',
   'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
   'tableBandedCols', 'tableFilterButton', 'tableStyles',
+  'group', 'ungroup', 'showDetail', 'hideDetail', 'clearOutline', 'outlineSettings', 'subtotals', 'outlineSymbols',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

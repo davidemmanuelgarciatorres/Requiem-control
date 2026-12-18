@@ -28,7 +28,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), calc: spy('calc'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
-    shiftCells: spy('shiftCells'),
+    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',
@@ -70,6 +70,20 @@ describe('spreadsheet commands', () => {
     h.find!();
     h.replace!();
     expect((ctx.findReplace as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['find', 'replace']);
+  });
+
+  it('Agrupar, Desagrupar, Mostrar u Ocultar detalle, Borrar esquema, Configuración y Subtotales', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    for (const id of ['group', 'ungroup', 'showDetail', 'hideDetail', 'clearOutline', 'outlineSettings', 'subtotals', 'outlineSymbols']) h[id]!();
+    expect((ctx.outline as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['group', 'ungroup', 'showDetail', 'hideDetail', 'clear', 'settings']);
+    expect(ctx.subtotals).toHaveBeenCalledTimes(1);
+    expect((ctx.toggle as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['outlineSymbols']);
+    // Como Excel, en Datos con sus atajos y en Vista la casilla de los símbolos.
+    const data = MENUS.data.filter((i) => 'id' in i);
+    expect(data.find((i) => 'id' in i && i.id === 'group')).toMatchObject({ shortcut: 'Alt+Shift+→' });
+    expect(data.find((i) => 'id' in i && i.id === 'ungroup')).toMatchObject({ shortcut: 'Alt+Shift+←' });
+    expect(MENUS.view.find((i) => 'id' in i && i.id === 'outlineSymbols')).toMatchObject({ shortcut: 'Ctrl+8' });
   });
 
   it('Ordenar de A a Z, de Z a A y el diálogo «Ordenar» usan el mismo flujo', () => {

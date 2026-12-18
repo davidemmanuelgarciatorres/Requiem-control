@@ -13,6 +13,8 @@ import { shownAxis, tableAt, tableLook, tableRect, underTable, type TablePaint }
 import type { Cell, CellStyle, DefinedName, Rect, SheetMeta, WorkbookSettings } from './model/types';
 import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
 import { turnedAlign } from './measure';
+import { allGroups, maxLevel, spansOf, type OutlineAxis } from './model/outline';
+import { OutlineLane, OutlineLevels, type OutlineLabels } from './OutlineGutter';
 
 export type Pos = { r: number; c: number };
 export type Selection = { active: Pos; anchor: Pos; focus: Pos };
@@ -82,6 +84,9 @@ type Props = {
   /** Formato condicional de una celda (lo calcula el servidor) y aviso de lo que se ve (para pedirlo). */
   getMark?: (r: number, c: number) => CfMark | undefined;
   onVisible?: (areas: Rect[]) => void;
+  /** Esquema de la hoja (Datos → Agrupar): el margen con los botones de nivel y el «−»/«+» de cada grupo. Sin esto (o
+   * sin grupos), no hay margen. */
+  outline?: { labels: OutlineLabels; readOnly: boolean; onToggle: (axis: OutlineAxis, index: number, level: number, collapse: boolean) => void; onLevel: (axis: OutlineAxis, level: number) => void } | null;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -154,6 +159,16 @@ export function Grid(p: Props) {
   const frozenW = cols.start(fc);
   const sel = selRect(p.selection);
   const settings = p.settings;
+  // El margen del esquema: un carril por nivel (y uno más para los botones de nivel), fuera de los títulos.
+  const rowGroups = useMemo(() => allGroups(sheet.outline, 'row', sheet.row_count), [sheet.outline, sheet.row_count]);
+  const colGroups = useMemo(() => allGroups(sheet.outline, 'col', sheet.col_count), [sheet.outline, sheet.col_count]);
+  const rowLv = p.outline ? maxLevel(spansOf(sheet.outline, 'row')) : 0;
+  const colLv = p.outline ? maxLevel(spansOf(sheet.outline, 'col')) : 0;
+  const slot = Math.max(12, Math.round(16 * zoom));
+  const ow = rowLv ? slot * (rowLv + 1) + 2 : 0;
+  const oh = colLv ? slot * (colLv + 1) + 2 : 0;
+  const bandH = rowLv ? Math.max(hh, slot) : hh; // la franja de los títulos de columna (ahí van los botones de nivel de filas)
+  const bandW = colLv ? Math.max(hw, slot) : hw;
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -745,159 +760,181 @@ export function Grid(p: Props) {
   const tipId = `rc-input-tip-${sheet.id}`;
   const dropH = Math.min(editorBox.minHeight, Math.round(22 * zoom));
 
+  const ol = p.outline;
   return (
-    <div ref={wrapRef} className={wrapClass} style={{ ['--rc-zoom' as string]: String(zoom), ['--hw' as string]: `${hw}px`, ['--hh' as string]: `${hh}px` }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        const el = e.target as HTMLElement;
-        p.onContextMenu(e.clientX, e.clientY, el.closest('.rc-head--col') ? 'col' : el.closest('.rc-head--row') ? 'row' : 'cell');
-      }}>
-      {p.headings && <div className="rc-grid-corner" aria-hidden="true" onPointerDown={() => p.onSelect({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } })} />}
-      {p.headings && (
-        <div className="rc-grid-colheads" aria-hidden="true" style={{ width: view.w }} onPointerDown={(e) => onHeaderPointerDown('col', e)} onPointerMove={(e) => onHeaderPointerMove('col', e)}
-          onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('col', e)}>
-          {colHeaders(c0, c1, scroll.x)}
-          {fc > 0 && <div className="rc-grid-frozenhead" style={{ width: frozenW }}>{colHeaders(0, fc - 1, 0)}</div>}
-        </div>
+    <div className="rc-grid-outer" style={{ ['--rc-zoom' as string]: String(zoom) }}>
+      {ol && rowLv > 0 && (
+        <>
+          <OutlineLevels axis="row" levels={rowLv} slot={slot} at={{ left: 0, top: oh + (bandH - slot) / 2, width: ow, height: slot }} readOnly={ol.readOnly}
+            labels={ol.labels} onLevel={ol.onLevel} />
+          <OutlineLane axis="row" groups={rowGroups} sizes={rows} frozen={fr} scroll={scroll.y} first={r0} last={r1} slot={slot} offset={oh + bandH}
+            thickness={ow} readOnly={ol.readOnly} name={(i) => String(i + 1)} labels={ol.labels} onToggle={ol.onToggle} />
+        </>
       )}
-      {p.headings && (
-        <div className="rc-grid-rowheads" aria-hidden="true" style={{ height: view.h }} onPointerDown={(e) => onHeaderPointerDown('row', e)} onPointerMove={(e) => onHeaderPointerMove('row', e)}
-          onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('row', e)}>
-          {rowHeaders(r0, r1, scroll.y)}
-          {fr > 0 && <div className="rc-grid-frozenhead rc-grid-frozenhead--row" style={{ height: frozenH }}>{rowHeaders(0, fr - 1, 0)}</div>}
-        </div>
+      {ol && colLv > 0 && (
+        <>
+          <OutlineLevels axis="col" levels={colLv} slot={slot} at={{ top: 0, left: ow + (bandW - slot) / 2, width: slot, height: oh }} readOnly={ol.readOnly}
+            labels={ol.labels} onLevel={ol.onLevel} />
+          <OutlineLane axis="col" groups={colGroups} sizes={cols} frozen={fc} scroll={scroll.x} first={c0} last={c1} slot={slot} offset={ow + bandW}
+            thickness={oh} readOnly={ol.readOnly} name={colLetters} labels={ol.labels} onToggle={ol.onToggle} />
+        </>
       )}
-      <div ref={bodyRef} className="rc-grid-body" role="grid" tabIndex={0} aria-label={p.labels.grid} aria-rowcount={sheet.row_count} aria-colcount={sheet.col_count}
-        aria-multiselectable="true" aria-readonly={p.readOnly} aria-activedescendant={activeShown ? `cell-${sheet.id}-${key(ac.r, ac.c)}` : undefined}
-        aria-describedby={tip ? tipId : undefined}
-        onKeyDown={onKeyDown} onScroll={(e) => setScroll({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}
-        onPointerDown={onBodyPointerDown} onPointerMove={onBodyPointerMove} onPointerUp={onBodyPointerUp} onDoubleClick={onDoubleClick}>
-        <div className="rc-grid-canvas" style={{ width: cols.total, height: rows.total }}>
-          {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
-          {renderBlock(r0, r1, c0, c1, 0, 0)}
-          {circleMarks(r0, r1, c0, c1, 0, 0)}
-          {selectionBox(0, 0)}
-          {p.pageLines && (() => {
-            const { area, rows: pr, cols: pc, manualRows, manualCols } = p.pageLines;
-            const left = cols.start(area.c0);
-            const top = rows.start(area.r0);
-            const w = cols.start(area.c1 + 1) - left;
-            const h = rows.start(area.r1 + 1) - top;
-            return (
-              <div className="rc-grid-pages" aria-hidden="true">
-                <div className="rc-grid-pages__area" style={{ left, top, width: w, height: h }} />
-                {pr.map((r) => (
-                  <div key={`r${r}`} className={`rc-grid-pages__line rc-grid-pages__line--row${manualRows.includes(r) ? ' is-manual' : ''}`}
-                    style={{ left, top: rows.start(r), width: w }} />
-                ))}
-                {pc.map((c) => (
-                  <div key={`c${c}`} className={`rc-grid-pages__line rc-grid-pages__line--col${manualCols.includes(c) ? ' is-manual' : ''}`}
-                    style={{ left: cols.start(c), top, height: h }} />
-                ))}
+      <div ref={wrapRef} className={wrapClass} style={{
+        ['--rc-zoom' as string]: String(zoom), ['--hw' as string]: `${hw}px`, ['--hh' as string]: `${hh}px`,
+        ...(ow || oh ? { left: ow + bandW - hw, top: oh + bandH - hh } : {}),
+      }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const el = e.target as HTMLElement;
+          p.onContextMenu(e.clientX, e.clientY, el.closest('.rc-head--col') ? 'col' : el.closest('.rc-head--row') ? 'row' : 'cell');
+        }}>
+        {p.headings && <div className="rc-grid-corner" aria-hidden="true" onPointerDown={() => p.onSelect({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } })} />}
+        {p.headings && (
+          <div className="rc-grid-colheads" aria-hidden="true" style={{ width: view.w }} onPointerDown={(e) => onHeaderPointerDown('col', e)} onPointerMove={(e) => onHeaderPointerMove('col', e)}
+            onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('col', e)}>
+            {colHeaders(c0, c1, scroll.x)}
+            {fc > 0 && <div className="rc-grid-frozenhead" style={{ width: frozenW }}>{colHeaders(0, fc - 1, 0)}</div>}
+          </div>
+        )}
+        {p.headings && (
+          <div className="rc-grid-rowheads" aria-hidden="true" style={{ height: view.h }} onPointerDown={(e) => onHeaderPointerDown('row', e)} onPointerMove={(e) => onHeaderPointerMove('row', e)}
+            onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('row', e)}>
+            {rowHeaders(r0, r1, scroll.y)}
+            {fr > 0 && <div className="rc-grid-frozenhead rc-grid-frozenhead--row" style={{ height: frozenH }}>{rowHeaders(0, fr - 1, 0)}</div>}
+          </div>
+        )}
+        <div ref={bodyRef} className="rc-grid-body" role="grid" tabIndex={0} aria-label={p.labels.grid} aria-rowcount={sheet.row_count} aria-colcount={sheet.col_count}
+          aria-multiselectable="true" aria-readonly={p.readOnly} aria-activedescendant={activeShown ? `cell-${sheet.id}-${key(ac.r, ac.c)}` : undefined}
+          aria-describedby={tip ? tipId : undefined}
+          onKeyDown={onKeyDown} onScroll={(e) => setScroll({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}
+          onPointerDown={onBodyPointerDown} onPointerMove={onBodyPointerMove} onPointerUp={onBodyPointerUp} onDoubleClick={onDoubleClick}>
+          <div className="rc-grid-canvas" style={{ width: cols.total, height: rows.total }}>
+            {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
+            {renderBlock(r0, r1, c0, c1, 0, 0)}
+            {circleMarks(r0, r1, c0, c1, 0, 0)}
+            {selectionBox(0, 0)}
+            {p.pageLines && (() => {
+              const { area, rows: pr, cols: pc, manualRows, manualCols } = p.pageLines;
+              const left = cols.start(area.c0);
+              const top = rows.start(area.r0);
+              const w = cols.start(area.c1 + 1) - left;
+              const h = rows.start(area.r1 + 1) - top;
+              return (
+                <div className="rc-grid-pages" aria-hidden="true">
+                  <div className="rc-grid-pages__area" style={{ left, top, width: w, height: h }} />
+                  {pr.map((r) => (
+                    <div key={`r${r}`} className={`rc-grid-pages__line rc-grid-pages__line--row${manualRows.includes(r) ? ' is-manual' : ''}`}
+                      style={{ left, top: rows.start(r), width: w }} />
+                  ))}
+                  {pc.map((c) => (
+                    <div key={`c${c}`} className={`rc-grid-pages__line rc-grid-pages__line--col${manualCols.includes(c) ? ' is-manual' : ''}`}
+                      style={{ left: cols.start(c), top, height: h }} />
+                  ))}
+                </div>
+              );
+            })()}
+            {(fr > 0 || fc > 0) && (
+              // Filas y columnas inmovilizadas: quedan fijas en la esquina con «sticky», dentro de la cuadrícula.
+              <div className="rc-grid-sticky">
+                {fr > 0 && (
+                  <div className="rc-grid-frozen rc-grid-frozen--top" style={{ height: frozenH, width: view.w }}>
+                    {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
+                    {circleMarks(0, fr - 1, c0, c1, scroll.x, 0)}
+                    {selectionBox(scroll.x, 0)}
+                  </div>
+                )}
+                {fc > 0 && (
+                  <div className="rc-grid-frozen rc-grid-frozen--left" style={{ width: frozenW, height: view.h }}>
+                    {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
+                    {circleMarks(r0, r1, 0, fc - 1, 0, scroll.y)}
+                    {selectionBox(0, scroll.y)}
+                  </div>
+                )}
+                {fr > 0 && fc > 0 && (
+                  <div className="rc-grid-frozen rc-grid-frozen--corner" style={{ width: frozenW, height: frozenH }}>
+                    {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
+                    {circleMarks(0, fr - 1, 0, fc - 1, 0, 0)}
+                    {selectionBox(0, 0)}
+                  </div>
+                )}
               </div>
-            );
-          })()}
-          {(fr > 0 || fc > 0) && (
-            // Filas y columnas inmovilizadas: quedan fijas en la esquina con «sticky», dentro de la cuadrícula.
-            <div className="rc-grid-sticky">
-              {fr > 0 && (
-                <div className="rc-grid-frozen rc-grid-frozen--top" style={{ height: frozenH, width: view.w }}>
-                  {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
-                  {circleMarks(0, fr - 1, c0, c1, scroll.x, 0)}
-                  {selectionBox(scroll.x, 0)}
-                </div>
-              )}
-              {fc > 0 && (
-                <div className="rc-grid-frozen rc-grid-frozen--left" style={{ width: frozenW, height: view.h }}>
-                  {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
-                  {circleMarks(r0, r1, 0, fc - 1, 0, scroll.y)}
-                  {selectionBox(0, scroll.y)}
-                </div>
-              )}
-              {fr > 0 && fc > 0 && (
-                <div className="rc-grid-frozen rc-grid-frozen--corner" style={{ width: frozenW, height: frozenH }}>
-                  {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
-                  {circleMarks(0, fr - 1, 0, fc - 1, 0, 0)}
-                  {selectionBox(0, 0)}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
+        <span className="sr-only" aria-live="polite">{announce}</span>
+        {resizing && (
+          <div className={`rc-grid-guide rc-grid-guide--${resizing.axis}`} aria-hidden="true"
+            style={resizing.axis === 'col'
+              ? { left: hw + cols.start(resizing.index + 1) - (resizing.index >= fc ? scroll.x : 0) + resizing.delta }
+              : { top: hh + rows.start(resizing.index + 1) - (resizing.index >= fr ? scroll.y : 0) + resizing.delta }} />
+        )}
+        {p.editing && (
+          <textarea ref={editorRef} className="rc-grid-editor" aria-label={a1(active.r, active.c)} value={p.editing.value} spellCheck={false} maxLength={32767}
+            onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey} onSelect={assist.sync} onClick={assist.sync}
+            onFocus={assist.onFocus} onBlur={assist.onBlur} {...(fromBar ? {} : assist.a11y)}
+            style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(ownStyle(active.r, active.c, activeCell?.s ?? null), false, false, false, paint) }} />
+        )}
+        {listLabel && (
+          <button type="button" className="rc-grid-dropdown" tabIndex={-1} aria-haspopup="listbox" aria-label={listLabel} title={listLabel}
+            style={{ left: editorBox.left + editorBox.minWidth + 1, top: editorBox.top + editorBox.minHeight - dropH, width: Math.round(18 * Math.max(1, zoom)), height: dropH }}
+            onPointerDown={(e) => e.stopPropagation()} onClick={() => p.onValidationList?.()}>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+        )}
+        {tip && (
+          <div id={tipId} className="rc-grid-tip" role="tooltip" style={{
+            left: Math.max(4, Math.min(editorBox.left + 6, hw + view.w - 270)),
+            ...(editorBox.top + editorBox.minHeight + 96 > view.h + hh
+              ? { bottom: `calc(100% - ${editorBox.top}px + 4px)` }
+              : { top: editorBox.top + editorBox.minHeight + 4 }),
+          }}>
+            {tip.title && <b>{tip.title}</b>}
+            {tip.text && <span>{tip.text}</span>}
+          </div>
+        )}
+        {link && (
+          <div className="rc-grid-link" role="group" aria-label={link.labels.card} style={{
+            left: Math.max(4, Math.min(editorBox.left + 6, hw + view.w - 320)),
+            ...(editorBox.top + editorBox.minHeight + 72 > view.h + hh
+              ? { bottom: `calc(100% - ${editorBox.top}px + 4px)` }
+              : { top: editorBox.top + editorBox.minHeight + 4 }),
+          }} onPointerDown={(e) => e.stopPropagation()}>
+            {link.href ? (
+              <a className="rc-grid-link__go" href={link.href} rel="noopener noreferrer"
+                {...(/^(https?|ftp):/i.test(link.href) ? { target: '_blank', title: link.labels.opens } : {})}>
+                <ExternalLink size={13} aria-hidden="true" />
+                <span>{link.label}</span>
+              </a>
+            ) : (
+              <button type="button" className="rc-grid-link__go" onClick={() => p.onLink?.('follow')}>
+                <span>{link.label}</span>
+              </button>
+            )}
+            {link.labels.edit && (
+              <button type="button" className="rc-grid-link__btn" aria-label={link.labels.edit} title={link.labels.edit} onClick={() => p.onLink?.('edit')}>
+                <Pencil size={13} aria-hidden="true" />
+              </button>
+            )}
+            {link.labels.remove && (
+              <button type="button" className="rc-grid-link__btn" aria-label={link.labels.remove} title={link.labels.remove} onClick={() => p.onLink?.('remove')}>
+                <Link2Off size={13} aria-hidden="true" />
+              </button>
+            )}
+            {link.tip && <span className="rc-grid-link__tip">{link.tip}</span>}
+          </div>
+        )}
+        {p.editing && !fromBar && assist.panel && (
+          <div className="rc-grid-assist" style={{
+            // Dentro de la hoja: debajo de la celda (o arriba si no cabe) y recorrida a la izquierda si llega al borde.
+            width: assistW, left: Math.max(4, Math.min(editorBox.left, hw + view.w - assistW - 4)),
+            ...(editorBox.top + editorBox.minHeight + 250 > view.h + hh
+              ? { bottom: `calc(100% - ${editorBox.top}px + 2px)` }
+              : { top: editorBox.top + editorBox.minHeight + 2 }),
+          }}>
+            {assist.panel}
+          </div>
+        )}
       </div>
-      <span className="sr-only" aria-live="polite">{announce}</span>
-      {resizing && (
-        <div className={`rc-grid-guide rc-grid-guide--${resizing.axis}`} aria-hidden="true"
-          style={resizing.axis === 'col'
-            ? { left: hw + cols.start(resizing.index + 1) - (resizing.index >= fc ? scroll.x : 0) + resizing.delta }
-            : { top: hh + rows.start(resizing.index + 1) - (resizing.index >= fr ? scroll.y : 0) + resizing.delta }} />
-      )}
-      {p.editing && (
-        <textarea ref={editorRef} className="rc-grid-editor" aria-label={a1(active.r, active.c)} value={p.editing.value} spellCheck={false} maxLength={32767}
-          onChange={(e) => p.onEdit({ ...p.editing!, value: e.target.value })} onKeyDown={onEditorKey} onSelect={assist.sync} onClick={assist.sync}
-          onFocus={assist.onFocus} onBlur={assist.onBlur} {...(fromBar ? {} : assist.a11y)}
-          style={{ left: editorBox.left, top: editorBox.top, minWidth: editorBox.minWidth, minHeight: editorBox.minHeight, ...cellCss(ownStyle(active.r, active.c, activeCell?.s ?? null), false, false, false, paint) }} />
-      )}
-      {listLabel && (
-        <button type="button" className="rc-grid-dropdown" tabIndex={-1} aria-haspopup="listbox" aria-label={listLabel} title={listLabel}
-          style={{ left: editorBox.left + editorBox.minWidth + 1, top: editorBox.top + editorBox.minHeight - dropH, width: Math.round(18 * Math.max(1, zoom)), height: dropH }}
-          onPointerDown={(e) => e.stopPropagation()} onClick={() => p.onValidationList?.()}>
-          <ChevronDown size={12} aria-hidden="true" />
-        </button>
-      )}
-      {tip && (
-        <div id={tipId} className="rc-grid-tip" role="tooltip" style={{
-          left: Math.max(4, Math.min(editorBox.left + 6, hw + view.w - 270)),
-          ...(editorBox.top + editorBox.minHeight + 96 > view.h + hh
-            ? { bottom: `calc(100% - ${editorBox.top}px + 4px)` }
-            : { top: editorBox.top + editorBox.minHeight + 4 }),
-        }}>
-          {tip.title && <b>{tip.title}</b>}
-          {tip.text && <span>{tip.text}</span>}
-        </div>
-      )}
-      {link && (
-        <div className="rc-grid-link" role="group" aria-label={link.labels.card} style={{
-          left: Math.max(4, Math.min(editorBox.left + 6, hw + view.w - 320)),
-          ...(editorBox.top + editorBox.minHeight + 72 > view.h + hh
-            ? { bottom: `calc(100% - ${editorBox.top}px + 4px)` }
-            : { top: editorBox.top + editorBox.minHeight + 4 }),
-        }} onPointerDown={(e) => e.stopPropagation()}>
-          {link.href ? (
-            <a className="rc-grid-link__go" href={link.href} rel="noopener noreferrer"
-              {...(/^(https?|ftp):/i.test(link.href) ? { target: '_blank', title: link.labels.opens } : {})}>
-              <ExternalLink size={13} aria-hidden="true" />
-              <span>{link.label}</span>
-            </a>
-          ) : (
-            <button type="button" className="rc-grid-link__go" onClick={() => p.onLink?.('follow')}>
-              <span>{link.label}</span>
-            </button>
-          )}
-          {link.labels.edit && (
-            <button type="button" className="rc-grid-link__btn" aria-label={link.labels.edit} title={link.labels.edit} onClick={() => p.onLink?.('edit')}>
-              <Pencil size={13} aria-hidden="true" />
-            </button>
-          )}
-          {link.labels.remove && (
-            <button type="button" className="rc-grid-link__btn" aria-label={link.labels.remove} title={link.labels.remove} onClick={() => p.onLink?.('remove')}>
-              <Link2Off size={13} aria-hidden="true" />
-            </button>
-          )}
-          {link.tip && <span className="rc-grid-link__tip">{link.tip}</span>}
-        </div>
-      )}
-      {p.editing && !fromBar && assist.panel && (
-        <div className="rc-grid-assist" style={{
-          // Dentro de la hoja: debajo de la celda (o arriba si no cabe) y recorrida a la izquierda si llega al borde.
-          width: assistW, left: Math.max(4, Math.min(editorBox.left, hw + view.w - assistW - 4)),
-          ...(editorBox.top + editorBox.minHeight + 250 > view.h + hh
-            ? { bottom: `calc(100% - ${editorBox.top}px + 2px)` }
-            : { top: editorBox.top + editorBox.minHeight + 2 }),
-        }}>
-          {assist.panel}
-        </div>
-      )}
     </div>
   );
 }

@@ -1765,6 +1765,105 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('group and subtotals: Subtotal from one cell, level buttons, collapse and expand, group columns with Alt+Shift+→, details, symbols, reload and remove all', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const rows = [['Región', 'Vendedor', 'Monto'], ['Norte', 'Ana', '10'], ['Norte', 'Beto', '20'], ['Sur', 'Ana', '5'], ['Sur', 'Caro', '7'], ['Este', 'Beto', '1']];
+    for (const [i, line] of rows.entries()) {
+      for (const [j, text] of line.entries()) await typeIn(page, `${'ABC'[j]}${i + 1}`, text);
+    }
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Datos → Subtotales desde una sola celda: la lista es la región que la rodea; propone Región, Suma y Monto.
+    await goTo(page, 'B3');
+    await menu(page, 'Datos').click();
+    await page.getByRole('menuitem', { name: 'Subtotales…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Subtotales' });
+    await expect(dialog).toContainText('Lista: A1:C6');
+    await expect(dialog.getByLabel('Para cada cambio en:')).toHaveValue('0');
+    await expect(dialog.getByLabel('Usar función:')).toHaveValue('9');
+    await expect(dialog.getByRole('group', { name: 'Agregar subtotal a:' }).getByLabel('Monto')).toBeChecked();
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Listo: 3 grupos con subtotal en A1:C10.' })).toBeVisible();
+    await expect(cell(page, 'A4')).toHaveText('Total Norte');
+    await expect(cell(page, 'A4')).toHaveCSS('font-weight', '700');
+    await expect(cell(page, 'C4')).toHaveText('30');
+    await expect(cell(page, 'A10')).toHaveText('Total general');
+    await expect(cell(page, 'C10')).toHaveText('43');
+    await goTo(page, 'C7');
+    await expect(page.getByRole('textbox', { name: 'Barra de fórmulas' })).toHaveValue('=SUBTOTALES(9,C5:C6)');
+
+    // El margen del esquema: el nivel 2 deja solo los subtotales; el «+» de un grupo lo vuelve a abrir.
+    const rowsOutline = page.getByRole('group', { name: 'Esquema de las filas' });
+    await expect(rowsOutline).toBeVisible();
+    await page.getByRole('button', { name: 'Mostrar las filas hasta el nivel 2' }).click();
+    await expect(cell(page, 'A2')).toHaveCount(0);
+    await expect(cell(page, 'A5')).toHaveCount(0);
+    await expect(cell(page, 'A4')).toHaveText('Total Norte');
+    await rowsOutline.getByRole('button', { name: 'Expandir las filas 2 a 3' }).click();
+    await expect(cell(page, 'A2')).toHaveText('Norte');
+    await expect(cell(page, 'A5')).toHaveCount(0);
+    // Datos → Ocultar detalle desde una fila de resumen contrae su grupo; Mostrar detalle lo abre.
+    await goTo(page, 'A4');
+    await menu(page, 'Datos').click();
+    await page.getByRole('menuitem', { name: 'Ocultar detalle' }).click();
+    await expect(cell(page, 'A2')).toHaveCount(0);
+    await menu(page, 'Datos').click();
+    await page.getByRole('menuitem', { name: 'Mostrar detalle' }).click();
+    await expect(cell(page, 'A2')).toHaveText('Norte');
+    await page.getByRole('button', { name: 'Mostrar las filas hasta el nivel 3' }).click();
+    await expect(cell(page, 'A5')).toHaveText('Sur');
+
+    // Alt+Shift+→ sin columnas completas pregunta (como Excel); se agrupa la columna B y se contrae con su «−».
+    await goTo(page, 'B2');
+    await page.keyboard.press('Alt+Shift+ArrowRight');
+    const group = page.getByRole('dialog', { name: 'Agrupar' });
+    await group.getByLabel('Columnas').check();
+    await group.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Se agruparon las columnas B a B.' })).toBeVisible();
+    const colsOutline = page.getByRole('group', { name: 'Esquema de las columnas' });
+    await colsOutline.getByRole('button', { name: 'Contraer las columnas B a B' }).click();
+    await expect(cell(page, 'B2')).toHaveCount(0);
+    await expect(colsOutline.getByRole('button', { name: 'Expandir las columnas B a B' })).toBeVisible();
+
+    // Ctrl+8 oculta y muestra los símbolos del esquema (solo la vista).
+    await goTo(page, 'A2');
+    await page.keyboard.press('Control+8');
+    await expect(rowsOutline).toHaveCount(0);
+    await page.keyboard.press('Control+8');
+    await expect(rowsOutline).toBeVisible();
+
+    // Al recargar sigue todo: los subtotales, los grupos y la columna contraída.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A10')).toHaveText('Total general');
+    await expect(cell(page, 'B2')).toHaveCount(0);
+    await page.getByRole('group', { name: 'Esquema de las columnas' }).getByRole('button', { name: 'Expandir las columnas B a B' }).click();
+    await expect(cell(page, 'B2')).toHaveText('Ana');
+
+    // «Quitar todos» deja la lista como estaba y sin esquema de filas; deshacer devuelve los subtotales.
+    await goTo(page, 'A2');
+    await menu(page, 'Datos').click();
+    await page.getByRole('menuitem', { name: 'Subtotales…' }).click();
+    await expect(dialog).toContainText('Lista: A1:C10');
+    await dialog.getByRole('button', { name: 'Quitar todos' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Se quitaron los subtotales de A1:C6.' })).toBeVisible();
+    await expect(cell(page, 'A4')).toHaveText('Sur');
+    await expect(cell(page, 'A7')).toHaveText('');
+    await expect(page.getByRole('group', { name: 'Esquema de las filas' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A4')).toHaveText('Total Norte');
+    await expect(page.getByRole('group', { name: 'Esquema de las filas' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

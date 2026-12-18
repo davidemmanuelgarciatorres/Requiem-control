@@ -54,6 +54,7 @@ def test_subtotals_like_excel_undo_and_remove_all(client):
     fill(client, wb, s1)
     apply(client, wb, put(s1, (9, 0, "=SUMA(C2:C6)")))  # una fórmula debajo de la lista la sigue
     res = apply(client, wb, subtotal(s1, (0, 0, 5, 2)))
+    assert res["info"]["subtotals"] == {"groups": 3, "range": [0, 0, 9, 2]}  # la lista con sus subtotales
     got = values(client, wb, s1, (0, 0, 13, 2))
     assert [got.get((r, 0)) for r in range(10)] == [
         s("Región"),
@@ -94,7 +95,8 @@ def test_subtotals_like_excel_undo_and_remove_all(client):
     m = meta(client, wb, s1)
     assert m["page_setup"]["row_breaks"] == [4, 7]
     assert values(client, wb, s1, (9, 0, 9, 2))[(9, 0)] == s("Promedio general")
-    apply(client, wb, {"type": "subtotals_remove", "sheet": s1, "range": [0, 0, 9, 2]})
+    res = apply(client, wb, {"type": "subtotals_remove", "sheet": s1, "range": [0, 0, 9, 2]})
+    assert res["info"]["subtotals"] == {"removed": 4, "range": [0, 0, 5, 2]}
     m = meta(client, wb, s1)
     assert m["outline"] == {} and m["page_setup"].get("row_breaks", []) == []
     assert [values(client, wb, s1, (0, 0, 6, 2)).get((r, 0)) for r in range(6)] == [s(x[0]) for x in DATA]
