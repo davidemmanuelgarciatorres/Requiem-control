@@ -16,7 +16,9 @@ from app.config import get_settings
 from app.errors import ApiError
 from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
+from app.sheets import drawings as dw
 from app.sheets import filtering, table_looks
+from app.sheets import images as imgs
 from app.sheets import service as books
 from app.sheets import tables as tbl
 from app.sheets import watches as wt
@@ -222,6 +224,31 @@ def _import_names(book: BookData, rows: list[WorkbookSheet], decimal: str = ".")
     return sorted(out, key=lambda x: (x["name"].upper(), x["scope"] or ""))
 
 
+def adopt_images(db: Session, wb: Workbook, user_id: uuid.UUID, book: BookData) -> None:
+    """Guarda en el libro las imágenes de los objetos importados (revisadas y limpiadas como las que se suben) y pone
+    su identificador en cada objeto. Si la imagen no pasa la revisión, el objeto no se importa (aviso
+    `images_invalid`)."""
+    ids: dict[str, str | None] = {}
+    for s in book.sheets:
+        kept = []
+        for obj in s.objects:
+            key = obj.get("image") if obj.get("kind") == "image" else None
+            if key is not None:
+                if key not in ids:
+                    raw = book.images.get(key)
+                    try:
+                        ids[key] = str(imgs.store(db, wb, raw or b"", user_id, imgs.MAX_IMPORT_BYTES).id)
+                    except ApiError as e:
+                        ids[key] = None
+                        book.report.warn("images_invalid", s.name, item=e.code.removeprefix("sheet."))
+                if ids[key] is None:
+                    continue
+                obj = {**obj, "image": ids[key]}
+            kept.append(obj)
+        s.objects = kept
+    book.images.clear()
+
+
 def safe_sheet_names(names: list[str]) -> list[str]:
     """Nombres válidos en REQUIEM: hasta 100 caracteres, sin [ ] : * ? / ni barra invertida, únicos sin distinguir
     mayúsculas. Excel ya los cumple; un archivo dañado o manipulado podría no hacerlo."""
@@ -266,6 +293,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
     if renamed:
         _follow_renamed_sheets(book, renamed)
     _place_tables(book, {n.name.upper() for n in book.names})
+    adopt_images(db, wb, user_id, book)
     rows: list[WorkbookSheet] = []
     for pos, s in enumerate(book.sheets):
         row = WorkbookSheet(
@@ -287,6 +315,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
             page_setup=s.page_setup,
             outline=s.outline,
             watches=wt.inside(s.watches, s.row_count, s.col_count),
+            objects=dw.inside(s.objects, s.row_count, s.col_count),
             validations=validations.rules_for(s, wb.settings, book.report),
             cond_formats=condformats.rules_for(s, wb.settings, book.report),
         )
@@ -368,6 +397,7 @@ def import_into(
     placed: list[tuple[WorkbookSheet, SheetData]] = []
     check: dict[str, Any] = {"checked": 0, "unverified": 0, "mismatch_count": 0, "mismatches": []}
     if mode == "sheets":
+        adopt_images(db, wb, user_id, book)
         renamed: dict[str, str] = {}
         taken = {s.name.casefold() for s in live}
         for s, safe in zip(book.sheets, safe_sheet_names([s.name for s in book.sheets]), strict=True):
@@ -414,6 +444,8 @@ def import_into(
         decimal = str(settings["decimal"])
         if source.tables:
             book.report.warn("tables_here", n=len(source.tables))  # ni las tablas: sus referencias, como celdas
+        if source.objects:
+            book.report.warn("objects_here", n=len(source.objects))  # ni las imágenes y formas
         _cells_without_tables(source, decimal)
         states: list[CellState] = []
         for (r, c), (raw, _value, style) in sorted(source.cells.items()):
@@ -586,8 +618,12 @@ def export(
             budget = [MAX_LOOK_CELLS]
             cells = {s.id: _with_looks(s, cells[s.id], budget) for s in sheets}
         rows = [xlsx_write.SheetRows(s, cells[s.id]) for s in sheets]
-        build = {"xlsx": xlsx_write.build_xlsx, "ods": ods_write.build_ods, "xml": xml2003.build_xml}[fmt]
-        data = build(wb.name, settings, rows, names)
+        if fmt in ("xlsx", "ods"):
+            used = set().union(*(dw.images_of(dw.load(s.objects)) for s in sheets)) if sheets else set()
+            build_with = xlsx_write.build_xlsx if fmt == "xlsx" else ods_write.build_ods
+            data = build_with(wb.name, settings, rows, names, imgs.data_of(db, wb, used))
+        else:
+            data = xml2003.build_xml(wb.name, settings, rows, names)
         name = wb.name
     else:
         sheet = (

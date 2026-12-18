@@ -7,7 +7,8 @@ nf formato numérico (códigos de Excel: "#,##0.00", "0%", "dd/mm/yyyy"…) · b
 ts subíndice o superíndice (sub|super) · rot texto girado (grados de -90 a 90; positivo = hacia arriba, como Excel) ·
 vt texto vertical (letras una debajo de otra) · sh reducir hasta ajustar · cn estilo de celda integrado de Excel que
 tiene la celda (su nombre en inglés: «Good», «Heading 1»; ver `cell_styles.py`) · lk hipervínculo de la celda
-({u: dirección} o {l: lugar del libro}, con t: información en pantalla; ver `links.py`).
+({u: dirección} o {l: lugar del libro}, con t: información en pantalla; ver `links.py`) · im imagen en la celda
+(Insertar → Imagen en celda: {id: imagen del libro, alt: texto alternativo}; se ajusta a la celda sin deformarse).
 """
 
 from typing import Any, Literal
@@ -26,6 +27,12 @@ class Border(BaseModel):
     model_config = ConfigDict(extra="forbid")
     s: Literal["thin", "medium", "thick", "dashed", "dotted", "double"] = "thin"
     c: str = Field(default="#8590A3", pattern=COLOR_PATTERN)
+
+
+class CellImage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[0-9a-f-]{36}$")
+    alt: str = Field(default="", max_length=1000)
 
 
 class StylePatch(BaseModel):
@@ -55,6 +62,7 @@ class StylePatch(BaseModel):
     sh: bool | None = None
     cn: str | None = None
     lk: Link | None = None
+    im: CellImage | None = None
 
     @field_validator("cn")
     @classmethod

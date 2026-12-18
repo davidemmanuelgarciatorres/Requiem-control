@@ -47,7 +47,10 @@ UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 # Únicas rutas que reciben archivos (multipart); todo lo demás que cambia datos solo acepta JSON.
 UPLOAD_PATHS = ("/api/datasets/uploads", "/api/me/floaters", "/api/workbooks/import")
-UPLOAD_PATTERNS = (re.compile(r"^/api/workbooks/[^/]+/import$"),)  # importar a un libro abierto
+UPLOAD_PATTERNS = (
+    re.compile(r"^/api/workbooks/[^/]+/import$"),  # importar a un libro abierto
+    re.compile(r"^/api/workbooks/[^/]+/images$"),  # Insertar → Imagen
+)
 
 
 def is_upload_path(path: str) -> bool:

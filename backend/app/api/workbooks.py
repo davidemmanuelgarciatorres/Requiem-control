@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
-from app.errors import ApiError
+from app.errors import ApiError, not_found
 from app.sheets import filtering, search, service, sorting
+from app.sheets import images as imgs
 from app.sheets import tables as tbl
 from app.sheets.calc.functions.catalog import catalog
 from app.sheets.files import service as files
@@ -110,6 +111,44 @@ def import_into_workbook(
         row=r,
         col=c,
         base_revision=base_revision,
+    )
+
+
+@router.post("/{workbook_id}/images", status_code=201)
+def upload_image(
+    workbook_id: UUID,
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Sube una imagen al libro (Insertar → Imagen). Se revisa y se vuelve a codificar sin metadatos; la misma imagen
+    dos veces se guarda una sola vez. Después, una operación `objects_put` (o el formato de una celda) la usa."""
+    wb = service.get(db, ctx.require_org().id, workbook_id, lock=True)
+    content = file.file.read(imgs.MAX_UPLOAD_BYTES + 1)  # nunca se lee más de lo permitido
+    row = imgs.store(db, wb, content, ctx.user.id)
+    return {"id": str(row.id), "width": row.width, "height": row.height, "mime": row.mime}
+
+
+@router.get("/{workbook_id}/images/{image_id}")
+def get_image(
+    workbook_id: UUID,
+    image_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> Response:
+    """Una imagen del libro. No cambia nunca (cada imagen nueva tiene otro identificador): el navegador la guarda."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    row = imgs.get(db, wb, image_id)
+    if row is None:
+        raise not_found("image")
+    return Response(
+        content=row.data,
+        media_type=row.mime,
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
     )
 
 

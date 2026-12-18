@@ -25,7 +25,7 @@ from app.sheets import tables as tbl
 from app.sheets.calc import numfmt
 from app.sheets.calc.lexer import is_formula
 from app.sheets.display import display
-from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_links, odf_validations
+from app.sheets.files import odf_cell_styles, odf_condformats, odf_drawings, odf_filter, odf_links, odf_validations
 from app.sheets.files.autofilter import merge_spans
 from app.sheets.files.odf_formulas import odf_sheet, to_odf
 from app.sheets.files.odf_numfmt import odf_number_styles
@@ -44,6 +44,7 @@ _NAMESPACES = (
     'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
     'xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" '
     'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+    'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
     'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" '
     'xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" '
     'xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" '
@@ -363,7 +364,12 @@ def _value_attrs(value: dict[str, Any] | None, nf: str | None) -> str:
 
 
 def _cell_xml(
-    raw: str | None, value: dict[str, Any] | None, style: dict[str, Any] | None, ctx: dict[str, Any], span: str
+    raw: str | None,
+    value: dict[str, Any] | None,
+    style: dict[str, Any] | None,
+    ctx: dict[str, Any],
+    span: str,
+    extra: str = "",
 ) -> str:
     styles: _Styles = ctx["styles"]
     attrs = []
@@ -390,13 +396,20 @@ def _cell_xml(
         text = paragraphs(display(value, nf, ctx["settings"]), link)
     attrs.append(span)
     joined = " ".join(a for a in attrs if a)
+    text += extra  # imágenes ancladas a la celda (después del texto, como LibreOffice)
     return f"<table:table-cell {joined}>{text}</table:table-cell>" if text else f"<table:table-cell {joined}/>"
 
 
 def build_ods(
-    name: str, settings: dict[str, Any], sheets: list[SheetRows], defined: list[dict[str, Any]] | None = None
+    name: str,
+    settings: dict[str, Any],
+    sheets: list[SheetRows],
+    defined: list[dict[str, Any]] | None = None,
+    images: dict[str, bytes] | None = None,
 ) -> bytes:
+    """`images`: los bytes de las imágenes que usan los objetos de dibujo (identificador → archivo)."""
     cond = _CondStyles()
+    pictures: dict[str, tuple[bytes, str]] = {}
     styles = _Styles(cond)
     ctx = {
         "styles": styles,
@@ -404,6 +417,8 @@ def build_ods(
         "decimal": settings.get("decimal", "."),
         "settings": settings,
         "sheets": {s.sheet.name for s in sheets},
+        "images": images or {},
+        "pictures": pictures,
     }
     named = _named_expressions(sheets, defined or [], ctx)
     checks, marks = _content_validations(sheets, ctx)
@@ -440,7 +455,12 @@ def build_ods(
         zf.writestr("styles.xml", _styles_xml("".join(cond.xml)))
         zf.writestr("meta.xml", _meta_xml(name))
         zf.writestr("settings.xml", _settings_xml(sheets))
-        zf.writestr("META-INF/manifest.xml", _MANIFEST)
+        for path, (data, _mime) in sorted(pictures.items()):
+            zf.writestr(path, data)
+        zf.writestr(
+            "META-INF/manifest.xml",
+            _MANIFEST.replace("</manifest:manifest>", odf_drawings.manifest_entries(pictures) + "</manifest:manifest>"),
+        )
     return buf.getvalue()
 
 
@@ -601,6 +621,23 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
     )
     ncols = min(ncols, 16384)
     out = [f'<table:table table:name={quoteattr(s.name)} table:style-name="{styles.table(s.hidden, s.color)}">']
+    hidden_by_merge = (
+        {
+            (r, c)
+            for r0, c0, r1, c1 in merges
+            for r in range(r0, r1 + 1)
+            for c in range(c0, c1 + 1)
+            if (r, c) != (r0, c0)
+        }
+        if sum((m[2] - m[0] + 1) * (m[3] - m[1] + 1) for m in merges) < 100_000
+        else set()
+    )
+    loose, frames = odf_drawings.frames(s, ctx.get("images") or {}, ctx.setdefault("pictures", {}), hidden_by_merge)
+    out.append(loose)
+    frames_by_row: dict[int, dict[int, str]] = {}
+    for (fr, fc), xml in frames.items():
+        frames_by_row.setdefault(fr, {})[fc] = xml
+        ncols = max(ncols, min(fc + 1, 16384))  # la celda de la imagen tiene que estar en la fila
     # columnas: corridas de igual ancho y visibilidad
     c = 0
     while c < ncols:
@@ -635,7 +672,7 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
         tops[(r0, c0)] = (r1 - r0 + 1, c1 - c0 + 1)
         for r in range(r0, r1 + 1):
             covered.setdefault(r, []).append((c0 + (1 if r == r0 else 0), c1))
-    special = sorted(set(cells) | set(covered) | set(heights))
+    special = sorted(set(cells) | set(covered) | set(heights) | set(frames_by_row))
     default_row = styles.row(DEFAULT_ROW_PX, False)
 
     def within(spans: list[list[int]], starts: list[int], r: int) -> bool:
@@ -685,7 +722,15 @@ def _table(rows: SheetRows, ctx: dict[str, Any], named: str = "", marks: list[Ma
         style = styles.row(heights[r], True) if r in heights else default_row
         vis = visibility(r)
         body = _row_cells(
-            r, cells.get(r, []), covered.get(r, []), tops, ncols, ctx, checks.at(r), tops_by_row.get(r, [])
+            r,
+            cells.get(r, []),
+            covered.get(r, []),
+            tops,
+            ncols,
+            ctx,
+            checks.at(r),
+            tops_by_row.get(r, []),
+            frames_by_row.get(r),
         )
         row_groups.before(r, out)
         out.append(f'<table:table-row table:style-name="{style}"{vis}>{body}</table:table-row>')
@@ -712,10 +757,14 @@ def _row_cells(
     ctx: dict[str, Any],
     checks: list[tuple[int, int, str]] | None = None,
     row_tops: list[int] | None = None,
+    frames: dict[int, str] | None = None,
 ) -> str:
     """Las celdas de una fila. `checks`: tramos de columnas con regla de validación (se nombra en cada celda);
-    `row_tops`: columnas donde empieza una combinada en esta fila."""
+    `row_tops`: columnas donde empieza una combinada en esta fila; `frames`: imágenes ancladas a cada columna."""
+    frames = frames or {}
     by_col = {c: (raw, value, style) for c, raw, value, style in row}
+    for c in frames:
+        by_col.setdefault(c, (None, None, None))
     cover: set[int] = set()
     for a, b in covered:
         cover.update(range(a, b + 1))
@@ -748,7 +797,7 @@ def _row_cells(
             span = f'table:number-columns-spanned="{cols_n}" table:number-rows-spanned="{rows_n}"'
         if c in by_col or span:
             raw, value, style = by_col.get(c, (None, None, None))
-            out.append(_cell_xml(raw, value, style, ctx, (span + name).strip()))
+            out.append(_cell_xml(raw, value, style, ctx, (span + name).strip(), frames.get(c, "")))
             c += 1
             continue
         end = min(events[bisect.bisect_right(events, c)], ncols) - 1  # hasta antes del siguiente cambio

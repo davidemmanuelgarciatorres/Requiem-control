@@ -31,7 +31,7 @@ from app.sheets import cell_styles, filtering, page
 from app.sheets import outline as ol
 from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_tables
+from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_drawings, xlsx_tables
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 from app.sheets.styles import excel_rotation
 from app.sheets.theme import OFFICE_THEME
@@ -130,8 +130,13 @@ class SheetRows:
 
 
 def build_xlsx(
-    name: str, settings: dict[str, Any], sheets: list[SheetRows], defined: list[dict[str, Any]] | None = None
+    name: str,
+    settings: dict[str, Any],
+    sheets: list[SheetRows],
+    defined: list[dict[str, Any]] | None = None,
+    images: dict[str, bytes] | None = None,
 ) -> bytes:
+    """`images`: los bytes de las imágenes que usan los objetos de dibujo (identificador → archivo)."""
     book = XWorkbook()
     book.remove(book.worksheets[0])
     book.loaded_theme = OFFICE_THEME_XML
@@ -189,6 +194,7 @@ def build_xlsx(
         condformats.write_xlsx(ws, s, settings, names)
         xlsx_tables.write(ws, book, tbl.load(s.tables), refs, settings, names)
         cell_watches.write_xlsx(ws, s)
+        xlsx_drawings.write_xlsx(ws, s, images or {})
     _defined_names(book, sheets, names, decimal, defined or [], refs)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")

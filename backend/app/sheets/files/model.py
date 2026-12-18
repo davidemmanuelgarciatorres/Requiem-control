@@ -48,6 +48,7 @@ class SheetData:
     outline: dict[str, Any] = field(default_factory=dict)
     # Ventana Inspección (XLSX `cellWatches`): las celdas que se vigilan, `[[fila, columna], …]`.
     watches: list[list[int]] = field(default_factory=list)
+    objects: list[dict[str, Any]] = field(default_factory=list)  # objetos de dibujo (las imágenes ya guardadas)
 
 
 @dataclass
@@ -89,6 +90,9 @@ class BookData:
     # Configuración regional que se dedujo del archivo (p. ej. coma decimal en un CSV separado por «;»).
     settings: dict[str, Any] = field(default_factory=dict)
     names: list[NameData] = field(default_factory=list)
+    # Imágenes de los objetos de dibujo (XLSX/ODS): ruta dentro del archivo → bytes. Los objetos de `SheetData.objects`
+    # las nombran por esa ruta hasta que el servicio las guarda en el libro y les da su identificador.
+    images: dict[str, bytes] = field(default_factory=dict)
 
 
 def ranges(indexes: list[int]) -> list[list[int]]:

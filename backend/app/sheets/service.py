@@ -12,6 +12,7 @@ from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets import condformat, ranged, validation
+from app.sheets import images as imgs
 from app.sheets import watches as wt
 from app.sheets.calc import steps, xl
 from app.sheets.calc import structured as st
@@ -214,6 +215,7 @@ def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -
             ),
             {"new": new.id, "old": s.id},
         )
+    imgs.copy_all(db, wb, copy)  # los objetos y las celdas con imagen de la copia usan las mismas imágenes
     # Los nombres definidos de una hoja pasan a la hoja equivalente de la copia.
     copy.names = [
         {**n, "scope": scopes[n["scope"]] if n.get("scope") else None}

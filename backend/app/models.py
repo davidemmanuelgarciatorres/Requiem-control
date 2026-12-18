@@ -691,7 +691,25 @@ class WorkbookSheet(Base):
     tables: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Tablas
     outline: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)  # Agrupar (esquema)
     watches: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)  # Ventana Inspección
+    objects: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Objetos de dibujo
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkbookImage(Base):
+    """Una imagen del libro (de un objeto o de una celda), ya revisada y vuelta a codificar sin metadatos."""
+
+    __tablename__ = "workbook_images"
+    workbook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workbooks.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    mime: Mapped[str] = mapped_column(String(20), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
+    created_by: Mapped[uuid.UUID | None] = _user_fk()
+    created_at: Mapped[datetime] = _created_at()
 
 
 class SheetCell(Base):

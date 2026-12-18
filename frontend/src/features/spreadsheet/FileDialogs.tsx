@@ -105,6 +105,13 @@ export function ImportSummary({ report }: { report: ImportReport }) {
   const cells = report.sheets.reduce((a, x) => a + x.cells, 0);
   const formulas = report.sheets.reduce((a, x) => a + x.formulas, 0);
   const warnings = s.importWarnings as Record<string, string>;
+  const items = s.importItems as Record<string, string>;
+  // Los avisos de objetos nombran qué no se trajo con un código (`slicer`, `shape:cloudCallout`…): se traduce.
+  const itemText = (code: string, item: string) => {
+    if (code !== 'objects' && code !== 'images_invalid') return item;
+    const [kind = item, detail] = item.split(':');
+    return detail ? `${items.preset} (${detail})` : (items[kind] ?? item);
+  };
   return (
     <div className="rc-sheet-import" role="status">
       <p>{interpolate(s.importDone, { sheets: n(report.sheets.length), cells: n(cells), formulas: n(formulas) })}</p>
@@ -142,7 +149,7 @@ export function ImportSummary({ report }: { report: ImportReport }) {
                 <div className="rc-list__main">
                   <span className="rc-list__title">{interpolate(warnings[w.code] ?? s.importOther, { n: n(w.count) })}</span>
                   {(w.items.length > 0 || w.sheets.length > 0) && (
-                    <span className="rc-list__meta">{w.items.length > 0 ? w.items.join(', ') : interpolate(s.importInSheets, { sheets: w.sheets.join(', ') })}</span>
+                    <span className="rc-list__meta">{w.items.length > 0 ? w.items.map((x) => itemText(w.code, x)).join(', ') : interpolate(s.importInSheets, { sheets: w.sheets.join(', ') })}</span>
                   )}
                 </div>
               </li>

@@ -35,6 +35,8 @@ from app.sheets import (
     validation,
     values,
 )
+from app.sheets import drawings as dw
+from app.sheets import images as imgs
 from app.sheets import outline as ol
 from app.sheets import subtotals as sbt
 from app.sheets import tables as tbl
@@ -297,6 +299,7 @@ class SheetMeta(BaseModel):
     tables: list[tbl.Table] | None = Field(default=None, max_length=tbl.MAX_TABLES)  # (ni las tablas)
     outline: dict[str, Any] | None = None  # (ni el esquema)
     watches: list[list[int]] | None = Field(default=None, max_length=wt.MAX_WATCHES)  # (ni las inspecciones)
+    objects: list[dict[str, Any]] | None = Field(default=None, max_length=dw.MAX_OBJECTS)  # (ni los objetos)
 
 
 class OutlineRange(_SheetOp):
@@ -360,6 +363,27 @@ class SubtotalsRemove(_SheetOp):
 
     type: Literal["subtotals_remove"]
     range: list[int]
+
+
+class ObjectsPut(_SheetOp):
+    """Objetos de dibujo: agrega los nuevos (encima de todo o en la posición `at`) o reemplaza los que ya existen con
+    ese identificador, en su lugar. La inversa elimina los nuevos y devuelve los anteriores."""
+
+    type: Literal["objects_put"]
+    objects: list[dict[str, Any]] = Field(min_length=1, max_length=dw.MAX_PER_OP)
+    at: int | None = Field(default=None, ge=0, le=dw.MAX_OBJECTS)
+
+
+class ObjectsDelete(_SheetOp):
+    type: Literal["objects_delete"]
+    ids: list[str] = Field(min_length=1, max_length=dw.MAX_OBJECTS)
+
+
+class ObjectsOrder(_SheetOp):
+    """El orden de los objetos de abajo hacia arriba (Traer al frente, Enviar al fondo…): todos los identificadores."""
+
+    type: Literal["objects_order"]
+    ids: list[str] = Field(max_length=dw.MAX_OBJECTS)
 
 
 class WatchesSet(_SheetOp):
@@ -752,6 +776,9 @@ class RecalcOp(BaseModel):
 
 Op = Annotated[
     SetCells
+    | ObjectsPut
+    | ObjectsDelete
+    | ObjectsOrder
     | RestoreCells
     | Clear
     | StyleRanges
@@ -1158,6 +1185,7 @@ class Applier:
             "tables": tbl.dump(tbl.load(sheet.tables)),
             "outline": ol.dump(ol.load(sheet.outline)),
             "watches": wt.dump(wt.load(sheet.watches)),
+            "objects": dw.dump(dw.load(sheet.objects)),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -1867,6 +1895,7 @@ class Applier:
                 ranged.shift(condformat.load(sheet.cond_formats), sheet.name, axis, at, count, insert, decimal, band)
             )
             sheet.watches = wt.shift(sheet.watches, axis, at, count, insert, band)
+            sheet.objects = dw.shift(sheet.objects, axis, at, count, insert, band)
         state = filtering.load(sheet.auto_filter) if lost else None
         if state is not None:  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
             state.hidden = filtering.hidden_rows(self.db, sheet, state, filtering.full(self.settings))
@@ -2318,7 +2347,9 @@ class Applier:
         sheet = self.sheet(op.sheet)
         inverse = [self._meta_inverse(sheet)]
         for key, value in op.meta.model_dump().items():
-            optional = ("page_setup", "auto_filter", "validations", "cond_formats", "tables", "outline", "watches")
+            optional = (
+                "page_setup", "auto_filter", "validations", "cond_formats", "tables", "outline", "watches", "objects",
+            )  # fmt: skip
             if key in optional and value is None:
                 continue
             if key == "page_setup":
@@ -2335,9 +2366,64 @@ class Applier:
                 value = ol.dump(ol.load(value))
             elif key == "watches":
                 value = wt.dump(wt.load(value))
+            elif key == "objects":
+                value = dw.dump(dw.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
+
+    def _op_objects_put(self, op: ObjectsPut) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        objs = dw.load(sheet.objects)
+        index = {o["id"]: i for i, o in enumerate(objs)}
+        try:
+            incoming = [dw.validate(o) for o in op.objects]
+        except ValueError as e:
+            raise _limit("sheet.object_invalid", "El objeto no es válido.") from e
+        if len({o["id"] for o in incoming}) != len(incoming):
+            raise _limit("sheet.object_invalid", "Hay dos objetos con el mismo identificador.")
+        for o in incoming:
+            if o["r"] >= sheet.row_count or o["c"] >= sheet.col_count:
+                raise _limit("sheet.invalid_range", "El objeto está fuera de la hoja.")
+        wanted = dw.images_of(incoming)
+        if wanted - imgs.existing(self.db, self.wb, wanted):
+            raise _limit("sheet.image_missing", "La imagen ya no está en el libro.")
+        fresh = [o for o in incoming if o["id"] not in index]
+        if len(objs) + len(fresh) > dw.MAX_OBJECTS:
+            raise _limit("sheet.object_limit", f"Cada hoja puede tener hasta {dw.MAX_OBJECTS} objetos.")
+        before = [objs[index[o["id"]]] for o in incoming if o["id"] in index]
+        for o in incoming:
+            if o["id"] in index:
+                objs[index[o["id"]]] = o
+        at = len(objs) if op.at is None else min(op.at, len(objs))
+        objs[at:at] = fresh
+        sheet.objects = dw.dump(objs)
+        inverse: list[dict[str, Any]] = []
+        if fresh:
+            inverse.append({"type": "objects_delete", "sheet": str(sheet.id), "ids": [o["id"] for o in fresh]})
+        if before:
+            inverse.append({"type": "objects_put", "sheet": str(sheet.id), "objects": before})
+        return inverse
+
+    def _op_objects_delete(self, op: ObjectsDelete) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        objs = dw.load(sheet.objects)
+        gone = set(op.ids)
+        removed = [(i, o) for i, o in enumerate(objs) if o["id"] in gone]
+        if not removed:
+            raise _limit("sheet.object_missing", "El objeto ya no está en la hoja.")
+        sheet.objects = dw.dump([o for o in objs if o["id"] not in gone])
+        # Deshacer los vuelve a poner en su lugar: de abajo hacia arriba, cada uno en la posición que tenía.
+        return [{"type": "objects_put", "sheet": str(sheet.id), "objects": [o], "at": i} for i, o in removed]
+
+    def _op_objects_order(self, op: ObjectsOrder) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        objs = dw.load(sheet.objects)
+        by_id = {o["id"]: o for o in objs}
+        if sorted(op.ids) != sorted(by_id):
+            raise _limit("sheet.object_missing", "Los objetos de la hoja cambiaron; vuelve a intentarlo.")
+        sheet.objects = dw.dump([by_id[i] for i in op.ids])
+        return [{"type": "objects_order", "sheet": str(sheet.id), "ids": [o["id"] for o in objs]}]
 
     def _op_watches(self, op: WatchesSet) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2538,6 +2624,7 @@ class Applier:
             page_setup=data.page_setup,
             outline=data.outline,
             watches=wt.inside(data.watches, data.row_count, data.col_count),
+            objects=dw.inside(data.objects, data.row_count, data.col_count),
             validations=validations or [],
             cond_formats=cond_formats or [],
         )
@@ -4155,6 +4242,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "link"
     if types == {"watches"}:
         return "watch"
+    if types <= {"objects_put", "objects_delete", "objects_order"}:
+        return "objects"
     if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

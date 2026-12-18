@@ -25,7 +25,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import odf_cell_styles, odf_condformats, odf_filter, odf_links, odf_validations
+from app.sheets.files import odf_cell_styles, odf_condformats, odf_drawings, odf_filter, odf_links, odf_validations
 from app.sheets.files.condformats import Neutral
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
@@ -138,6 +138,8 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
             styles_xml = zf.read("styles.xml") if "styles.xml" in names else None
             settings_xml = zf.read("settings.xml") if "settings.xml" in names else None
             reader = _Reader(report)
+            images: dict[str, bytes] = {}
+            reader.pending = odf_drawings.Pending(zf, report, images)
             if styles_xml:
                 reader.load_styles(ElementTree.fromstring(styles_xml))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
             reader.frozen = _frozen_panes(settings_xml)
@@ -152,7 +154,7 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
         raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo ODS.") from e
     if not reader.sheets:
         raise ApiError(422, "import.no_sheets", "El libro no tiene hojas con celdas.")
-    return BookData(reader.sheets, report, names=reader.names)
+    return BookData(reader.sheets, report, names=reader.names, images=images)
 
 
 def _frozen_panes(xml: bytes | None) -> dict[str, tuple[int, int]]:
@@ -198,6 +200,7 @@ class _Reader:
         self.style_maps: dict[str, list[tuple[str, str, str]]] = {}
         self.map_rules: dict[int, list[Neutral]] = {}
         self.saw_extension = False
+        self.pending: odf_drawings.Pending | None = None  # imágenes de la hoja que se está leyendo
 
     # ---- estilos
 
@@ -460,9 +463,10 @@ class _Reader:
             elif tag == q("table:table") and self.sheet is not None:
                 self._finish_sheet(state)
                 el.clear()
-            elif tag == q("draw:frame") and self.sheet is not None:
-                is_image = el.find(q("draw:image")) is not None and el.find(q("draw:object")) is None
-                self.report.warn("images" if is_image else "charts", self.sheet.name)
+            elif tag == q("table:shapes") and self.sheet is not None:
+                if self.pending is not None:
+                    self.pending.shapes(el, self.sheet.name)
+                el.clear()
             elif tag == q("table:named-expressions"):
                 scope = len(self.sheets) if self.sheet is not None else None  # dentro de una hoja: solo de esa hoja
                 for named in el:
@@ -681,6 +685,8 @@ class _Reader:
         c = 0
         for cell in el:
             crep = int(cell.get(q("table:number-columns-repeated")) or 1)
+            if self.pending is not None and c < MAX_COLS and len(cell):
+                self.pending.in_cell(cell, sheet.name, r0, c)  # imágenes ancladas a la celda
             if c < MAX_COLS and (vname := cell.get(q("table:content-validation-name"))):
                 self._mark(state, vname, r0, c, r0 + repeat - 1, min(c + crep, MAX_COLS) - 1)
             if c < MAX_COLS and self.style_maps:
@@ -808,6 +814,8 @@ class _Reader:
         sheet.col_count = min(MAX_COLS, max(26, max_c + 1, sheet.frozen_cols + 1))
         if state["groups"]:
             self._outline(sheet, state["groups"])
+        if self.pending is not None:
+            self.pending.settle(sheet)
         if state["maps"]:
             self.map_rules[len(self.sheets)] = self._map_rules(state)
         self.sheets.append(sheet)
