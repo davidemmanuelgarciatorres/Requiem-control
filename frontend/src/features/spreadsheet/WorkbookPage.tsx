@@ -253,7 +253,16 @@ function WorkbookPage({ id }: { id: string }) {
   const target = activeMerge ? { r: activeMerge.r0, c: activeMerge.c0 } : active;
   const activeCell = sheet ? getCell(target.r, target.c) : undefined;
   const gridEl = () => boxRef.current?.querySelector<HTMLElement>('[role=grid]') ?? null;
-  const focusGrid = () => requestAnimationFrame(() => gridEl()?.focus({ preventScroll: true }));
+  // El foco vuelve a la hoja en el siguiente cuadro (cuando ya se cerró lo que lo tenía). Si mientras tanto la persona
+  // entró a otro campo de texto (el cuadro de nombres, la barra de fórmulas…), no se lo quita: lo que escriba va ahí.
+  const focusGrid = () => {
+    const from = document.activeElement;
+    requestAnimationFrame(() => {
+      const now = document.activeElement;
+      if (now !== from && now instanceof HTMLElement && now.matches('input, textarea, select, [contenteditable="true"]')) return;
+      gridEl()?.focus({ preventScroll: true });
+    });
+  };
 
   // ---- escribir en celdas
 
@@ -1395,6 +1404,26 @@ function WorkbookPage({ id }: { id: string }) {
     }
     return false;
   };
+
+  // Un atajo con Ctrl que cae en la página y no en un control (por ejemplo, justo al cerrar un cuadro, antes de que el
+  // foco vuelva a la hoja en el siguiente cuadro de animación) llega igual a la hoja: Ctrl+Z nunca se pierde.
+  const strayKey = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    strayKey.current = (e) => {
+      const loose = e.target === document.body || e.target === document.documentElement;
+      if (!loose || e.defaultPrevented || !(e.ctrlKey || e.metaKey) || dialog || document.querySelector('[aria-modal="true"]')) return;
+      const grid = gridEl();
+      if (!grid) return;
+      grid.focus({ preventScroll: true });
+      // Solo se leen la tecla y los modificadores, que el evento del navegador también tiene.
+      if (onKeyCommand(e as unknown as KeyboardEvent<HTMLDivElement>)) e.preventDefault();
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => strayKey.current(e);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   const menuEntries = (targetKind: 'cell' | 'row' | 'col'): MenuEntry[] => {
     const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { json, mockSignedIn, OWNER_PERMS, session } from '../../test/mockApi';
@@ -89,6 +89,68 @@ describe('workbook page', () => {
     answers.shift()!(res(3, 1, null));
     await waitFor(() => expect(screen.queryByRole('gridcell', { name: 'dos' })).not.toBeInTheDocument());
     expect(screen.getByRole('gridcell', { name: 'uno' })).toBeInTheDocument();
+  });
+
+  it('Ctrl+Z that lands on the page (focus not yet back on the sheet after closing a dialog) still undoes', async () => {
+    const bodies: { ops: unknown[]; kind?: string }[] = [];
+    const res = (n: number, input: string | null): OpsResult => ({
+      revision: n, op_id: n, inverse: [{ type: 'restore_cells', sheet: 's-1', cells: [{ r: 0, c: 0, input: null, style: null }] }],
+      stale: false, new_sheet: null, refetch: [], sheets: [SHEET], names: [],
+      cells: [{ sheet: 's-1', r: 0, c: 0, i: input, v: input === null ? null : { t: 's', v: input }, s: null }],
+    });
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }),
+      'POST /api/workbooks/wb-1/ops': (body) => {
+        bodies.push(body as { ops: unknown[]; kind?: string });
+        return { status: 200, body: res(bodies.length, bodies.length === 1 ? 'uno' : null) };
+      },
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    const grid = await screen.findByRole('grid', { name: 'Cuadrícula de la hoja' });
+    grid.focus();
+    await user.keyboard('uno{Enter}');
+    expect(await screen.findByRole('gridcell', { name: 'uno' })).toBeInTheDocument();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]!.kind).toBe('undo');
+    await waitFor(() => expect(screen.queryByRole('gridcell', { name: 'uno' })).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(grid);
+    // Una letra sin Ctrl que cae en la página no escribe en la hoja.
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard('x');
+    expect(bodies).toHaveLength(2);
+  });
+
+  it('closing a dialog gives the focus back to the sheet, but not if you already went to the name box', async () => {
+    mockSignedIn({
+      'GET /api/workbooks/wb-1': json(200, WB),
+      [BLOCK]: json(200, { revision: 0, cells: [], used: null, truncated: false }),
+    }, editor);
+    const user = userEvent.setup();
+    renderApp('/sheets/wb-1');
+    const grid = await screen.findByRole('grid', { name: 'Cuadrícula de la hoja' });
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+    const openManager = async () => {
+      await user.click(screen.getByRole('button', { name: 'Fórmulas' }));
+      await user.click(within(screen.getByRole('menu', { name: 'Fórmulas' })).getByRole('menuitem', { name: 'Administrador de nombres' }));
+      expect(screen.getByRole('dialog', { name: 'Administrador de nombres' })).toBeInTheDocument();
+    };
+    await openManager();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(grid).toHaveFocus());
+    await openManager();
+    const box = screen.getByRole('textbox', { name: 'Celda o rango' });
+    act(() => {
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Administrador de nombres' }), { key: 'Escape' });
+    });
+    box.focus(); // antes de que el foco vuelva a la hoja
+    await frame();
+    await frame();
+    expect(box).toHaveFocus();
   });
 
   it('AutoSum with numbers selected writes one SUM per column in the first empty row, never over data', async () => {
