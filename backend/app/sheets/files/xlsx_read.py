@@ -365,7 +365,6 @@ class _Reader:
 
     def sheet_warnings(self, ws: Worksheet, comments: int, unsafe_links: int) -> None:
         name, warn = ws.title, self.report.warn
-        warn("charts", name, len(getattr(ws, "_charts", [])))
         warn("pivots", name, len(getattr(ws, "_pivots", [])))
         warn("comments", name, comments)
         warn("hyperlinks", name, unsafe_links)
@@ -374,7 +373,7 @@ class _Reader:
     def workbook_warnings(self) -> None:
         wb, warn = self.wb, self.report.warn
         warn("external_links", n=len(getattr(wb, "_external_links", [])))
-        warn("charts", n=len(wb.chartsheets))
+        warn("chartsheets", n=len(wb.chartsheets))  # los gráficos en una hoja propia (los de las hojas, sí)
         if wb.security is not None and wb.security.lockStructure:
             warn("protection")
         if wb.epoch == CALENDAR_MAC_1904:

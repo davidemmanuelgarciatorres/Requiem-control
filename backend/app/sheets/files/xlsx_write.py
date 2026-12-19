@@ -135,13 +135,16 @@ def build_xlsx(
     sheets: list[SheetRows],
     defined: list[dict[str, Any]] | None = None,
     images: dict[str, bytes] | None = None,
+    charts: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
-    """`images`: los bytes de las imágenes que usan los objetos de dibujo (identificador → archivo)."""
+    """`images`: los bytes de las imágenes que usan los objetos de dibujo (identificador → archivo); `charts`: los
+    datos calculados de los gráficos de cada hoja (id de la hoja → id del gráfico → datos, ver `chart_data`)."""
     book = XWorkbook()
     book.remove(book.worksheets[0])
     book.loaded_theme = OFFICE_THEME_XML
     decimal = settings.get("decimal", ".")
     names = excel_sheet_names([s.sheet.name for s in sheets])
+    chart_title = "Chart Title" if str(settings.get("locale", "")).startswith("en") else "Título del gráfico"
     styles: dict[str, dict[str, Any]] = {}
     refs = xlsx_tables.FileRefs(rows.sheet for rows in sheets)
     titles = {str(rows.sheet.id): names[rows.sheet.name] for rows in sheets}  # (criterios de un filtro avanzado)
@@ -194,7 +197,9 @@ def build_xlsx(
         condformats.write_xlsx(ws, s, settings, names)
         xlsx_tables.write(ws, book, tbl.load(s.tables), refs, settings, names)
         cell_watches.write_xlsx(ws, s)
-        xlsx_drawings.write_xlsx(ws, s, images or {})
+        xlsx_drawings.write_xlsx(
+            ws, s, images or {}, (charts or {}).get(str(s.id)), _chart_ref(decimal, names), chart_title
+        )
     _defined_names(book, sheets, names, decimal, defined or [], refs)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")
@@ -421,3 +426,15 @@ def excel_code(code: str) -> str:
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _chart_ref(decimal: str, names: dict[str, str]) -> Any:
+    """Un rango de un gráfico (`='Hoja 1'!$B$2:$B$6`) como va en el archivo, o None si quedó en #REF!."""
+
+    def ref(formula: str | None) -> str | None:
+        if not formula or "#REF!" in formula.upper():
+            return None
+        out = to_excel(formula, decimal, names)
+        return out if out and "#REF!" not in out.upper() else None
+
+    return ref

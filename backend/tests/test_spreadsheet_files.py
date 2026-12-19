@@ -189,7 +189,13 @@ def test_import_xlsx_keeps_values_formulas_formats_and_layout(client):
     rules = [(r["type"], r["op"], r["f1"], r["ranges"], r["style"]) for r in ventas["cond_formats"]]
     assert rules == [("cell", "gt", "10", [[1, 1, 3, 1]], {"b": True})]
     codes = {w["code"] for w in report["warnings"]}
-    assert {"charts", "comments", "defined_names", "unknown_functions"} <= codes
+    assert {"comments", "defined_names", "unknown_functions"} <= codes and "charts" not in codes
+    (bars,) = [o for o in ventas["objects"] if o["kind"] == "chart"]  # el gráfico de columnas viene con sus rangos
+    assert (
+        bars["chart"] == "column"
+        and bars["series"][0]["values"] == "=Ventas!$B$2:$B$4"
+        and (bars["r"], bars["c"]) == (1, 7)
+    )
     assert "validations" not in codes and "conditional_formats" not in codes
     assert warning(report, "unknown_functions")["items"] == ["FOOBAR"]
     assert warning(report, "fonts")["items"] == ["Aptos"]

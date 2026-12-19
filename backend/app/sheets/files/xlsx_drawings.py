@@ -5,8 +5,9 @@ openpyxl lee las imágenes pero pierde las formas, el texto, el orden y los nomb
 lee directamente del XML. Al guardar, el dibujo de openpyxl se sustituye por uno que escribe los objetos de REQUIEM en
 su orden Z (todos con `oneCellAnchor`: celda + desplazamiento + tamaño, «mover pero no cambiar tamaño»).
 
-Lo que no se importa se cuenta en el aviso `objects` (gráficos, segmentaciones, entradas de lápiz, imágenes vinculadas
-a otro sitio…); una imagen que no pasa la revisión de `app.sheets.images` va al aviso `images`.
+Los gráficos (`xdr:graphicFrame`) se escriben con `xlsx_charts` y se leen con `xlsx_chart_read`. Lo que no se importa
+se cuenta en el aviso `objects` (segmentaciones, SmartArt, entradas de lápiz, imágenes vinculadas a otro sitio, gráficos
+sin equivalente…); una imagen que no pasa la revisión de `app.sheets.images` va al aviso `images`.
 """
 
 import io
@@ -29,6 +30,7 @@ from openpyxl.xml.functions import Element as _Element
 from openpyxl.xml.functions import SubElement as _SubElement
 
 from app.sheets import drawings as dw
+from app.sheets.files import xlsx_chart_read, xlsx_charts
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import _sheet_parts
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -41,6 +43,7 @@ DEFAULT_ROW_PX = 24
 _X = f"{{{SHEET_DRAWING_NS}}}"
 _A = f"{{{DRAWING_NS}}}"
 _R = f"{{{REL_NS}}}"
+_CHART_URI = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _PKG = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -113,14 +116,23 @@ class _Plan:
     rows: Axis
     cols: Axis
     images: dict[str, XImage] = field(default_factory=dict)
+    charts: dict[str, xlsx_charts.ChartPart] = field(default_factory=dict)
 
 
-def write_xlsx(ws: Any, sheet: Any, images: dict[str, bytes]) -> None:
-    """Prepara los objetos de la hoja; el escritor del libro los pone en su dibujo al guardar."""
+def write_xlsx(
+    ws: Any,
+    sheet: Any,
+    images: dict[str, bytes],
+    charts: dict[str, Any] | None = None,
+    ref: xlsx_charts.Ref | None = None,
+    chart_title: str = "Título del gráfico",
+) -> None:
+    """Prepara los objetos de la hoja; el escritor del libro los pone en su dibujo al guardar. `charts`: los datos
+    calculados de cada gráfico (por su id) y `ref`, cómo se escribe un rango de REQUIEM en el archivo."""
     objs = []
     for o in dw.load(getattr(sheet, "objects", None)):
-        if o["kind"] == "chart":
-            continue  # los gráficos todavía no se escriben en XLSX (documentado en SPREADSHEET.md)
+        if o["kind"] == "chart" and ref is None:
+            continue  # sin la traducción de los rangos no se puede escribir el gráfico
         if o["kind"] in ("image", "icon") and (not o.get("image") or o["image"] not in images):
             continue  # un ícono sin su dibujo PNG o una imagen que ya no está: no hay qué escribir
         objs.append(o)
@@ -130,6 +142,9 @@ def write_xlsx(ws: Any, sheet: Any, images: dict[str, bytes]) -> None:
     plan = _Plan(objs, rows, cols)
     for key in dw.images_of(objs):
         plan.images[key] = XImage(io.BytesIO(images[key]))
+    for o in objs:
+        if o["kind"] == "chart" and ref is not None:
+            plan.charts[o["id"]] = xlsx_charts.build(o, (charts or {}).get(o["id"]), ref, chart_title)
     internals: Any = ws
     internals._requiem_drawing = plan
 
@@ -152,6 +167,9 @@ class _Drawing(SpreadsheetDrawing):
         for key, img in plan.images.items():
             rels.append(Relationship(type="image", Target=img.path))
             rel_of[key] = f"rId{len(rels)}"
+        for key, chart in plan.charts.items():
+            rels.append(Relationship(type="chart", Target=chart.path))
+            rel_of[f"chart:{key}"] = f"rId{len(rels)}"
         done: set[str] = set()
         for o in plan.objects:
             group = o.get("group")
@@ -207,6 +225,17 @@ class _Drawing(SpreadsheetDrawing):
 
     def _object(self, parent: Any, o: dict[str, Any], rel_of: dict[str, str]) -> None:
         box = self._box(o)
+        if o["kind"] == "chart":
+            frame = SubElement(parent, "graphicFrame", macro="")
+            nv = SubElement(frame, "nvGraphicFramePr")
+            self._ids(nv, "cNvPr", o)
+            SubElement(nv, "cNvGraphicFramePr")
+            xfrm = SubElement(frame, "xfrm")
+            SubElement(xfrm, f"{_A}off", x=str(_emu(box[0])), y=str(_emu(box[1])))
+            SubElement(xfrm, f"{_A}ext", cx=str(_emu(box[2])), cy=str(_emu(box[3])))
+            data = SubElement(SubElement(frame, f"{_A}graphic"), f"{_A}graphicData", uri=_CHART_URI)
+            SubElement(data, f"{{{xlsx_charts.C_NS}}}chart", {f"{_R}id": rel_of[f"chart:{o['id']}"]})
+            return
         if o["kind"] in ("image", "icon"):
             pic = SubElement(parent, "pic")
             nv = SubElement(pic, "nvPicPr")
@@ -331,7 +360,7 @@ def _write_worksheet(self: Any, ws: Any) -> None:
     plan = getattr(ws, "_requiem_drawing", None)
     if plan is not None:
         drawing = _Drawing(plan)
-        drawing.charts = []
+        drawing.charts = list(plan.charts.values())
         drawing.images = list(plan.images.values())
         ws._drawing = drawing
 
@@ -497,9 +526,10 @@ def _element(
         if tag == "graphicFrame":
             data = el.find(f".//{_A}graphicData")
             uri = (data.get("uri") or "") if data is not None else ""
-            if uri.endswith("/drawingml/2006/chart"):
-                return  # los gráficos se cuentan en su propio aviso (`charts`)
-            kind = next((k for k in ("slicer", "timeslicer", "chartex", "diagram") if k in uri.lower()), "other")
+            if data is not None and uri in (_CHART_URI, xlsx_chart_read.CHARTEX_URI):
+                _read_chart(ctx, el, data, box, mapping, group)
+                return
+            kind = next((k for k in ("slicer", "timeslicer", "diagram") if k in uri.lower()), "other")
         else:
             kind = "ink" if tag == "contentPart" else tag
         ctx.report.warn("objects", ctx.sheet, item=kind)
@@ -535,6 +565,59 @@ def _element(
         _read_picture(ctx, el, pr, obj)
     else:
         _read_shape(ctx, el, pr, style, obj, connector=tag == "cxnSp")
+
+
+def _read_chart(
+    ctx: _Ctx,
+    el: ElementTree.Element,
+    data: ElementTree.Element,
+    box: tuple[float, float, float, float] | None,
+    mapping: _Map | None,
+    group: str | None,
+) -> None:
+    """Un gráfico (`c:chart` o `cx:chart` con el `r:id` de su parte) como objeto de la hoja."""
+    if box is None:  # dentro de un grupo
+        xfrm = el.find(f"{_X}xfrm")
+        if xfrm is None or mapping is None or (box := _mapped(xfrm, mapping)) is None:
+            return
+    node = data[0] if len(data) else None
+    target = ctx.rels.get((node.get(f"{_R}id") if node is not None else None) or "")
+    if not target or target == "external:":
+        ctx.report.warn("objects", ctx.sheet, item="chart")
+        return
+    try:
+        root = ElementTree.fromstring(ctx.zf.read(target))  # noqa: S314 - expat ≥ 2.4 limita la expansión de entidades
+    except (KeyError, ElementTree.ParseError):
+        ctx.report.warn("objects", ctx.sheet, item="chart")
+        return
+    fields, notes = xlsx_chart_read.read(root, lambda c: _color(ctx, c))
+    for note in notes:
+        ctx.report.warn("objects", ctx.sheet, item=note)
+    if fields is None:
+        if not notes:
+            ctx.report.warn("objects", ctx.sheet, item="chart")
+        return
+    nv = el.find(f"{_X}nvGraphicFramePr/{_X}cNvPr")
+    obj: dict[str, Any] = {
+        **fields,
+        "kind": "chart",
+        "id": uuid.uuid4().hex[:16],
+        "name": ((nv.get("name") if nv is not None else "") or "")[:100],
+        "alt": (((nv.get("descr") or nv.get("title")) if nv is not None else "") or "")[:2000],
+        "hidden": nv is not None and nv.get("hidden") in ("1", "true"),
+        "w": min(box[2], dw.MAX_PX),
+        "h": min(box[3], dw.MAX_PX),
+        **_place(ctx, box[0], box[1]),
+    }
+    obj.pop("group", None)
+    if group:
+        obj["group"] = group
+    try:
+        obj = dw.validate(obj)
+    except ValueError:
+        ctx.report.warn("objects", ctx.sheet, item="chart")
+        return
+    ctx.out.append(obj)
 
 
 def _place(ctx: _Ctx, x: float, y: float) -> dict[str, Any]:

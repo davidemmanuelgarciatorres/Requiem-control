@@ -16,8 +16,9 @@ from app.config import get_settings
 from app.errors import ApiError
 from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
+from app.sheets import chart_data, filtering, table_looks
+from app.sheets import charts as ch
 from app.sheets import drawings as dw
-from app.sheets import filtering, table_looks
 from app.sheets import images as imgs
 from app.sheets import service as books
 from app.sheets import tables as tbl
@@ -147,6 +148,7 @@ def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
     for s in book.sheets:
         validations.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
         condformats.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
+        s.objects = ch.rewrite(s.objects, lambda f: rw.rewrite(f, ".", fn)) or s.objects
 
 
 def _place_tables(book: BookData, taken: set[str]) -> None:
@@ -620,8 +622,12 @@ def export(
         rows = [xlsx_write.SheetRows(s, cells[s.id]) for s in sheets]
         if fmt in ("xlsx", "ods"):
             used = set().union(*(dw.images_of(dw.load(s.objects)) for s in sheets)) if sheets else set()
-            build_with = xlsx_write.build_xlsx if fmt == "xlsx" else ods_write.build_ods
-            data = build_with(wb.name, settings, rows, names, imgs.data_of(db, wb, used))
+            pictures = imgs.data_of(db, wb, used)
+            if fmt == "xlsx":
+                charts = {str(s.id): chart_data.sheet_charts(db, sheets, s, settings)["charts"] for s in sheets}
+                data = xlsx_write.build_xlsx(wb.name, settings, rows, names, pictures, charts)
+            else:
+                data = ods_write.build_ods(wb.name, settings, rows, names, pictures)
         else:
             data = xml2003.build_xml(wb.name, settings, rows, names)
         name = wb.name

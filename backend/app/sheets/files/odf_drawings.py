@@ -4,8 +4,9 @@ Al guardar, cada imagen de la hoja (y cada ícono, como su dibujo PNG) va dentro
 de ella y su orden Z, como escribe LibreOffice las ancladas a una celda: así no depende de la altura que LibreOffice
 calcule para las filas. Al leer se toman esas y las de `table:shapes` (con su posición en la hoja).
 
-Las formas y los cuadros de texto de ODS (`draw:custom-shape`, `draw:rect`…) usan estilos gráficos y geometrías propias:
-todavía no se leen ni se escriben (aviso `objects` al importar; en XLSX sí viajan).
+Las formas y los cuadros de texto de ODS (`draw:custom-shape`, `draw:rect`…) usan estilos gráficos y geometrías propias,
+y los gráficos son documentos incrustados (`draw:object` con su `content.xml` de `office:chart`): todavía no se leen ni
+se escriben (avisos `objects` y `charts` al importar; en XLSX sí viajan).
 """
 
 import hashlib

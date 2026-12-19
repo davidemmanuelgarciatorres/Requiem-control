@@ -404,6 +404,7 @@ def _series(rd: _Reader, chart: dict[str, Any], i: int, s: dict[str, Any]) -> di
             ok = nums[:n] if len(nums) >= n and all(v is not None for v in nums[:n]) else None
             out["x"] = ok if ok is not None else [float(k + 1) for k in range(n)]  # Excel: sin números, 1, 2, 3…
             out["x_fmt"] = _fmt(cats.cells)
+            out["x_text"] = ok is None  # las X son texto (se dibujan en 1, 2, 3…)
     elif chart["chart"] in ("scatter", "bubble"):
         out["x"] = [float(k + 1) for k in range(n)]
     if sizes is not None:

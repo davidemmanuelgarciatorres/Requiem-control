@@ -690,7 +690,7 @@ describe('workbook page', () => {
     const report: ImportReport = {
       format: 'xlsx', sheets: [{ name: 'Ventas', cells: 120, formulas: 8, hidden: false }], details: {},
       warnings: [
-        { code: 'charts', count: 2, sheets: ['Ventas'], items: [] },
+        { code: 'chartsheets', count: 2, sheets: [], items: [] },
         { code: 'unknown_functions', count: 1, sheets: ['Ventas'], items: ['FOOBAR'] },
       ],
       checked: 7, unverified: 1, mismatch_count: 1,
@@ -717,7 +717,7 @@ describe('workbook page', () => {
     expect((sent as FormData).get('file')).toBeInstanceOf(File);
     expect(within(dialog).getByText(/En 1 de 7 fórmulas, REQUIEM calcula un resultado distinto/)).toBeInTheDocument();
     expect(within(dialog).getByText('Archivo: 999 · REQUIEM: 1200.65')).toBeInTheDocument();
-    expect(within(dialog).getByText('Gráficos (2): todavía no están disponibles; no se importaron.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Hojas de gráfico (2): no se importaron; los gráficos dentro de las hojas, sí.')).toBeInTheDocument();
     expect(within(dialog).getByText('FOOBAR')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Abrir libro' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Ventas 2026' })).toBeInTheDocument();

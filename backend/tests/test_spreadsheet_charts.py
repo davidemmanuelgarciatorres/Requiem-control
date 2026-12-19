@@ -338,7 +338,8 @@ def test_chart_access(client, make_client):
 
 
 def test_files_with_charts_still_download(client):
-    """Mientras los gráficos no viajan en los archivos, un libro con gráficos se descarga en cada formato sin ellos."""
+    """Un libro con gráficos se descarga en cada formato (en XLSX van los gráficos; ver test_spreadsheet_chart_files;
+    en los demás, solo los datos)."""
     from tests.test_spreadsheet_files import export
 
     client.register("ana@example.com")
