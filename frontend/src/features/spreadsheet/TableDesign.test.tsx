@@ -6,7 +6,7 @@ import { ResizeTableDialog } from './TableDialogs';
 
 describe('Diseño de tabla (menú contextual)', () => {
   const open = (contextual: 'tableDesign'[], checked: Record<string, boolean> = {}) => {
-    const handlers = { renameTable: vi.fn(), tableTotalRow: vi.fn(), tableFilterButton: vi.fn(), convertToRange: vi.fn() };
+    const handlers = { renameTable: vi.fn(), tableTotalRow: vi.fn(), tableFilterButton: vi.fn(), convertToRange: vi.fn(), summarizePivot: vi.fn() };
     render(
       <PreferencesProvider initialLang="es">
         <MenuBar handlers={handlers} readOnly={false} contextual={contextual} checked={checked} />
@@ -32,9 +32,9 @@ describe('Diseño de tabla (menú contextual)', () => {
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' })).toHaveAttribute('aria-checked', 'false');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Filas con bandas' })).toHaveAttribute('aria-checked', 'true');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Botón de filtro' })).toHaveAttribute('aria-checked', 'true');
-    // La segmentación y la tabla dinámica todavía no están: no aparentan funcionar.
+    // La segmentación todavía no está: no aparenta funcionar. «Resumir con tabla dinámica» ya crea una.
     expect(within(menu).getByRole('menuitem', { name: /Segmentaciones/ })).toBeDisabled();
-    expect(within(menu).getByRole('menuitem', { name: /Resumir con tabla dinámica/ })).toBeDisabled();
+    expect(within(menu).getByRole('menuitem', { name: /Resumir con tabla dinámica/ })).toBeEnabled();
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' }));
     expect(handlers.tableTotalRow).toHaveBeenCalledTimes(1);
     expect(handlers.tableFilterButton).not.toHaveBeenCalled();

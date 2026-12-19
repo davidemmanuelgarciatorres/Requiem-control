@@ -52,6 +52,8 @@ export type SheetMeta = {
   watches?: [number, number][];
   /** Objetos de dibujo (imágenes, formas, cuadros de texto e íconos), de abajo hacia arriba. Ver model/drawings.ts. */
   objects?: unknown[];
+  /** Tablas dinámicas que están en la hoja (Insertar → Tabla dinámica). Ver model/pivots.ts. */
+  pivots?: unknown[];
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */
@@ -82,6 +84,9 @@ export type OpsResult = {
     advanced?: { shown: number; total: number; range?: [number, number, number, number] };
     /** Datos → Subtotal: cuántos grupos se agregaron (o cuántas filas de subtotales se quitaron) y dónde quedó la lista. */
     subtotals?: { groups?: number; removed?: number; range: [number, number, number, number] };
+    /** Tabla dinámica: la que se guardó (con el rango que ocupa) y cuántas se actualizaron. */
+    pivot?: { id: string; name: string; range: [number, number, number, number] };
+    pivots_refreshed?: number;
   };
 };
 

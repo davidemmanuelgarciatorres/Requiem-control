@@ -6,6 +6,15 @@ import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
 import type { Pos } from './Grid';
 
+/** Insertar → Tabla dinámica, Diseño de tabla → Resumir con tabla dinámica y las pestañas «Analizar tabla dinámica» y
+ * «Diseño de tabla dinámica» (cada id es el del menú). */
+export const PIVOT_COMMANDS = [
+  'pivotTable', 'summarizePivot', 'pivotRename', 'pivotOptions', 'pivotFieldSettings', 'pivotExpandField', 'pivotCollapseField', 'pivotRefresh',
+  'pivotRefreshAll', 'pivotChangeSource', 'pivotClear', 'pivotMove', 'pivotDelete', 'pivotFieldList', 'pivotHeaders', 'pivotSubtotalsOff',
+  'pivotSubtotalsBottom', 'pivotSubtotalsTop', 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols', 'pivotCompact', 'pivotOutline',
+  'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone',
+] as const;
+export type PivotCommand = (typeof PIVOT_COMMANDS)[number];
 export type ChartAction = 'insert' | 'changeType' | 'selectData' | 'switchRowCol' | 'elements' | 'colors' | 'saveImage';
 export type ObjectAction =
   | 'image' | 'shapes' | 'icons' | 'textBox' | 'select' | 'align' | 'group' | 'ungroup' | 'pane' | 'format' | 'editText' | 'altText'
@@ -88,6 +97,8 @@ export type CommandContext = {
   objects: (action: ObjectAction) => void;
   /** Insertar → Gráfico y la pestaña Diseño de gráfico. */
   charts: (action: ChartAction) => void;
+  /** Tablas dinámicas (ver PIVOT_COMMANDS). */
+  pivots: (command: PivotCommand) => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
     tooManyBands: string;
@@ -398,5 +409,6 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     chartElements: () => ctx.charts('elements'),
     chartColors: () => ctx.charts('colors'),
     saveChartImage: () => ctx.charts('saveImage'),
+    ...Object.fromEntries(PIVOT_COMMANDS.map((id) => [id, () => ctx.pivots(id)])),
   };
 }

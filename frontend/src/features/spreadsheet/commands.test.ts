@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../i18n/en';
 import { es } from '../../i18n/es';
-import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext } from './commands';
+import { availableHandlers, defaultShift, PIVOT_COMMANDS, shiftOps, wholeLines, type CommandContext } from './commands';
 import { AVAILABLE_COMMANDS, MENUS } from './menus';
 import type { SheetMeta } from './model/types';
 
@@ -26,7 +26,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
-    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), findReplace: spy('findReplace'), sort: spy('sort'),
+    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), pivots: spy('pivots'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
     shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'),
     t: {
@@ -125,7 +125,18 @@ describe('spreadsheet commands', () => {
       .toEqual(['header', 'totals', 'banded_rows', 'first_col', 'last_col', 'banded_cols', 'filter_button']);
     // La segmentación de la tabla todavía no está: se ve como «Próximamente», sin comando.
     expect(h.slicers).toBeUndefined();
-    expect(h.summarizePivot).toBeUndefined();
+    expect(h.pivotChart).toBeUndefined();
+  });
+
+  it('tablas dinámicas: Insertar, «Resumir con tabla dinámica» y las pestañas Analizar y Diseño llaman a su comando', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    for (const id of PIVOT_COMMANDS) h[id]!();
+    expect((ctx.pivots as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([...PIVOT_COMMANDS]);
+    // Cada opción de las dos pestañas contextuales está en el menú y tiene su comando.
+    for (const item of [...MENUS.pivotAnalyze, ...MENUS.pivotDesign]) {
+      if ('id' in item && item.id !== 'pivotChart' && item.id !== 'slicers') expect(PIVOT_COMMANDS).toContain(item.id);
+    }
   });
 
   it('Filtrar, Borrar y Volver a aplicar usan el mismo flujo', () => {

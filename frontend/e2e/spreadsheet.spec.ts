@@ -2217,6 +2217,110 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('pivot tables: create on a new sheet, the field list, protected cells, refresh, collapse with the button, filter a field, tabular layout, undo, reload and delete', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await expect(cell(page, 'A1')).toBeVisible();
+    const rows = [['Región', 'Producto', 'Ventas'], ['Norte', 'A', '10'], ['Norte', 'B', '20'], ['Sur', 'A', '5'], ['Sur', 'B', '7']];
+    for (const [i, row] of rows.entries()) {
+      for (const [j, v] of row.entries()) await typeIn(page, `${'ABC'[j]}${i + 1}`, v);
+    }
+    const texts = async (refs: string[]) => Promise.all(refs.map((r) => cell(page, r).innerText()));
+
+    // Insertar → Tabla dinámica desde una celda: propone el bloque de datos y una hoja nueva.
+    await goTo(page, 'B3');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Tabla dinámica', exact: true }).click();
+    const create = page.getByRole('dialog', { name: 'Crear tabla dinámica' });
+    await expect(create.getByLabel('Seleccione una tabla o rango')).toHaveValue("='Hoja 1'!$A$1:$C$5");
+    await expect(create.getByLabel('Nueva hoja de cálculo')).toBeChecked();
+    let r = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await create.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(page.getByRole('tab', { name: 'Hoja 2' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.rc-grid-pivotbox')).toContainText('TablaDinámica1');
+    const pane = page.getByRole('dialog', { name: 'Campos de tabla dinámica' });
+    await expect(pane).toBeVisible();
+    r = await new AxeBuilder({ page }).include('.rc-sheet-pivot').analyze();
+    expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+
+    // Lista de campos: el texto va a Filas y los números a Valores; la tabla dinámica se escribe en la hoja.
+    await pane.getByRole('checkbox', { name: /Región/ }).click();
+    await expect(pane.getByRole('checkbox', { name: /Región/ })).toBeChecked();
+    await expect(cell(page, 'A4')).toHaveText('Norte');
+    await pane.getByRole('checkbox', { name: /Ventas/ }).click();
+    await expect(pane.getByRole('checkbox', { name: /Ventas/ })).toBeChecked();
+    await expect(cell(page, 'B3')).toHaveText('Suma de Ventas');
+    expect(await texts(['A3', 'A4', 'B4', 'A5', 'B5', 'A6', 'B6'])).toEqual(['Etiquetas de fila', 'Norte', '30', 'Sur', '12', 'Total general', '42']);
+    await expect(pane.getByRole('region', { name: 'Valores' })).toContainText('Suma de Ventas');
+    await pane.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(pane).toHaveCount(0);
+
+    // Sus celdas no se escriben a mano.
+    await typeIn(page, 'B4', '99');
+    await expect(page.getByRole('alert').filter({ hasText: 'No se puede cambiar esa parte de una tabla dinámica' })).toBeVisible();
+    await expect(cell(page, 'B4')).toHaveText('30');
+
+    // Cambian los datos: «Actualizar» vuelve a leer el origen.
+    await page.getByRole('tab', { name: 'Hoja 1' }).click();
+    await typeIn(page, 'C2', '100');
+    await page.getByRole('tab', { name: 'Hoja 2' }).click();
+    await expect(cell(page, 'B4')).toHaveText('30');
+    await goTo(page, 'A4');
+    await menu(page, 'Analizar tabla dinámica').click();
+    await page.getByRole('menuitem', { name: 'Actualizar', exact: true }).click();
+    await expect(cell(page, 'B4')).toHaveText('120');
+    await expect(cell(page, 'B6')).toHaveText('132');
+
+    // Otro campo en filas: el «−» de Norte lo contrae (y se queda su subtotal).
+    await menu(page, 'Analizar tabla dinámica').click();
+    await page.getByRole('menuitemcheckbox', { name: 'Lista de campos' }).click();
+    await pane.getByRole('checkbox', { name: /Producto/ }).click();
+    await expect(pane.getByRole('checkbox', { name: /Producto/ })).toBeChecked();
+    await expect(cell(page, 'A5')).toHaveText('A');
+    await pane.getByRole('button', { name: 'Cerrar' }).click();
+    await page.getByRole('button', { name: 'Contraer Norte' }).click();
+    await expect(cell(page, 'A5')).toHaveText('Sur');
+    await expect(page.getByRole('button', { name: 'Expandir Norte' })).toBeVisible();
+
+    // El botón de «Etiquetas de fila» filtra un campo (se elige cuál): sin Sur.
+    await page.getByRole('button', { name: 'Filtrar Filas' }).click();
+    const filter = page.getByRole('dialog', { name: 'Filtrar Región' });
+    await filter.getByRole('checkbox', { name: 'Sur' }).uncheck();
+    await filter.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(cell(page, 'A5')).toHaveText('Total general');
+    await expect(cell(page, 'B5')).toHaveText('120');
+    await expect(page.getByRole('button', { name: 'Filtrar Filas (filtrado)' })).toBeVisible();
+
+    // Diseño → formato tabular (cada campo en su columna); Ctrl+Z vuelve al compacto.
+    await goTo(page, 'A4');
+    await menu(page, 'Diseño de tabla dinámica').click();
+    await page.getByRole('menuitemcheckbox', { name: 'Mostrar en formato tabular' }).click();
+    await expect(cell(page, 'B3')).toHaveText('Producto');
+    expect(await texts(['A3', 'C3'])).toEqual(['Región', 'Suma de Ventas']);
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'A3')).toHaveText('Etiquetas de fila');
+
+    // Se queda al recargar; «Eliminar tabla dinámica» deja las celdas vacías y Ctrl+Z la devuelve.
+    await page.reload();
+    await page.getByRole('tab', { name: 'Hoja 2' }).click();
+    await expect(cell(page, 'B5')).toHaveText('120');
+    await goTo(page, 'B4');
+    await menu(page, 'Analizar tabla dinámica').click();
+    await page.getByRole('menuitem', { name: 'Eliminar tabla dinámica' }).click();
+    await page.getByRole('dialog', { name: 'Confirmar' }).getByRole('button', { name: 'Confirmar' }).click();
+    await expect(cell(page, 'A3')).toHaveText('');
+    await expect(menu(page, 'Analizar tabla dinámica')).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'A3')).toHaveText('Etiquetas de fila');
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

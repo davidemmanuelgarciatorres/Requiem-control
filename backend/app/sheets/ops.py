@@ -399,12 +399,15 @@ class WatchesSet(_SheetOp):
     cells: list[list[int]] = Field(max_length=wt.MAX_WATCHES)
 
 
-class PivotPut(_SheetOp):
+class PivotPut(BaseModel):
     """Insertar → Tabla dinámica, y cada cambio de sus campos, su diseño o su lugar (también «Mover tabla dinámica»):
     la tabla dinámica (nueva, o la que tiene ese identificador) se calcula con los datos de su origen y se escribe en
-    la hoja. Si en el destino hay datos, se pide confirmación primero (`overwrite`), como Excel."""
+    la hoja. Si en el destino hay datos, se pide confirmación primero (`overwrite`), como Excel. Con `sheet` «new», va
+    en la hoja que agregó un `sheet_add` anterior del mismo lote («Nueva hoja de cálculo»: se deshacen juntas)."""
 
+    model_config = ConfigDict(extra="forbid")
     type: Literal["pivot_put"]
+    sheet: uuid.UUID | Literal["new"]
     pivot: dict[str, Any]
     overwrite: bool = False
 
@@ -2597,7 +2600,12 @@ class Applier:
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}] if prev else []
 
     def _op_pivot_put(self, op: PivotPut) -> list[dict[str, Any]]:
-        sheet = self.sheet(op.sheet)
+        if isinstance(op.sheet, uuid.UUID):
+            sheet = self.sheet(op.sheet)
+        elif self.new_sheet is not None:
+            sheet = self.sheet(self.new_sheet)
+        else:
+            raise _limit("sheet.pivot_invalid", "La hoja nueva de la tabla dinámica va antes en el mismo cambio.")
         items = pv.load(sheet.pivots)
         try:
             p = pv.validate(op.pivot)

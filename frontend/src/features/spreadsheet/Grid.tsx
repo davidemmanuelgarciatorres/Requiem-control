@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { ChevronDown, ExternalLink, Funnel, Link2Off, Pencil } from 'lucide-react';
+import { ChevronDown, ExternalLink, Funnel, Link2Off, Minus, Pencil, Plus } from 'lucide-react';
 import { cellText } from './CellText';
 import { CfIcon } from './CondIcons';
 import { useFormulaAssist } from './FormulaAssist';
@@ -25,6 +25,19 @@ export type Selection = { active: Pos; anchor: Pos; focus: Pos };
 export type Editing = { value: string; mode: 'enter' | 'edit'; source?: 'cell' | 'bar' } | null;
 export type Move = 'down' | 'up' | 'right' | 'left' | 'none';
 export type HeaderHit = { axis: 'row' | 'col'; index: number };
+
+/** Lo que dibuja una tabla dinámica en una celda: el «+»/«−» de un elemento que se puede contraer o expandir (su
+ * `label` lleva «{name}», que se cambia por el texto de la celda), o la flecha de filtro de un campo (en el área de
+ * filtros o en un encabezado). */
+export type GridPivotMark = { kind: 'toggle'; collapsed: boolean; label: string } | { kind: 'menu'; active: boolean; label: string };
+export type GridPivots = {
+  at: (r: number, c: number) => GridPivotMark | undefined;
+  /** Tablas dinámicas sin campos: el recuadro que ocupan, con su aviso (como Excel). */
+  boxes: { rect: Rect; text: string }[];
+  readOnly: boolean;
+  onToggle: (r: number, c: number) => void;
+  onMenu: (r: number, c: number, anchor: DOMRect) => void;
+};
 
 export const selRect = (s: Selection): Rect => norm({ r0: s.anchor.r, c0: s.anchor.c, r1: s.focus.r, c1: s.focus.c });
 /** Un filtro dibujado en la cuadrícula: su rango (la primera fila son los títulos con botón) y qué columnas filtran. */
@@ -92,6 +105,8 @@ type Props = {
   outline?: { labels: OutlineLabels; readOnly: boolean; onToggle: (axis: OutlineAxis, index: number, level: number, collapse: boolean) => void; onLevel: (axis: OutlineAxis, level: number) => void } | null;
   /** Objetos de dibujo de la hoja (imágenes, formas, íconos…): se dibujan encima de las celdas. */
   drawings?: DrawingCtl | null;
+  /** Botones de las tablas dinámicas de la hoja (contraer y expandir, filtrar) y el recuadro de las que no tienen campos. */
+  pivots?: GridPivots | null;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -287,6 +302,50 @@ export function Grid(p: Props) {
     );
   };
 
+  /** El «+»/«−» de un elemento de una tabla dinámica (quien solo puede ver, ve el símbolo sin botón). */
+  const pivotToggle = (m: Extract<GridPivotMark, { kind: 'toggle' }>, r: number, c: number, ind: number, text: string): ReactNode => {
+    const Icon = m.collapsed ? Plus : Minus;
+    const label = m.label.replace('{name}', text);
+    const style = { left: `calc(${2 + ind * 12}px * var(--rc-zoom))` };
+    if (p.pivots?.readOnly) return <span className="rc-cell__toggle is-static" style={style} role="img" aria-label={label} title={label}><Icon size={10} aria-hidden="true" /></span>;
+    return (
+      <button type="button" className="rc-cell__toggle" style={style} tabIndex={-1} aria-label={label} title={label} aria-expanded={!m.collapsed}
+        onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          p.pivots?.onToggle(r, c);
+        }}>
+        <Icon size={10} aria-hidden="true" />
+      </button>
+    );
+  };
+  /** La flecha de filtro de un campo de una tabla dinámica. */
+  const pivotMenu = (m: Extract<GridPivotMark, { kind: 'menu' }>, r: number, c: number): ReactNode => {
+    const Icon = m.active ? Funnel : ChevronDown;
+    if (p.pivots?.readOnly) {
+      return <span className={`rc-cell__filter is-static${m.active ? ' is-active' : ''}`} role="img" aria-label={m.label} title={m.label}><Icon size={11} aria-hidden="true" /></span>;
+    }
+    return (
+      <button type="button" className={`rc-cell__filter${m.active ? ' is-active' : ''}`} tabIndex={-1} aria-haspopup="dialog" aria-label={m.label} title={m.label}
+        onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          p.pivots?.onMenu(r, c, (e.currentTarget.parentElement ?? e.currentTarget).getBoundingClientRect());
+        }}>
+        <Icon size={11} aria-hidden="true" />
+      </button>
+    );
+  };
+  /** El recuadro de las tablas dinámicas sin campos que caen en una zona de la hoja. */
+  function pivotBoxes(rr0: number, rr1: number, cc0: number, cc1: number, ox: number, oy: number): ReactNode {
+    return (p.pivots?.boxes ?? []).filter(({ rect: b }) => b.r1 >= rr0 && b.r0 <= rr1 && b.c1 >= cc0 && b.c0 <= cc1).map(({ rect: b, text }) => (
+      <div key={`pv${b.r0}:${b.c0}`} className="rc-grid-pivotbox" aria-hidden="true"
+        style={{ left: cols.start(b.c0) - ox, top: rows.start(b.r0) - oy, width: cols.start(b.c1 + 1) - cols.start(b.c0), height: rows.start(b.r1 + 1) - rows.start(b.r0) }}>
+        <span>{text}</span>
+      </div>
+    ));
+  }
+
   const circled = useMemo(() => new Set((p.circles ?? []).map(([r, c]) => key(r, c))), [p.circles]);
   /** Los círculos de «Rodear con un círculo datos no válidos» que caen en una zona de la hoja. */
   function circleMarks(rr0: number, rr1: number, cc0: number, cc1: number, ox: number, oy: number): ReactNode {
@@ -328,12 +387,15 @@ export function Grid(p: Props) {
     const isNumber = !asFormula && (cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i)));
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
     const head = filterHeadAt(r, c);
-    const filterHead = !!head;
+    const pm = p.pivots?.at(r, c);
+    const pvMenu = !head && pm?.kind === 'menu' ? pm : undefined;
+    const pvToggle = pm?.kind === 'toggle' ? pm : undefined;
+    const filterHead = !!head || !!pvMenu;
     // Girado, vertical o reducido hasta ajustar: no invade las celdas vecinas (en «Mostrar fórmulas» se ve normal).
     const layout = asFormula ? null : st;
     const turned = !!(layout?.rot || layout?.vt);
     let spill = 0;
-    if (text && !filterHead && !icon && !bar && !st?.wr && !turned && !layout?.sh && !isNumber && !merge && (st?.ha ?? 'left') === 'left') {
+    if (text && !filterHead && !pvToggle && !icon && !bar && !st?.wr && !turned && !layout?.sh && !isNumber && !merge && (st?.ha ?? 'left') === 'left') {
       for (let cc = c + 1; cc <= Math.min(sheet.col_count - 1, c + 12); cc++) {
         const n = p.getCell(r, cc);
         if (n?.i || merges.covered.has(key(r, cc)) || merges.anchors.has(key(r, cc))) break;
@@ -344,6 +406,8 @@ export function Grid(p: Props) {
       left: cols.start(c) - ox, top: rows.start(r) - oy, width, height,
       ...cellCss(st, isNumber, isCenter, turned, paint),
       ...(spill ? { overflow: 'visible', zIndex: 1 } : null),
+      // El «+»/«−» de una tabla dinámica va antes del texto (después de su sangría).
+      ...(pvToggle ? { paddingLeft: `calc(${20 + (st?.ind ?? 0) * 12}px * var(--rc-zoom))` } : null),
     };
     return (
       <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
@@ -353,10 +417,12 @@ export function Grid(p: Props) {
         {icon && <CfIcon className="rc-cell__icon" set={icon.set} i={icon.i} />}
         {text && cellText(text, layout, {
           className: 'rc-cell__text', zoom,
-          room: { w: width - (icon ? 20 * zoom : st?.ind ? (4 + st.ind * 12) * zoom : 4) - (filterHead ? 22 * zoom : 4) - 1, h: height - 4 },
+          room: { w: width - (icon ? 20 * zoom : st?.ind ? (4 + st.ind * 12) * zoom : 4) - (pvToggle ? 16 * zoom : 0) - (filterHead ? 22 * zoom : 4) - 1, h: height - 4 },
           style: spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined,
         })}
         {head && filterButton(head, c)}
+        {pvMenu && pivotMenu(pvMenu, r, c)}
+        {pvToggle && pivotToggle(pvToggle, r, c, st?.ind ?? 0, full)}
       </div>
     );
   }
@@ -601,6 +667,14 @@ export function Grid(p: Props) {
       p.onFilterMenu?.(f.key, active.c, (head ?? bodyRef.current!).getBoundingClientRect());
       return;
     }
+    const pm = e.altKey && e.key === 'ArrowDown' && !p.pivots?.readOnly ? p.pivots?.at(active.r, active.c) : undefined;
+    if (pm?.kind === 'menu') {
+      // Igual en los campos de una tabla dinámica: Alt+↓ abre su filtro.
+      e.preventDefault();
+      const head = document.getElementById(`cell-${sheet.id}-${key(active.r, active.c)}`);
+      p.pivots?.onMenu(active.r, active.c, (head ?? bodyRef.current!).getBoundingClientRect());
+      return;
+    }
     if (p.onKeyCommand(e)) {
       e.preventDefault();
       return;
@@ -839,6 +913,7 @@ export function Grid(p: Props) {
             {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
             {renderBlock(r0, r1, c0, c1, 0, 0)}
             {circleMarks(r0, r1, c0, c1, 0, 0)}
+            {pivotBoxes(r0, r1, c0, c1, 0, 0)}
             {selectionBox(0, 0)}
             {layer((o) => o.r >= fr && o.c >= fc, 0, 0)}
             {p.pageLines && (() => {
@@ -868,6 +943,7 @@ export function Grid(p: Props) {
                   <div className="rc-grid-frozen rc-grid-frozen--top" style={{ height: frozenH, width: view.w }}>
                     {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
                     {circleMarks(0, fr - 1, c0, c1, scroll.x, 0)}
+                    {pivotBoxes(0, fr - 1, c0, c1, scroll.x, 0)}
                     {selectionBox(scroll.x, 0)}
                     {layer((o) => o.r < fr && o.c >= fc, scroll.x, 0)}
                   </div>
@@ -876,6 +952,7 @@ export function Grid(p: Props) {
                   <div className="rc-grid-frozen rc-grid-frozen--left" style={{ width: frozenW, height: view.h }}>
                     {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
                     {circleMarks(r0, r1, 0, fc - 1, 0, scroll.y)}
+                    {pivotBoxes(r0, r1, 0, fc - 1, 0, scroll.y)}
                     {selectionBox(0, scroll.y)}
                     {layer((o) => o.r >= fr && o.c < fc, 0, scroll.y)}
                   </div>
@@ -884,6 +961,7 @@ export function Grid(p: Props) {
                   <div className="rc-grid-frozen rc-grid-frozen--corner" style={{ width: frozenW, height: frozenH }}>
                     {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
                     {circleMarks(0, fr - 1, 0, fc - 1, 0, 0)}
+                    {pivotBoxes(0, fr - 1, 0, fc - 1, 0, 0)}
                     {selectionBox(0, 0)}
                     {layer((o) => o.r < fr && o.c < fc, 0, 0)}
                   </div>

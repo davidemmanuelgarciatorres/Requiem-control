@@ -575,3 +575,25 @@ def test_items_endpoint_and_dropped_fields(client):
     p = book_meta(client, wb)["sheets"][0]["pivots"][0]
     assert p["cols"] == [] and p["heads"] == ["Región", "Artículo", "Ventas"]
     assert texts(client, wb, s1, (2, 0, 2, 1)) == [["Etiquetas de fila", "Suma de Ventas"]]
+
+
+def test_on_a_new_sheet_in_one_step(client):
+    """«Nueva hoja de cálculo»: la hoja y la tabla dinámica van en el mismo cambio y se deshacen juntas."""
+    client.register("ana@example.com")
+    wb, _, _ = sales(client)
+    res = apply(
+        client,
+        wb,
+        {"type": "sheet_add"},
+        {"type": "pivot_put", "sheet": "new", "pivot": pivot(r=2, rows=["Región"], values=[{"field": "Ventas"}])},
+    )
+    new = res["new_sheet"]
+    meta = book_meta(client, wb)
+    assert len(meta["sheets"]) == 3
+    assert next(s for s in meta["sheets"] if s["id"] == new)["pivots"][0]["range"] == [2, 0, 5, 1]
+    assert texts(client, wb, new, (3, 0, 4, 1)) == [["Norte", "30"], ["Sur", "12"]]
+    undo(client, wb, res)
+    assert len(book_meta(client, wb)["sheets"]) == 2
+    # Sin una hoja agregada antes en el mismo cambio, «new» no vale.
+    bad = apply(client, wb, {"type": "pivot_put", "sheet": "new", "pivot": pivot(rows=["Región"])}, status=422)
+    assert bad["error"]["code"] == "sheet.pivot_invalid"

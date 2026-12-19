@@ -5,6 +5,7 @@ import type { EvalResult } from './model/evaluate';
 import type { FindRequest, FindResult } from './model/find';
 import type { FunctionInfo } from './model/formula';
 import type { FilterValues } from './model/filter';
+import type { PivotItem } from './model/pivots';
 import type { SortRegion } from './model/sort';
 import type { ListChoice, ValidationRule } from './model/validation';
 import type { WatchItem } from './model/watches';
@@ -46,6 +47,14 @@ export const sheetsApi = {
   /** Los datos de un gráfico que todavía no está en la hoja (la vista previa de Insertar gráfico y Seleccionar datos). */
   chartPreview: (id: string, sheet: string, chart: Partial<ChartFields>) =>
     api<{ revision: number; chart: ChartData; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/charts/preview`, { method: 'POST', body: { chart } }),
+  /** Crear tabla dinámica: revisa el origen (sus campos, si son números, fechas o texto, y cuántos registros tiene). */
+  pivotSource: (id: string, source: string) =>
+    api<{ revision: number; source: string; sheet: string; range: [number, number, number, number]; heads: string[]; kinds: string[]; records: number }>(
+      `${base}/${id}/pivots/source`, { method: 'POST', body: { source } }),
+  /** Los elementos de un campo de una tabla dinámica (su botón de filtro), con los que están ocultos. */
+  pivotItems: (id: string, sheet: string, pivot: string, field: string) =>
+    api<{ revision: number; items: PivotItem[]; truncated: boolean }>(
+      `${base}/${id}/sheets/${sheet}/pivots/${encodeURIComponent(pivot)}/items?field=${encodeURIComponent(field)}`),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>

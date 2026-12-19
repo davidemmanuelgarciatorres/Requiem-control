@@ -9,8 +9,9 @@ export const CURRENT_PHASE = 3;
 
 export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'ai', 'format', 'tools', 'extensions', 'help'] as const;
 /** Menús que aparecen solo en contexto, como las pestañas contextuales de Excel: «Diseño de tabla» con la celda activa
- * dentro de una tabla, «Formato de forma» con un objeto de dibujo elegido y «Diseño de gráfico» con un gráfico. */
-export const CONTEXT_MENU_IDS = ['tableDesign', 'shapeFormat', 'chartDesign'] as const;
+ * dentro de una tabla, «Formato de forma» con un objeto de dibujo elegido, «Diseño de gráfico» con un gráfico y
+ * «Analizar» y «Diseño» de tabla dinámica con la celda activa dentro de una tabla dinámica. */
+export const CONTEXT_MENU_IDS = ['tableDesign', 'shapeFormat', 'chartDesign', 'pivotAnalyze', 'pivotDesign'] as const;
 export type ContextMenuId = (typeof CONTEXT_MENU_IDS)[number];
 export type MenuId = (typeof MENU_IDS)[number] | ContextMenuId;
 export type MenuItem = { id: string; phase: number; shortcut?: string } | { sep: true };
@@ -131,6 +132,22 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(4, 'chartElements', 'chartColors'), sep,
     ...at(4, 'saveChartImage'),
   ],
+  // Analizar tabla dinámica (contextual): nombre y opciones, el campo activo, datos (actualizar y origen), acciones y
+  // mostrar; el gráfico dinámico y la segmentación llegan después.
+  pivotAnalyze: [
+    ...at(4, 'pivotRename', 'pivotOptions'), sep,
+    ...at(4, 'pivotFieldSettings', 'pivotExpandField', 'pivotCollapseField'), sep,
+    ...at(4, 'pivotRefresh', 'pivotRefreshAll', 'pivotChangeSource'), sep,
+    ...at(4, 'pivotClear', 'pivotMove', 'pivotDelete'), sep,
+    ...at(4, 'pivotFieldList', 'pivotHeaders', 'pivotChart', 'slicers'),
+  ],
+  // Diseño de tabla dinámica (contextual): subtotales, totales generales, diseño de informe y estilos, como en Excel.
+  pivotDesign: [
+    ...at(4, 'pivotSubtotalsOff', 'pivotSubtotalsBottom', 'pivotSubtotalsTop'), sep,
+    ...at(4, 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols'), sep,
+    ...at(4, 'pivotCompact', 'pivotOutline', 'pivotTabular'), sep,
+    ...at(4, 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone'),
+  ],
 };
 
 /** Opciones de la fase en curso que ya están terminadas y probadas (se habilitan sin esperar a cerrar la fase). */
@@ -145,6 +162,10 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'objectFormat', 'editText', 'altText', 'bringToFront', 'bringForward', 'sendBackward', 'sendToBack', 'rotateRight', 'rotateLeft', 'flipVertical',
   'flipHorizontal', 'duplicateObjects', 'deleteObjects',
   'chart', 'changeChartType', 'selectData', 'switchRowCol', 'chartElements', 'chartColors', 'saveChartImage',
+  'pivotTable', 'summarizePivot', 'pivotRename', 'pivotOptions', 'pivotFieldSettings', 'pivotExpandField', 'pivotCollapseField', 'pivotRefresh',
+  'pivotRefreshAll', 'pivotChangeSource', 'pivotClear', 'pivotMove', 'pivotDelete', 'pivotFieldList', 'pivotHeaders', 'pivotSubtotalsOff',
+  'pivotSubtotalsBottom', 'pivotSubtotalsTop', 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols', 'pivotCompact', 'pivotOutline',
+  'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

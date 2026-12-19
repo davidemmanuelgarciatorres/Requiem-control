@@ -66,8 +66,9 @@
 /* Menú contextual (como la pestaña «Diseño de tabla» de Excel): solo aparece en contexto y se distingue con el acento. */
 .rc-sheet-menu > button.is-contextual { color: var(--rc-accent); font-weight: 600; }
 
+/* Por encima de los paneles laterales (75: buscar, inspección, campos de tabla dinámica) y debajo de los diálogos (80). */
 .rc-sheet-menu__list, .rc-sheet-pop__panel {
-  z-index: 60;
+  z-index: 78;
   min-width: 220px; max-width: min(340px, calc(100vw - 16px));
   overflow-y: auto; overscroll-behavior: contain;
   padding: 6px; border-radius: var(--rc-radius-md);
@@ -456,6 +457,34 @@
 .rc-sheet-watch__go { padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--rc-accent); font: inherit; font-weight: 600; cursor: pointer; }
 .rc-sheet-watch__go:hover, .rc-sheet-watch__go:focus-visible { background: var(--rc-glass-bg-hover); text-decoration: underline; }
 
+/* --- Tablas dinámicas: la lista de campos (panel que no bloquea la hoja) y sus cuadros ---------- */
+.rc-sheet-pivot { width: min(400px, calc(100vw - 32px)); gap: var(--rc-space-2); }
+.rc-sheet-pivot__fields { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.rc-sheet-pivot__list { display: grid; gap: 1px; max-height: 168px; overflow: auto; margin: 0; padding: 4px 6px; list-style: none; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }
+.rc-sheet-pivot__list .rc-sheet-check { margin: 0; padding: 3px 0; align-items: center; }
+.rc-sheet-pivot__list li[draggable="true"] { cursor: grab; }
+.rc-sheet-pivot__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-sheet-pivot__kind { margin-left: auto; padding-left: 8px; font-size: var(--rc-fs-xs); color: var(--rc-text-muted); }
+.rc-sheet-pivot__hint { margin: 4px 0 0; }
+.rc-sheet-pivot__areas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rc-sheet-pivot__area { display: grid; align-content: start; gap: 4px; min-width: 0; min-height: 84px; padding: 6px 8px; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }
+.rc-sheet-pivot__area.is-target { border-style: dashed; border-color: var(--rc-glass-border-strong); }
+.rc-sheet-pivot__area-title { margin: 0; font-size: var(--rc-fs-sm); font-weight: 600; color: var(--rc-text-secondary); }
+.rc-sheet-pivot__empty { margin: 0; font-size: var(--rc-fs-xs); color: var(--rc-text-muted); }
+.rc-sheet-pivot__slots { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.rc-sheet-pivot__slot { display: grid; gap: 2px; padding: 4px 6px; border-radius: 8px; background: var(--rc-glass-bg-hover); font-size: var(--rc-fs-sm); }
+.rc-sheet-pivot__slot[draggable="true"] { cursor: grab; }
+.rc-sheet-pivot__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.rc-sheet-pivot__tools .rc-sheet-tool { width: 26px; height: 26px; }
+.rc-sheet-pivot__move { height: 26px; max-width: 64px; padding: 0 4px; border: 1px solid var(--rc-glass-border); border-radius: 6px; background: var(--rc-bg-elevated); color: var(--rc-text); font: inherit; font-size: var(--rc-fs-xs); }
+.rc-sheet-pivot__parts { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-left: 24px; }
+.rc-sheet-pivot__range { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-left: 24px; }
+.rc-sheet-pivot__range .rc-field__hint { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 420px) {
+  .rc-sheet-pivot__areas { grid-template-columns: minmax(0, 1fr); }
+  .rc-sheet-pivot__range { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* --- Ordenar ------------------------------------------------------------------------- */
 .rc-sheet-sort__levels { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--rc-space-3); }
 .rc-sheet-sort__level { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: end; padding: 10px 12px 12px; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }
@@ -488,6 +517,21 @@
 .rc-cell__filter:focus-visible { outline: 2px solid var(--rc-focus-ring); outline-offset: 1px; }
 .rc-cell__filter.is-active { color: var(--rc-accent); border-color: var(--rc-accent); }
 .rc-cell__filter.is-static { cursor: default; }
+/* Tablas dinámicas: el «+»/«−» de cada elemento (antes del texto) y el recuadro de una tabla dinámica sin campos. */
+.rc-cell__toggle {
+  position: absolute; top: 50%; z-index: 4; display: inline-grid; place-items: center; box-sizing: border-box; transform: translateY(-50%);
+  width: max(13px, calc(14px * var(--rc-zoom))); height: max(13px, calc(14px * var(--rc-zoom))); padding: 0;
+  border: 1px solid var(--rc-glass-border-strong); border-radius: 3px; background: var(--rc-bg-elevated); color: var(--rc-text-secondary); cursor: pointer;
+}
+.rc-cell__toggle:hover { background: var(--rc-glass-bg-hover); color: var(--rc-text); }
+.rc-cell__toggle:focus-visible { outline: 2px solid var(--rc-focus-ring); outline-offset: 1px; }
+.rc-cell__toggle.is-static { cursor: default; }
+.rc-grid-pivotbox {
+  position: absolute; z-index: 2; box-sizing: border-box; display: grid; place-items: center; padding: 12px; pointer-events: none;
+  border: 1px dashed var(--rc-glass-border-strong); background: color-mix(in srgb, var(--rc-glass-bg-hover) 60%, transparent);
+  color: var(--rc-text-secondary); font-size: var(--rc-fs-sm); text-align: center; line-height: 1.4;
+}
+.rc-grid-pivotbox > span { max-width: 22ch; }
 .rc-head--row.is-filtered { color: var(--rc-info); font-weight: 600; }
 .rc-sheet-modal__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: var(--rc-space-4); }
 .rc-sheet-modal--anchored { background: rgba(0, 0, 0, 0.18); }

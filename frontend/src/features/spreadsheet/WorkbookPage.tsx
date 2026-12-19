@@ -76,6 +76,7 @@ import {
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
 import { useCondMarks } from './useCondMarks';
+import { usePivots } from './usePivots';
 import { blockCount, useWorkbook } from './useWorkbook';
 
 type DialogState =
@@ -1442,6 +1443,13 @@ function WorkbookPage({ id }: { id: string }) {
     if (table) notify(interpolate(tt.created, { name: table.name, ref: rectLabel(tableRect(table), rows, cols) }));
   };
 
+  // ---- tablas dinámicas (Insertar → Tabla dinámica y las pestañas Analizar y Diseño de tabla dinámica)
+
+  const pivots = usePivots({
+    workbookId: id, wb: wb ?? null, sheets, sheet, target, rect, readOnly, activeTable, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
+    goTo: goToRange,
+  });
+
   const ctx: CommandContext | null = sheet && wb ? {
     sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
@@ -1497,6 +1505,7 @@ function WorkbookPage({ id }: { id: string }) {
     calc,
     objects: objectCommand,
     charts: chartCommand,
+    pivots: pivots.command,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
     t: {
@@ -1758,11 +1767,11 @@ function WorkbookPage({ id }: { id: string }) {
       <MenuBar handlers={handlers} readOnly={readOnly}
         contextual={[
           ...(activeTable ? (['tableDesign'] as const) : []), ...(drawings.chosen.length ? (['shapeFormat'] as const) : []),
-          ...(drawings.chosen.some((o) => o.kind === 'chart') ? (['chartDesign'] as const) : []),
+          ...(drawings.chosen.some((o) => o.kind === 'chart') ? (['chartDesign'] as const) : []), ...pivots.contextual,
         ]}
         checked={{
           ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching,
-          selectObjects: drawings.ctl.mode?.kind === 'select', selectionPane: drawings.panel?.kind === 'selection',
+          selectObjects: drawings.ctl.mode?.kind === 'select', selectionPane: drawings.panel?.kind === 'selection', ...pivots.checked,
         }} />
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
@@ -1840,7 +1849,7 @@ function WorkbookPage({ id }: { id: string }) {
             if (lk) followLink(lk);
             return !!lk;
           }}
-          drawings={drawings.ctl} />
+          drawings={drawings.ctl} pivots={pivots.grid} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
@@ -1955,6 +1964,7 @@ function WorkbookPage({ id }: { id: string }) {
           focusGrid();
         }} />
       )}
+      {pivots.ui}
       {watching && (
         <WatchPanel workbookId={id} revision={wb.revision} sheets={sheets} sheetId={sheet.id} rect={rect} settings={wb.settings} readOnly={readOnly}
           send={(ops) => wbs.sendChecked(ops)} onGo={revealCell} notify={notify} describeError={errorText}
