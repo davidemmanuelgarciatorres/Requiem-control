@@ -49,6 +49,9 @@ class SheetData:
     # Ventana Inspección (XLSX `cellWatches`): las celdas que se vigilan, `[[fila, columna], …]`.
     watches: list[list[int]] = field(default_factory=list)
     objects: list[dict[str, Any]] = field(default_factory=list)  # objetos de dibujo (las imágenes ya guardadas)
+    # Tablas dinámicas (app.sheets.pivots, sin identificador ni resultado): las calcula el servicio al importar
+    # (`Applier.adopt_pivots`) con las celdas del libro ya escritas.
+    pivots: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

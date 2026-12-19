@@ -478,7 +478,7 @@ class _Reader:
                         self._content_validation(item)
                 el.clear()
             elif tag == q("table:data-pilot-tables"):
-                self.report.warn("pivots", n=len(list(el)))
+                self.report.warn("pivots_ods", n=len(list(el)))  # sus valores quedan como celdas normales
                 el.clear()
             elif tag == q("table:database-ranges"):
                 odf_filter.read_ranges(el, self.sheets, self.report)

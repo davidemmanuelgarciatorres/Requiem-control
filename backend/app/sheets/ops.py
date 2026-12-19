@@ -3678,6 +3678,28 @@ class Applier:
             self._mark_table_changes()
         return skipped
 
+    def adopt_pivots(self, sheet: WorkbookSheet, items: list[dict[str, Any]], report: Any) -> None:
+        """Tablas dinámicas leídas de un archivo (`files.model.SheetData.pivots`), con las celdas del libro ya escritas
+        y calculadas: cada una se vuelve a calcular con los datos de su origen, en el lugar donde estaba (sus celdas
+        traen los valores del archivo y se reemplazan). La que no se puede reproducir igual (un campo que no está en el
+        origen, un agrupamiento que no va con los datos, un origen que ya no existe, una que se encima con una tabla o
+        con celdas combinadas) se informa y queda con los valores del archivo, como celdas normales."""
+        spanish = str(self.settings.get("locale") or "es").lower().startswith("es")
+        for raw in items:
+            name = str(raw.get("name") or "")
+            existing = pv.load(sheet.pivots)
+            taken = {x["name"].casefold() for x in existing}
+            try:
+                if len(existing) >= pv.MAX_PIVOTS:
+                    raise _limit("sheet.pivot_limit", f"Cada hoja puede tener hasta {pv.MAX_PIVOTS} tablas dinámicas.")
+                final = name if name and name.casefold() not in taken else pv.next_name(taken, spanish)
+                p = pv.validate({**raw, "id": tbl.new_id(), "name": final})
+                self._render_pivot(sheet, p, True, True, None)
+            except (ApiError, ValueError):
+                report.warn("pivots", sheet.name, item=name[:40] or None)
+                continue
+            sheet.pivots = pv.dump([*existing, p])
+
     def _table_place(self, sheet: WorkbookSheet, rect: Rect, exclude: str | None = None) -> None:
         """Una tabla no se encima con otra, con celdas combinadas ni con el filtro de la hoja."""
         if any(t.id != exclude and t.rect.intersects(rect) for t in tbl.load(sheet.tables)):

@@ -41,11 +41,12 @@ from app.sheets.files import (
     ods_write,
     validations,
     xls_read,
+    xlsx_pivots,
     xlsx_read,
     xlsx_write,
     xml2003,
 )
-from app.sheets.files.formulas import convert_decimal
+from app.sheets.files.formulas import convert_decimal, excel_sheet_names
 from app.sheets.files.model import MAX_LIST, BookData, SheetData
 from app.sheets.files.table import SheetTable
 from app.sheets.files.xlsx_read import input_for
@@ -149,6 +150,7 @@ def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
         validations.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
         condformats.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
         s.objects = ch.rewrite(s.objects, lambda f: rw.rewrite(f, ".", fn)) or s.objects
+        s.pivots = [{**p, "source": rw.rewrite(p["source"], ".", fn)} if "!" in p["source"] else p for p in s.pivots]
 
 
 def _place_tables(book: BookData, taken: set[str]) -> None:
@@ -181,6 +183,9 @@ def _place_tables(book: BookData, taken: set[str]) -> None:
                 s.cells[key] = (new, value, style)
     for n in book.names:
         n.formula = rename(n.formula)
+    renames = {"=" + old.casefold(): "=" + new for old, new in follow}
+    for s in book.sheets:  # el origen de una tabla dinámica que es una tabla renombrada
+        s.pivots = [{**p, "source": renames.get(str(p["source"]).casefold(), p["source"])} for p in s.pivots]
 
 
 def _cells_without_tables(source: SheetData, decimal: str) -> None:
@@ -334,6 +339,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
         applier.adopt_tables(row, s.tables, book.report)
     applier.recalc.everything = True
     applier.recalculate()
+    _adopt_pivots(applier, list(zip(rows, book.sheets, strict=True)), book)
     for row, s in zip(rows, book.sheets, strict=True):  # con las celdas ya calculadas
         autofilter.place(db, row, s, wb.settings, book.report, [r.id for r in rows])
     applier.check_limits()
@@ -448,6 +454,8 @@ def import_into(
             book.report.warn("tables_here", n=len(source.tables))  # ni las tablas: sus referencias, como celdas
         if source.objects:
             book.report.warn("objects_here", n=len(source.objects))  # ni las imágenes y formas
+        if source.pivots:
+            book.report.warn("pivots_here", n=len(source.pivots))  # ni las tablas dinámicas: sus valores
         _cells_without_tables(source, decimal)
         states: list[CellState] = []
         for (r, c), (raw, _value, style) in sorted(source.cells.items()):
@@ -465,6 +473,7 @@ def import_into(
         applier.apply(RestoreCells(type="restore_cells", sheet=target.id, cells=states))
         check["unverified"] = sum(len(s.cached) for s in book.sheets[:1])
     applier.recalculate()
+    _adopt_pivots(applier, placed, book)
     for sheet_row, data in placed:  # con las celdas ya calculadas
         autofilter.place(db, sheet_row, data, settings, book.report, [r.id for r, _ in placed])
     applier.check_limits()
@@ -504,6 +513,17 @@ def import_into(
             **check,
         },
     }
+
+
+def _adopt_pivots(applier: Applier, placed: list[tuple[WorkbookSheet, SheetData]], book: BookData) -> None:
+    """Las tablas dinámicas del archivo, calculadas con las celdas del libro ya escritas y calculadas (su origen puede
+    estar en otra hoja). Después se recalcula lo que lee sus celdas."""
+    if not any(data.pivots for _, data in placed):
+        return
+    for row, data in placed:
+        if data.pivots:
+            applier.adopt_pivots(row, data.pivots, book.report)
+    applier.recalculate()
 
 
 def _retarget(book: BookData, settings: dict[str, Any]) -> None:
@@ -625,7 +645,9 @@ def export(
             pictures = imgs.data_of(db, wb, used)
             if fmt == "xlsx":
                 charts = {str(s.id): chart_data.sheet_charts(db, sheets, s, settings)["charts"] for s in sheets}
-                data = xlsx_write.build_xlsx(wb.name, settings, rows, names, pictures, charts)
+                titles = excel_sheet_names([s.name for s in sheets])
+                pivots = xlsx_pivots.entries(db, sheets, settings, titles)
+                data = xlsx_write.build_xlsx(wb.name, settings, rows, names, pictures, charts, pivots)
             else:
                 data = ods_write.build_ods(wb.name, settings, rows, names, pictures)
         else:

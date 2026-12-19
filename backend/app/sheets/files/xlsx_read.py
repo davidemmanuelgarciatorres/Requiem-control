@@ -3,8 +3,8 @@
 openpyxl lee el archivo sin ejecutar macros ni seguir vínculos externos. Antes se valida el paquete por su contenido
 (OOXML real, sin cifrar, sin compresión desproporcionada). Se conservan valores, fórmulas, formatos, combinadas,
 anchos y altos, filas y columnas ocultas, inmovilizado, color de pestaña, hojas ocultas, el filtro (`autofilter.py`),
-la validación de datos (`validations.py`), el formato condicional (`condformats.py`) y las tablas (`xlsx_tables.py`);
-lo demás se cuenta en el informe para que la persona sepa qué no se importó.
+la validación de datos (`validations.py`), el formato condicional (`condformats.py`), las tablas (`xlsx_tables.py`) y
+las tablas dinámicas (`xlsx_pivots.py`); lo demás se cuenta en el informe para que la persona sepa qué no se importó.
 """
 
 import io
@@ -42,6 +42,7 @@ from app.sheets.files import (
     validations,
     xlsx_cell_styles,
     xlsx_drawings,
+    xlsx_pivots,
     xlsx_tables,
 )
 from app.sheets.files.formulas import from_excel
@@ -134,7 +135,8 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     if macros:
         report.warn("macros")
     try:
-        wb = load_workbook(io.BytesIO(content), data_only=False, keep_links=False, keep_vba=False)
+        package = xlsx_pivots.without_pivots(content)  # las tablas dinámicas se leen en xlsx_pivots
+        wb = load_workbook(io.BytesIO(package), data_only=False, keep_links=False, keep_vba=False)
     except Exception as e:  # openpyxl lanza distintos errores según el daño del archivo
         raise ApiError(422, "import.corrupt", "No se pudo leer el libro de Excel.") from e
     if not wb.worksheets:
@@ -150,6 +152,7 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     cell_watches.read_xlsx(content, sheets, report)
     images: dict[str, bytes] = {}
     xlsx_drawings.read_xlsx(content, sheets, report, images)
+    xlsx_pivots.read_xlsx(content, sheets, report)
     _attach_cached(content, sheets, reader.from_cache)
     return BookData(sheets, report, names=reader.names(), images=images)
 
@@ -365,7 +368,6 @@ class _Reader:
 
     def sheet_warnings(self, ws: Worksheet, comments: int, unsafe_links: int) -> None:
         name, warn = ws.title, self.report.warn
-        warn("pivots", name, len(getattr(ws, "_pivots", [])))
         warn("comments", name, comments)
         warn("hyperlinks", name, unsafe_links)
         warn("protection", name, int(bool(ws.protection and ws.protection.sheet)))

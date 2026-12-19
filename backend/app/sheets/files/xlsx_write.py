@@ -31,7 +31,7 @@ from app.sheets import cell_styles, filtering, page
 from app.sheets import outline as ol
 from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_drawings, xlsx_tables
+from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_drawings, xlsx_pivots, xlsx_tables
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 from app.sheets.styles import excel_rotation
 from app.sheets.theme import OFFICE_THEME
@@ -136,9 +136,11 @@ def build_xlsx(
     defined: list[dict[str, Any]] | None = None,
     images: dict[str, bytes] | None = None,
     charts: dict[str, dict[str, Any]] | None = None,
+    pivots: dict[str, list[xlsx_pivots.Entry]] | None = None,
 ) -> bytes:
     """`images`: los bytes de las imágenes que usan los objetos de dibujo (identificador → archivo); `charts`: los
-    datos calculados de los gráficos de cada hoja (id de la hoja → id del gráfico → datos, ver `chart_data`)."""
+    datos calculados de los gráficos de cada hoja (id de la hoja → id del gráfico → datos, ver `chart_data`);
+    `pivots`: las tablas dinámicas de cada hoja con su origen leído (`xlsx_pivots.entries`)."""
     book = XWorkbook()
     book.remove(book.worksheets[0])
     book.loaded_theme = OFFICE_THEME_XML
@@ -147,6 +149,7 @@ def build_xlsx(
     chart_title = "Chart Title" if str(settings.get("locale", "")).startswith("en") else "Título del gráfico"
     styles: dict[str, dict[str, Any]] = {}
     refs = xlsx_tables.FileRefs(rows.sheet for rows in sheets)
+    next_cache = [1]  # el número de la siguiente caché de tabla dinámica del libro
     titles = {str(rows.sheet.id): names[rows.sheet.name] for rows in sheets}  # (criterios de un filtro avanzado)
     for rows in sheets:
         s = rows.sheet
@@ -200,6 +203,8 @@ def build_xlsx(
         xlsx_drawings.write_xlsx(
             ws, s, images or {}, (charts or {}).get(str(s.id)), _chart_ref(decimal, names), chart_title
         )
+        if (pivots or {}).get(str(s.id)):
+            xlsx_pivots.write_xlsx(ws, book, (pivots or {})[str(s.id)], settings, next_cache)
     _defined_names(book, sheets, names, decimal, defined or [], refs)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")
