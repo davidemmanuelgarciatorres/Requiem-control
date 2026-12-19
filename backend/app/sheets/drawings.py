@@ -1,4 +1,4 @@
-"""Objetos de dibujo de una hoja: imágenes, formas, cuadros de texto e íconos (y, en otras partes, gráficos).
+"""Objetos de dibujo de una hoja: imágenes, formas, cuadros de texto, íconos y gráficos (`charts.py`).
 
 Cada hoja guarda sus objetos en `workbook_sheets.objects`, de abajo hacia arriba (el último se ve encima de los
 demás), como el orden Z de Excel. Un objeto se ancla a una celda: fila `r`, columna `c` y el desplazamiento `x`, `y`
@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
+from app.sheets.charts import ChartFields, normalize
 from app.sheets.refs import MAX_COLS, MAX_ROWS
 
 MAX_OBJECTS = 500  # por hoja
@@ -104,7 +105,13 @@ class IconObj(_Base):
     image: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
 
 
-Drawing = Annotated[ImageObj | ShapeObj | IconObj, Field(discriminator="kind")]
+class ChartObj(_Base, ChartFields):
+    """Un gráfico (Insertar → Gráfico; el modelo está en `charts.py`)."""
+
+    kind: Literal["chart"]
+
+
+Drawing = Annotated[ImageObj | ShapeObj | IconObj | ChartObj, Field(discriminator="kind")]
 _ONE: TypeAdapter[Any] = TypeAdapter(Drawing)
 
 
@@ -114,6 +121,8 @@ def validate(raw: Any) -> dict[str, Any]:
     if out["kind"] == "shape" and out["shape"] in LINES:
         out["fill"] = None
         out["text"] = ""
+    if out["kind"] == "chart":
+        out = normalize(out)
     return out
 
 

@@ -311,6 +311,17 @@ def watches(
     return service.watch_values(db, service.get(db, ctx.require_org().id, workbook_id))
 
 
+@router.get("/{workbook_id}/sheets/{sheet_id}/charts")
+def charts(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Los datos de los gráficos de la hoja, leídos de sus celdas (el navegador solo los dibuja)."""
+    return service.chart_values(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
+
+
 @router.get("/{workbook_id}/sheets/{sheet_id}/evaluate")
 def evaluate(
     workbook_id: UUID,

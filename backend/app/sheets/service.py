@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
-from app.sheets import condformat, ranged, validation
+from app.sheets import chart_data, condformat, ranged, validation
 from app.sheets import images as imgs
 from app.sheets import watches as wt
 from app.sheets.calc import steps, xl
@@ -596,6 +596,13 @@ def evaluate_steps(db: Session, wb: Workbook, sheet_id: uuid.UUID, r: int, c: in
         "random": result.random,
         "invalid": result.invalid,
     }
+
+
+def chart_values(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> dict[str, Any]:
+    """Los datos de los gráficos de la hoja (series, categorías y lo calculado), leídos de las celdas ahora."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
+    return {"revision": wb.revision, **chart_data.sheet_charts(db, live_sheets(db, wb.id), sheet, settings)}
 
 
 def watch_values(db: Session, wb: Workbook) -> dict[str, Any]:

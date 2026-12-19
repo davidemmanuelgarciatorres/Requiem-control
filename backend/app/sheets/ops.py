@@ -35,6 +35,7 @@ from app.sheets import (
     validation,
     values,
 )
+from app.sheets import charts as ch
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import outline as ol
@@ -1649,6 +1650,10 @@ class Applier:
             self._rewrite_names(
                 lambda home: rw.move(home, src_sheet.name, src, dst_sheet.name, dst.r0 - src.r0, dst.c0 - src.c0)
             )
+            # los gráficos que leían el bloque lo siguen (Excel también)
+            inverse += self._rewrite_charts(
+                lambda home: rw.move(home.name, src_sheet.name, src, dst_sheet.name, dst.r0 - src.r0, dst.c0 - src.c0)
+            )
             moved = [x for x in source.values() if dst_sheet.id != src_sheet.id or not dst.contains(x.row, x.col)]
             self._budget(len(moved))
             if moved:
@@ -1906,6 +1911,7 @@ class Applier:
         self._refilter_tables(sheet, refilter)  # se eliminó una columna filtrada: sus filas ocultas vuelven a verse
         readers = self._rewrite_validations(lambda home: make(home.name, sheet.name), sheet.id)
         readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name), sheet.id)
+        readers += self._rewrite_charts(lambda home: make(home.name, sheet.name), sheet.id)
         if band is None:
             frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
             for at, count in norm:
@@ -2503,6 +2509,7 @@ class Applier:
         self._rewrite_names(lambda home: rw.drop_sheet(home, sheet.name), drop_scope=sheet.id)
         rules = self._rewrite_validations(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
         rules += self._rewrite_cond_formats(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
+        rules += self._rewrite_charts(lambda home: rw.drop_sheet(home.name, sheet.name))
         return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost), *rules]
 
     def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
@@ -2529,6 +2536,7 @@ class Applier:
         self._rewrite_names(lambda home: rw.rename_sheet(old, name))
         rules = self._rewrite_validations(lambda home: rw.rename_sheet(old, name))
         rules += self._rewrite_cond_formats(lambda home: rw.rename_sheet(old, name))
+        rules += self._rewrite_charts(lambda home: rw.rename_sheet(old, name))
         return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}, *rules]
 
     def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
@@ -2589,6 +2597,8 @@ class Applier:
         self.refetch.add(copy.id)
         self.recalc.reindex.add(copy.id)
         self._copy_sheet_names(source, copy)
+        if any(o["kind"] == "chart" for o in dw.load(copy.objects)):  # sus gráficos muestran los datos de la copia
+            copy.objects = dw.dump(ch.retarget(dw.load(copy.objects), source.name, copy.name))
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
 
     def import_sheet(
@@ -3937,6 +3947,27 @@ class Applier:
             if sheet.id != skip and sheet.cond_formats:
                 rules = ranged.rewrite(condformat.load(sheet.cond_formats), adjust(sheet), decimal)
                 inverse += self._save_cond_formats(sheet, rules)
+        return inverse
+
+    # ---- gráficos
+
+    def _rewrite_charts(
+        self, adjust: Callable[[WorkbookSheet], rw.Adjust], own: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
+        """Ajusta los rangos de los gráficos de todas las hojas como las fórmulas (filas insertadas, hojas renombradas
+        o eliminadas, bloques movidos). Devuelve cómo deshacerlo; la hoja `own` ya guardó cómo estaba."""
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            objs = dw.load(sheet.objects)
+            if not any(o["kind"] == "chart" for o in objs):
+                continue
+            new = ch.rewrite(objs, lambda f, fn=adjust(sheet): rw.rewrite(f, ".", fn))  # type: ignore[misc]
+            if new is None:
+                continue
+            sheet.objects = dw.dump(new)
+            if sheet.id != own:
+                before = [o for o, n in zip(objs, new, strict=True) if o != n]
+                inverse.append({"type": "objects_put", "sheet": str(sheet.id), "objects": before})
         return inverse
 
     def _cf_cells(self, ranges: list[list[int]]) -> list[Rect]:
