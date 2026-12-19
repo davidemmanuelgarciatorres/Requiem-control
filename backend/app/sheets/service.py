@@ -14,6 +14,9 @@ from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets import chart_data, condformat, ranged, validation
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
+from app.sheets import pivot_engine as pve
+from app.sheets import pivot_source as pvs
+from app.sheets import pivots as pv
 from app.sheets import watches as wt
 from app.sheets.calc import steps, xl
 from app.sheets.calc import structured as st
@@ -615,6 +618,46 @@ def chart_preview(db: Session, wb: Workbook, sheet_id: uuid.UUID, raw: dict[str,
         raise ApiError(422, "sheet.chart_invalid", "El gráfico no es válido.", {"detail": str(e)[:500]}) from e
     settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
     return {"revision": wb.revision, **chart_data.preview(db, live_sheets(db, wb.id), chart, settings)}
+
+
+def _pivot_error(e: pv.PivotError) -> ApiError:
+    return ApiError(422, e.code, str(e), e.extra or None)
+
+
+def pivot_source_info(db: Session, wb: Workbook, source: str) -> dict[str, Any]:
+    """Los campos de un origen (sus títulos y si son números, fechas o texto) y cuántos registros tiene: lo que
+    revisa «Crear tabla dinámica» antes de crearla. Solo lee."""
+    try:
+        clean = pv.Pivot.model_validate({"id": "x", "name": "x", "source": source, "r": 0, "c": 0}).source
+        origin, src = pvs.read(db, live_sheets(db, wb.id), {**DEFAULT_SETTINGS, **(wb.settings or {})}, clean)
+    except pv.PivotError as e:
+        raise _pivot_error(e) from e
+    except ValueError as e:
+        raise ApiError(422, "sheet.pivot_source", "El origen debe ser un rango con su hoja o una tabla.") from e
+    return {
+        "revision": wb.revision,
+        "source": clean,
+        "sheet": str(origin.sheet.id),
+        "range": origin.rect.to_list(),
+        "heads": src.heads,
+        "kinds": src.kinds,
+        "records": len(src.records),
+    }
+
+
+def pivot_items(db: Session, wb: Workbook, sheet_id: uuid.UUID, pivot_id: str, level: str) -> dict[str, Any]:
+    """Los elementos de un campo de una tabla dinámica (para su filtro), con los que están ocultos. Solo lee."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    p = next((x for x in pv.load(sheet.pivots) if x["id"] == pivot_id), None)
+    if p is None:
+        raise ApiError(404, "sheet.pivot_missing", "La tabla dinámica ya no está en la hoja.")
+    settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
+    try:
+        _, src = pvs.read(db, live_sheets(db, wb.id), settings, p["source"])
+        found = pve.items(src, p, level, settings)
+    except pv.PivotError as e:
+        raise _pivot_error(e) from e
+    return {"revision": wb.revision, "items": found, "truncated": len(found) >= pve.MAX_ITEMS}
 
 
 def watch_values(db: Session, wb: Workbook) -> dict[str, Any]:

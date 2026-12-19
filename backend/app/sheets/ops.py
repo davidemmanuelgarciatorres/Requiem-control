@@ -39,6 +39,9 @@ from app.sheets import charts as ch
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import outline as ol
+from app.sheets import pivot_engine as pve
+from app.sheets import pivot_source as pvs
+from app.sheets import pivots as pv
 from app.sheets import subtotals as sbt
 from app.sheets import tables as tbl
 from app.sheets import watches as wt
@@ -301,6 +304,7 @@ class SheetMeta(BaseModel):
     outline: dict[str, Any] | None = None  # (ni el esquema)
     watches: list[list[int]] | None = Field(default=None, max_length=wt.MAX_WATCHES)  # (ni las inspecciones)
     objects: list[dict[str, Any]] | None = Field(default=None, max_length=dw.MAX_OBJECTS)  # (ni los objetos)
+    pivots: list[dict[str, Any]] | None = Field(default=None, max_length=pv.MAX_PIVOTS)  # (ni las tablas dinámicas)
 
 
 class OutlineRange(_SheetOp):
@@ -393,6 +397,41 @@ class WatchesSet(_SheetOp):
 
     type: Literal["watches"]
     cells: list[list[int]] = Field(max_length=wt.MAX_WATCHES)
+
+
+class PivotPut(_SheetOp):
+    """Insertar → Tabla dinámica, y cada cambio de sus campos, su diseño o su lugar (también «Mover tabla dinámica»):
+    la tabla dinámica (nueva, o la que tiene ese identificador) se calcula con los datos de su origen y se escribe en
+    la hoja. Si en el destino hay datos, se pide confirmación primero (`overwrite`), como Excel."""
+
+    type: Literal["pivot_put"]
+    pivot: dict[str, Any]
+    overwrite: bool = False
+
+
+class PivotRefresh(BaseModel):
+    """Actualizar: las tablas dinámicas de una hoja (todas o las de `ids`) o, sin hoja, todas las del libro
+    («Actualizar todo»). Se vuelven a calcular con lo que tiene ahora su origen."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["pivot_refresh"]
+    sheet: uuid.UUID | None = None
+    ids: list[str] | None = Field(default=None, min_length=1, max_length=pv.MAX_PIVOTS)
+    overwrite: bool = False
+
+
+class PivotDelete(_SheetOp):
+    """Eliminar tabla dinámica: se borran sus celdas (también su formato) y deja de existir."""
+
+    type: Literal["pivot_delete"]
+    ids: list[str] = Field(min_length=1, max_length=pv.MAX_PIVOTS)
+
+
+class PivotsRestore(_SheetOp):
+    """Inversa: las tablas dinámicas de la hoja como estaban (sus celdas se devuelven aparte)."""
+
+    type: Literal["pivots_restore"]
+    pivots: list[dict[str, Any]] = Field(max_length=pv.MAX_PIVOTS)
 
 
 class SheetMetaSet(_SheetOp):
@@ -834,6 +873,10 @@ Op = Annotated[
     | SubtotalsOp
     | SubtotalsRemove
     | WatchesSet
+    | PivotPut
+    | PivotRefresh
+    | PivotDelete
+    | PivotsRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -1061,6 +1104,7 @@ class Applier:
         self.checks: dict[tuple[uuid.UUID, int, int], str] = {}  # celdas escritas que pasan por la validación
         self.recalc = Recalc(self)
         self._tables_at_start = self._table_shapes()
+        self._pivot_free = False  # escribir en las celdas de una tabla dinámica (al calcularla o al deshacer)
 
     # ---- acceso
 
@@ -1115,6 +1159,8 @@ class Applier:
 
     def _write(self, sheet: WorkbookSheet, states: list[dict[str, Any]], values_changed: bool = True) -> None:
         """Escribe celdas. `values_changed=False` = solo formato (no hace falta recalcular nada)."""
+        if values_changed and sheet.pivots and not self._pivot_free:
+            self._guard_pivots(sheet, states)
         if values_changed:
             self.recalc.inputs_changed.update((sheet.id, s["r"], s["c"]) for s in states)
         keep = [s for s in states if s["input"] is not None or s["style"]]
@@ -1187,6 +1233,7 @@ class Applier:
             "outline": ol.dump(ol.load(sheet.outline)),
             "watches": wt.dump(wt.load(sheet.watches)),
             "objects": dw.dump(dw.load(sheet.objects)),
+            "pivots": pv.dump(pv.load(sheet.pivots)),
         }
 
     def _meta_inverse(self, sheet: WorkbookSheet) -> dict[str, Any]:
@@ -1204,7 +1251,11 @@ class Applier:
     def apply(self, op: Any) -> None:
         handler = getattr(self, f"_op_{op.type}", None) or getattr(self, f"_op_{op.type.split('_')[0]}_dims")
         before = [dict(x) for x in self.wb.names or []]
-        inverse = handler(op)
+        self._pivot_free = op.type == "restore_cells"
+        try:
+            inverse = handler(op)
+        finally:
+            self._pivot_free = False
         if op.type not in ("name_put", "name_delete", "names_restore") and (self.wb.names or []) != before:
             # La operación reescribió nombres (filas, columnas u hojas que cambian): deshacer los devuelve igual.
             inverse = [*inverse, {"type": "names_restore", "names": before}]
@@ -1437,6 +1488,8 @@ class Applier:
         checks = self._clear_validations(sheet, Rect.from_list(op.range), op.visible) if op.what == "all" else []
         if op.what in ("all", "formats"):  # como Excel: borrar formatos también quita el formato condicional
             checks = [*self._clear_cond_formats(sheet, Rect.from_list(op.range), op.visible), *checks]
+        if op.what in ("all", "contents") and sheet.pivots:
+            checks = [*checks, *self._drop_pivots_in(sheet, rect)]
         existing = self._cells_in(sheet, rect)
         if op.visible and existing:
             skip = filtering.filtered(sheet)
@@ -1654,6 +1707,9 @@ class Applier:
             inverse += self._rewrite_charts(
                 lambda home: rw.move(home.name, src_sheet.name, src, dst_sheet.name, dst.r0 - src.r0, dst.c0 - src.c0)
             )
+            inverse += self._rewrite_pivots(
+                lambda home: rw.move(home.name, src_sheet.name, src, dst_sheet.name, dst.r0 - src.r0, dst.c0 - src.c0)
+            )
             moved = [x for x in source.values() if dst_sheet.id != src_sheet.id or not dst.contains(x.row, x.col)]
             self._budget(len(moved))
             if moved:
@@ -1831,7 +1887,15 @@ class Applier:
         word = tbl.words(self.settings)[1]
         fresh: list[tuple[tbl.Table, list[int]]] = []
         refilter: list[str] = []
+        pivots = pv.load(sheet.pivots)
         for at, count in norm:
+            if (split := pv.cut(pivots, axis, at, count, insert, band)) is not None:
+                raise _limit(
+                    "sheet.pivot_split",
+                    "No se puede cambiar solo una parte de una tabla dinámica. Muévela o inclúyela completa.",
+                    name=split["name"][:60],
+                )
+            pivots = pv.shift(pivots, axis, at, count, insert, band)
             merges = self._shifted_merges(merges, axis, at, count, insert, band)
             auto_filter, gone = self._shifted_filter(auto_filter, axis, at, count, insert, band)
             lost = lost or gone
@@ -1885,6 +1949,7 @@ class Applier:
             sheet.outline = ol.shift_steps(sheet.outline, "row" if axis == "row" else "col", change)
         sheet.merges = merges
         sheet.auto_filter = auto_filter
+        sheet.pivots = pv.dump(pivots)
         criteria_moved: list[dict[str, Any]] = []
         decimal = str(self.settings.get("decimal", "."))
         for at, count in norm:
@@ -1912,6 +1977,7 @@ class Applier:
         readers = self._rewrite_validations(lambda home: make(home.name, sheet.name), sheet.id)
         readers += self._rewrite_cond_formats(lambda home: make(home.name, sheet.name), sheet.id)
         readers += self._rewrite_charts(lambda home: make(home.name, sheet.name), sheet.id)
+        readers += self._rewrite_pivots(lambda home: make(home.name, sheet.name), sheet.id)
         if band is None:
             frozen_attr = "frozen_rows" if axis == "row" else "frozen_cols"
             for at, count in norm:
@@ -2303,6 +2369,8 @@ class Applier:
             raise _limit("sheet.range_too_large", "El rango es demasiado grande para combinar.")
         if any(t.rect.intersects(rect) for t in tbl.load(sheet.tables)):
             raise _limit("sheet.table_merge", "Las celdas de una tabla no se pueden combinar.")
+        if any((b := pv.rect(p)) is not None and rect.intersects(Rect(*b)) for p in pv.load(sheet.pivots)):
+            raise _limit("sheet.pivot_merge", "Las celdas de una tabla dinámica no se pueden combinar.")
         inverse = [self._meta_inverse(sheet)]
         others = [x for x in self._cells_in(sheet, rect) if (x.row, x.col) != (rect.r0, rect.c0) and x.input]
         if others:  # como en Excel, solo se conserva el valor de la celda superior izquierda
@@ -2355,6 +2423,7 @@ class Applier:
         for key, value in op.meta.model_dump().items():
             optional = (
                 "page_setup", "auto_filter", "validations", "cond_formats", "tables", "outline", "watches", "objects",
+                "pivots",
             )  # fmt: skip
             if key in optional and value is None:
                 continue
@@ -2374,6 +2443,8 @@ class Applier:
                 value = wt.dump(wt.load(value))
             elif key == "objects":
                 value = dw.dump(dw.load(value))
+            elif key == "pivots":
+                value = pv.dump(pv.load(value))
             setattr(sheet, key, value)
         self.refetch.add(sheet.id)
         return inverse
@@ -2439,6 +2510,217 @@ class Applier:
                 raise _limit("sheet.invalid_range", "La celda está fuera de la hoja.")
         sheet.watches = wt.dump(wt.load(op.cells))
         return [{"type": "watches", "sheet": str(sheet.id), "cells": before}]
+
+    # ---- tablas dinámicas
+
+    def _guard_pivots(self, sheet: WorkbookSheet, states: list[dict[str, Any]]) -> None:
+        """Como Excel: las celdas de una tabla dinámica no se escriben a mano (sí se les da formato)."""
+        boxes = [b for p in pv.load(sheet.pivots) if (b := pv.rect(p)) is not None]
+        for s in states:
+            r, c = s["r"], s["c"]
+            for r0, c0, r1, c1 in boxes:
+                if r0 <= r <= r1 and c0 <= c <= c1:
+                    raise _limit(
+                        "sheet.pivot_cells",
+                        "No se puede cambiar esta parte de una tabla dinámica. Cambia sus campos o actualízala.",
+                    )
+
+    def _render_pivot(
+        self, sheet: WorkbookSheet, p: dict[str, Any], overwrite: bool, strict: bool, old: tuple[int, ...] | None
+    ) -> list[dict[str, Any]]:
+        """Calcula la tabla dinámica `p` con los datos de su origen y la escribe en la hoja, en lugar de lo que ocupaba
+        (`old`). Deja en `p` su rango, los campos del origen y sus botones; devuelve cómo deshacer sus celdas."""
+        try:
+            origin, src = pvs.read(self.db, self.live(), self.settings, p["source"])
+            out = pve.compute(src, p, self.settings, strict=strict)
+        except pv.PivotError as e:
+            raise _limit(e.code, str(e), **e.extra) from e
+        if out.dropped:  # al actualizar, los campos que ya no están en el origen se quitan (como Excel)
+            gone = {d.casefold() for d in out.dropped}
+            for area in ("rows", "cols", "filters"):
+                p[area] = [f for f in p[area] if f == pv.VALUES or f.casefold() not in gone]
+            p["values"] = [v for v in p["values"] if v["field"].casefold() not in gone]
+            p.update(pv.validate(p))
+        r0, c0 = p["r"], p["c"]
+        if r0 + out.height > MAX_ROWS or c0 + out.width > MAX_COLS:
+            raise _limit("sheet.too_big", "La tabla dinámica no cabe en la hoja.")
+        box = Rect(r0, c0, r0 + out.height - 1, c0 + out.width - 1)
+        if origin.sheet.id == sheet.id and box.intersects(origin.rect):
+            raise _limit("sheet.pivot_overlap", "La tabla dinámica no puede encimarse con sus datos de origen.")
+        for other in pv.load(sheet.pivots):
+            ob = pv.rect(other)
+            if other["id"] != p["id"] and ob is not None and box.intersects(Rect(*ob)):
+                raise _limit(
+                    "sheet.pivot_overlap", "Una tabla dinámica no puede encimarse con otra.", name=other["name"][:60]
+                )
+        if any(t.rect.intersects(box) for t in tbl.load(sheet.tables)):
+            raise _limit("sheet.pivot_table", "Una tabla dinámica no puede encimarse con una tabla.")
+        if any(box.intersects(Rect(*m)) for m in sheet.merges or []):
+            raise _limit("sheet.pivot_merged", "El destino tiene celdas combinadas. Sepáralas primero.")
+        old_box = Rect(*old) if old else None
+        self._budget(box.area + (old_box.area if old_box else 0), limit=MAX_CAPTURE)
+        before = {(x.row, x.col): x for x in self._cells_in(sheet, box)}
+        if not overwrite and any(
+            x.input is not None and not (old_box and old_box.contains(r, c)) for (r, c), x in before.items()
+        ):
+            raise _limit(
+                "sheet.pivot_not_empty",
+                "Las celdas de destino tienen datos. ¿Quieres reemplazarlos?",
+                range=box.to_list(),
+            )
+        states: list[dict[str, Any]] = []
+        prev: list[dict[str, Any]] = []
+        if old_box is not None:  # lo que ocupaba y ya no ocupa se borra (también su formato)
+            for x in self._cells_in(sheet, old_box):
+                if not box.contains(x.row, x.col):
+                    prev.append(self._prev(x.row, x.col, x))
+                    states.append({"r": x.row, "c": x.col, "input": None, "value": None, "style": None})
+        decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        for r, c in box.cells():
+            v, style = out.cells.get((r - r0, c - c0), (None, None))
+            typed = None if v is None or v is xl.BLANK or v == "" else xl.to_typed(v)
+            was = before.get((r, c))
+            if typed is None and not style and was is None:
+                continue
+            raw = values.value_to_input(typed, decimal=decimal, dmy=dmy)
+            states.append({"r": r, "c": c, "input": raw, "value": typed, "style": style})
+            prev.append(self._prev(r, c, was))
+        free, self._pivot_free = self._pivot_free, True
+        try:
+            self._write(sheet, states)
+        finally:
+            self._pivot_free = free
+        if out.widths:
+            sheet.col_widths = {**(sheet.col_widths or {}), **{str(c0 + c): w for c, w in out.widths.items()}}
+        p.update(range=box.to_list(), heads=list(src.heads), kinds=list(src.kinds), marks=out.marks)
+        self.refetch.add(sheet.id)
+        return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}] if prev else []
+
+    def _op_pivot_put(self, op: PivotPut) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        items = pv.load(sheet.pivots)
+        try:
+            p = pv.validate(op.pivot)
+        except ValueError as e:
+            raise _limit("sheet.pivot_invalid", "La tabla dinámica no es válida.") from e
+        index = next((i for i, x in enumerate(items) if x["id"] == p["id"]), None)
+        if index is None and len(items) >= pv.MAX_PIVOTS:
+            raise _limit("sheet.pivot_limit", f"Cada hoja puede tener hasta {pv.MAX_PIVOTS} tablas dinámicas.")
+        if any(x["name"].casefold() == p["name"].casefold() and x["id"] != p["id"] for x in items):
+            raise _limit("sheet.pivot_name", "Ya hay una tabla dinámica con ese nombre en la hoja.")
+        inverse = [self._meta_inverse(sheet)]
+        cells = self._render_pivot(sheet, p, op.overwrite, True, pv.rect(items[index]) if index is not None else None)
+        if index is None:
+            items.append(p)
+        else:
+            items[index] = p
+        sheet.pivots = pv.dump(items)
+        self.info["pivot"] = {"id": p["id"], "name": p["name"], "range": p["range"]}
+        return [*cells, *inverse]
+
+    def _op_pivot_refresh(self, op: PivotRefresh) -> list[dict[str, Any]]:
+        targets = [self.sheet(op.sheet)] if op.sheet is not None else self.live()
+        wanted = set(op.ids or [])
+        inverse: list[dict[str, Any]] = []
+        found = 0
+        for sheet in targets:
+            items = pv.load(sheet.pivots)
+            chosen = [x for x in items if not wanted or x["id"] in wanted]
+            if not chosen:
+                continue
+            found += len(chosen)
+            inverse.append(self._meta_inverse(sheet))
+            for p in chosen:
+                inverse[0:0] = self._render_pivot(sheet, p, op.overwrite, False, pv.rect(p))
+                sheet.pivots = pv.dump(items)  # las siguientes ven el lugar nuevo de esta
+        if wanted and found < len(wanted):
+            raise _limit("sheet.pivot_missing", "La tabla dinámica ya no está en la hoja.")
+        self.info["pivots_refreshed"] = found
+        return inverse
+
+    def _op_pivot_delete(self, op: PivotDelete) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        items = pv.load(sheet.pivots)
+        ids = set(op.ids)
+        gone = [x for x in items if x["id"] in ids]
+        if not gone:
+            raise _limit("sheet.pivot_missing", "La tabla dinámica ya no está en la hoja.")
+        inverse = [self._meta_inverse(sheet)]
+        sheet.pivots = pv.dump([x for x in items if x["id"] not in ids])
+        prev: list[dict[str, Any]] = []
+        states: list[dict[str, Any]] = []
+        for p in gone:
+            box = pv.rect(p)
+            if box is None:
+                continue
+            for x in self._cells_in(sheet, Rect(*box)):
+                prev.append(self._prev(x.row, x.col, x))
+                states.append({"r": x.row, "c": x.col, "input": None, "value": None, "style": None})
+        self._budget(len(states))
+        if states:
+            self._write(sheet, states)
+            inverse.insert(0, {"type": "restore_cells", "sheet": str(sheet.id), "cells": prev})
+        self.refetch.add(sheet.id)
+        return inverse
+
+    def _op_pivots_restore(self, op: PivotsRestore) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        before = pv.dump(pv.load(sheet.pivots))
+        sheet.pivots = pv.dump(pv.load(op.pivots))
+        self.refetch.add(sheet.id)
+        return [{"type": "pivots_restore", "sheet": str(sheet.id), "pivots": before}]
+
+    def _drop_pivots_in(self, sheet: WorkbookSheet, rect: Rect) -> list[dict[str, Any]]:
+        """Borrar el contenido de toda una tabla dinámica la elimina, como en Excel."""
+        items = pv.load(sheet.pivots)
+        inside = {
+            p["id"]
+            for p in items
+            if (b := pv.rect(p)) is not None and rect.contains(b[0], b[1]) and rect.contains(b[2], b[3])
+        }
+        if not inside:
+            return []
+        sheet.pivots = pv.dump([p for p in items if p["id"] not in inside])
+        self.refetch.add(sheet.id)
+        return [{"type": "pivots_restore", "sheet": str(sheet.id), "pivots": pv.dump(items)}]
+
+    def _rewrite_pivots(
+        self, adjust: Callable[[WorkbookSheet], rw.Adjust], own: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
+        """El rango de origen de las tablas dinámicas sigue a sus celdas, como las fórmulas (filas insertadas, hojas
+        renombradas o eliminadas, bloques movidos). Devuelve cómo deshacerlo; la hoja `own` ya guardó cómo estaba."""
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            items = pv.load(sheet.pivots)
+            if not items:
+                continue
+            new = pv.rewrite(items, lambda f, fn=adjust(sheet): rw.rewrite(f, ".", fn))  # type: ignore[misc]
+            if new is None:
+                continue
+            if sheet.id != own:
+                inverse.append({"type": "pivots_restore", "sheet": str(sheet.id), "pivots": pv.dump(items)})
+            sheet.pivots = pv.dump(new)
+            self.refetch.add(sheet.id)
+        return inverse
+
+    def _retarget_pivots(self, old: str, new: str | None) -> list[dict[str, Any]]:
+        """Una tabla de origen que cambia de nombre (`new`) o se convierte en rango (`new` None: el origen pasa a ser
+        su rango)."""
+        inverse: list[dict[str, Any]] = []
+        target = f"={old}".casefold()
+        for sheet in self.live():
+            items = pv.load(sheet.pivots)
+            if not any(p["source"].casefold() == target for p in items):
+                continue
+            if new is None:
+                origin = pvs.locate(self.db, self.live(), f"={old}")
+                to = pvs.as_range(origin)
+            else:
+                to = f"={new}"
+            inverse.append({"type": "pivots_restore", "sheet": str(sheet.id), "pivots": pv.dump(items)})
+            sheet.pivots = pv.dump([{**p, "source": to} if p["source"].casefold() == target else p for p in items])
+            self.refetch.add(sheet.id)
+        return inverse
 
     def _op_page_setup(self, op: PageSetupOp) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2510,6 +2792,7 @@ class Applier:
         rules = self._rewrite_validations(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
         rules += self._rewrite_cond_formats(lambda home: rw.drop_sheet(home.name, sheet.name), sheet.id)
         rules += self._rewrite_charts(lambda home: rw.drop_sheet(home.name, sheet.name))
+        rules += self._rewrite_pivots(lambda home: rw.drop_sheet(home.name, sheet.name))
         return [{"type": "sheet_restore", "sheet": str(sheet.id)}, *self._restore_ops(lost), *rules]
 
     def _op_sheet_restore(self, op: SheetSimple) -> list[dict[str, Any]]:
@@ -2537,6 +2820,7 @@ class Applier:
         rules = self._rewrite_validations(lambda home: rw.rename_sheet(old, name))
         rules += self._rewrite_cond_formats(lambda home: rw.rename_sheet(old, name))
         rules += self._rewrite_charts(lambda home: rw.rename_sheet(old, name))
+        rules += self._rewrite_pivots(lambda home: rw.rename_sheet(old, name))
         return [{"type": "sheet_rename", "sheet": str(sheet.id), "name": old}, *rules]
 
     def _op_sheet_update(self, op: SheetUpdate) -> list[dict[str, Any]]:
@@ -3390,6 +3674,8 @@ class Applier:
         """Una tabla no se encima con otra, con celdas combinadas ni con el filtro de la hoja."""
         if any(t.id != exclude and t.rect.intersects(rect) for t in tbl.load(sheet.tables)):
             raise _limit("sheet.table_overlap", "Una tabla no puede encimarse con otra tabla.")
+        if any((b := pv.rect(p)) is not None and rect.intersects(Rect(*b)) for p in pv.load(sheet.pivots)):
+            raise _limit("sheet.table_pivot", "Una tabla no puede encimarse con una tabla dinámica.")
         if any(rect.intersects(Rect(*m)) for m in sheet.merges or []):
             raise _limit("sheet.table_merged", "Una tabla no puede tener celdas combinadas. Sepáralas primero.")
         state = filtering.load(sheet.auto_filter)
@@ -3650,7 +3936,7 @@ class Applier:
         sheet = self.sheet(op.sheet)
         items = tbl.load(sheet.tables)
         index = tbl.find(items, op.id)
-        inverse = self._unstructure_refs(items[index].name)
+        inverse = [*self._retarget_pivots(items[index].name, None), *self._unstructure_refs(items[index].name)]
         baked = self._bake_table_look(sheet, items[index])
         del items[index]
         # Deshacer: primero el formato, luego las fórmulas y al final las tablas (como estaban).
@@ -3796,7 +4082,11 @@ class Applier:
         prev = self._rewrite_inputs(
             self._table_users({old}), lambda _sheet: lambda raw: rw.rename_table(raw, decimal, old, new)
         )
-        return [*self._restore_ops(prev), *self._rewrite_name_defs(lambda f: rw.rename_table(f, decimal, old, new))]
+        return [
+            *self._restore_ops(prev),
+            *self._rewrite_name_defs(lambda f: rw.rename_table(f, decimal, old, new)),
+            *self._retarget_pivots(old, new),
+        ]
 
     def _rename_column_refs(self, renamed: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
         """Columnas que cambiaron de nombre (por tabla: nombre anterior sin mayúsculas → nuevo): las fórmulas que
@@ -4275,6 +4565,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "watch"
     if types <= {"objects_put", "objects_delete", "objects_order"}:
         return "objects"
+    if types <= {"pivot_put", "pivot_refresh", "pivot_delete", "pivots_restore"}:
+        return "pivot"
     if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

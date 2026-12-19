@@ -692,6 +692,7 @@ class WorkbookSheet(Base):
     outline: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)  # Agrupar (esquema)
     watches: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False, default=list)  # Ventana Inspección
     objects: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Objetos de dibujo
+    pivots: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)  # Tablas dinámicas
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

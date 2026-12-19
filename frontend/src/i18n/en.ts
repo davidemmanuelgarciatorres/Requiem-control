@@ -1799,7 +1799,7 @@ export const en: Dictionary = {
     infoUpdated: "Last modified",
     historyTitle: "Change history",
     historyEmpty: "No changes yet.",
-    kind: { cells: "Cells", format: "Formatting", structure: "Rows, columns or sheets", sheets: "Sheets", names: "Names", import: "Import", page: "Page layout", filter: "Filter", validation: "Data validation", link: "Hyperlink", outline: "Outline", subtotals: "Subtotals", watch: "Watch Window", undo: "Undo", redo: "Redo", recalc: "Recalculation", edit: "Edit" },
+    kind: { cells: "Cells", format: "Formatting", structure: "Rows, columns or sheets", sheets: "Sheets", names: "Names", import: "Import", page: "Page layout", filter: "Filter", validation: "Data validation", link: "Hyperlink", outline: "Outline", subtotals: "Subtotals", watch: "Watch Window", objects: "Objects", cond_format: "Conditional formatting", pivot: "PivotTable", undo: "Undo", redo: "Redo", recalc: "Recalculation", edit: "Edit" },
     settingsTitle: "Workbook settings",
     locale: "Language and region",
     decimal: "Decimal separator",

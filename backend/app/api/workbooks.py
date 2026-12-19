@@ -7,7 +7,7 @@ aislado por organización (RLS) y cada cambio se registra en el historial del li
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Path, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -337,6 +337,36 @@ def chart_preview(
 ) -> dict[str, Any]:
     """Los datos de un gráfico que todavía no está en la hoja (vista previa de «Insertar gráfico»). No cambia nada."""
     return service.chart_preview(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, body.chart)
+
+
+class PivotSourceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(min_length=1, max_length=600)
+
+
+@router.post("/{workbook_id}/pivots/source")
+def pivot_source(
+    workbook_id: UUID,
+    body: PivotSourceIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Los campos del origen de una tabla dinámica (títulos y tipo) y cuántos registros tiene. No cambia nada."""
+    return service.pivot_source_info(db, service.get(db, ctx.require_org().id, workbook_id), body.source)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/pivots/{pivot_id}/items")
+def pivot_items(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    pivot_id: str = Path(pattern=r"^[A-Za-z0-9_-]{1,40}$"),
+    field: str = Query(min_length=1, max_length=300),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Los elementos de un campo de una tabla dinámica, para su filtro (también los ocultos)."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    return service.pivot_items(db, wb, sheet_id, pivot_id, field)
 
 
 @router.get("/{workbook_id}/sheets/{sheet_id}/evaluate")

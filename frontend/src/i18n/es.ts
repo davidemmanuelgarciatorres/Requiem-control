@@ -1805,7 +1805,7 @@ export const es = {
     infoUpdated: "Última modificación",
     historyTitle: "Historial de cambios",
     historyEmpty: "Sin cambios todavía.",
-    kind: { cells: "Celdas", format: "Formato", structure: "Filas, columnas u hojas", sheets: "Hojas", names: "Nombres", import: "Importación", page: "Diseño de página", filter: "Filtro", validation: "Validación de datos", link: "Hipervínculo", outline: "Esquema", subtotals: "Subtotales", watch: "Inspección", undo: "Deshacer", redo: "Rehacer", recalc: "Recálculo", edit: "Edición" },
+    kind: { cells: "Celdas", format: "Formato", structure: "Filas, columnas u hojas", sheets: "Hojas", names: "Nombres", import: "Importación", page: "Diseño de página", filter: "Filtro", validation: "Validación de datos", link: "Hipervínculo", outline: "Esquema", subtotals: "Subtotales", watch: "Inspección", objects: "Objetos", cond_format: "Formato condicional", pivot: "Tabla dinámica", undo: "Deshacer", redo: "Rehacer", recalc: "Recálculo", edit: "Edición" },
     settingsTitle: "Configuración del libro",
     locale: "Idioma y región",
     decimal: "Separador decimal",
