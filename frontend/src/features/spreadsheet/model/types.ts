@@ -50,6 +50,8 @@ export type SheetMeta = {
   outline?: Outline;
   /** Fórmulas → Ventana Inspección: las celdas de la hoja que se vigilan, [fila, columna]. Ver model/watches.ts. */
   watches?: [number, number][];
+  /** Objetos de dibujo (imágenes, formas, cuadros de texto e íconos), de abajo hacia arriba. Ver model/drawings.ts. */
+  objects?: unknown[];
 };
 
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */

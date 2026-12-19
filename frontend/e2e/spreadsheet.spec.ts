@@ -1939,6 +1939,165 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('drawing objects: draw a shape and type in it, a text box, an icon and a picture, move, selection pane, group, align, format, delete, undo, reload and select objects', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await expect(cell(page, 'A1')).toBeVisible();
+    const obj = (name: string) => page.locator(`.rc-draw__item[data-object="${name}"]`);
+    const leftOf = async (name: string) => Number.parseFloat(await obj(name).evaluate((el) => (el as HTMLElement).style.left));
+    const topOf = async (name: string) => Number.parseFloat(await obj(name).evaluate((el) => (el as HTMLElement).style.top));
+    const axeOk = async (selector: string) => {
+      const r = await new AxeBuilder({ page }).include(selector).analyze();
+      expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    };
+
+    // Insertar → Formas: la galería y, con un rectángulo elegido, se dibuja arrastrando en la hoja.
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Formas', exact: true }).click();
+    const gallery = page.getByRole('dialog', { name: 'Formas' });
+    await expect(gallery.getByRole('button', { name: 'Elipse' })).toBeVisible();
+    await axeOk('[role="dialog"]');
+    await gallery.getByRole('button', { name: 'Rectángulo', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Arrastra en la hoja para dibujar la forma' })).toBeVisible();
+    const from = (await cell(page, 'B2').boundingBox())!;
+    const to = (await cell(page, 'C5').boundingBox())!;
+    await page.mouse.move(from.x + 2, from.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect(obj('Rectángulo 1')).toBeVisible();
+    await expect(obj('Rectángulo 1')).toHaveClass(/is-selected/);
+    // Con la forma elegida aparece la pestaña «Formato de forma»; al escribir, el texto va a la forma.
+    await expect(menu(page, 'Formato de forma')).toBeVisible();
+    await page.keyboard.type('Hola');
+    await page.keyboard.press('Escape');
+    await expect(obj('Rectángulo 1').locator('.rc-draw__text')).toHaveText('Hola');
+    await expect(page.getByRole('grid')).toBeFocused();
+    // Mayús+→ mueve 10 px cada vez; se guarda al dejar de presionar.
+    const left0 = await leftOf('Rectángulo 1');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+    await expect.poll(() => leftOf('Rectángulo 1')).toBeCloseTo(left0 + 30, 0);
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Insertar → Cuadro de texto: Intro lo pone en la celda activa y se escribe en él.
+    await goTo(page, 'F2');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Cuadro de texto' }).click();
+    await expect(page.getByRole('grid')).toBeFocused();
+    await page.keyboard.press('Enter');
+    const editor = page.getByRole('textbox', { name: 'CuadroTexto 1' });
+    await expect(editor).toBeFocused();
+    await page.keyboard.type('Nota');
+    await page.keyboard.press('Escape');
+    await expect(obj('CuadroTexto 1').locator('.rc-draw__text')).toHaveText('Nota');
+
+    // Insertar → Íconos: con búsqueda.
+    await goTo(page, 'B8');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Íconos' }).click();
+    const icons = page.getByRole('dialog', { name: 'Íconos' });
+    await icons.getByLabel('Buscar íconos').fill('estrella');
+    await expect(icons.locator('.rc-draw-gallery__item')).toHaveCount(1);
+    await axeOk('[role="dialog"]');
+    await icons.getByRole('button', { name: 'Estrella' }).click();
+    await expect(obj('Gráfico 1')).toBeVisible();
+
+    // Insertar → Imagen: se elige un archivo del dispositivo; el servidor lo revisa y lo guarda en el libro.
+    await goTo(page, 'E8');
+    const chooser = page.waitForEvent('filechooser');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Imagen', exact: true }).click();
+    await (await chooser).setFiles({
+      name: 'logo.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAM0lEQVR4nO3OMREAAAjEMOS8fxW4AhVcGTpkT3UynxUdMGiQDhg0SAcMGqQDBg3SAYPXFvmhiDuatJ1wAAAAAElFTkSuQmCC', 'base64'),
+    });
+    await expect(obj('Imagen 1')).toBeVisible();
+    await expect.poll(() => obj('Imagen 1').locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(40);
+    await axeOk('.rc-grid-wrap');
+
+    // Panel de selección: del de más arriba al de más abajo; ocultar y mostrar.
+    await menu(page, 'Diseño de página').click();
+    await page.getByRole('menuitemcheckbox', { name: 'Panel de selección' }).click();
+    const pane = page.getByRole('dialog', { name: 'Selección' });
+    const rows = pane.locator('.rc-draw-pane__name');
+    await expect(rows).toHaveText(['Imagen 1', 'Gráfico 1', 'CuadroTexto 1', 'Rectángulo 1']);
+    await axeOk('.rc-draw-panel');
+    await pane.getByRole('button', { name: 'Ocultar Gráfico 1' }).click();
+    await expect(obj('Gráfico 1')).toHaveCount(0);
+    await pane.getByRole('button', { name: 'Mostrar Gráfico 1' }).click();
+    await expect(obj('Gráfico 1')).toBeVisible();
+
+    // Agrupar dos objetos: al elegir uno se eligen los dos. Después se desagrupan.
+    await pane.getByRole('button', { name: 'Rectángulo 1', exact: true }).click();
+    await pane.getByRole('button', { name: 'CuadroTexto 1', exact: true }).click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.locator('.rc-draw__item.is-selected')).toHaveCount(2);
+    await menu(page, 'Diseño de página').click();
+    await page.getByRole('menuitem', { name: 'Agrupar objetos', exact: true }).click();
+    await expect(pane.locator('.rc-draw-pane__row.is-grouped')).toHaveCount(2);
+    await pane.getByRole('button', { name: 'Imagen 1', exact: true }).click();
+    await pane.getByRole('button', { name: 'Rectángulo 1', exact: true }).click();
+    await expect(page.locator('.rc-draw__item.is-selected')).toHaveCount(2);
+
+    // Alinear arriba (desde el panel Formato) y desagrupar.
+    await menu(page, 'Formato de forma').click();
+    await page.getByRole('menuitem', { name: 'Alinear objetos' }).click();
+    const format = page.getByRole('dialog', { name: 'Formato' });
+    await format.getByRole('button', { name: 'Alinear arriba' }).click();
+    await expect.poll(async () => (await topOf('Rectángulo 1')) === (await topOf('CuadroTexto 1'))).toBe(true);
+    await format.getByRole('button', { name: 'Desagrupar objetos' }).click();
+    await expect(page.locator('.rc-draw-pane__row.is-grouped')).toHaveCount(0);
+    await format.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(format).toHaveCount(0);
+
+    // Formato de un objeto: relleno y texto alternativo.
+    await obj('Rectángulo 1').click();
+    await expect(page.locator('.rc-draw__item.is-selected')).toHaveCount(1);
+    await menu(page, 'Formato de forma').click();
+    await page.getByRole('menuitem', { name: 'Formato del objeto' }).click();
+    const one = page.getByRole('dialog', { name: 'Formato de Rectángulo 1' });
+    await one.getByLabel('Relleno', { exact: true }).fill('#c00000');
+    await expect(obj('Rectángulo 1').locator('path').first()).toHaveAttribute('fill', '#C00000');
+    await one.getByLabel('Texto alternativo').fill('Caja roja');
+    await one.getByLabel('Texto alternativo').press('Tab');
+    await axeOk('.rc-draw-panel');
+    await one.getByRole('button', { name: 'Cerrar' }).click();
+
+    // Eliminar y deshacer.
+    await obj('Gráfico 1').click();
+    await menu(page, 'Formato de forma').click();
+    await page.getByRole('menuitem', { name: 'Eliminar objeto' }).click();
+    await expect(obj('Gráfico 1')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(obj('Gráfico 1')).toBeVisible();
+
+    // Todo es del libro: al recargar sigue igual.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(obj('Rectángulo 1').locator('.rc-draw__text')).toHaveText('Hola');
+    await expect(obj('Rectángulo 1').locator('path').first()).toHaveAttribute('fill', '#C00000');
+    await expect(obj('CuadroTexto 1').locator('.rc-draw__text')).toHaveText('Nota');
+    await expect(page.locator('.rc-draw__item')).toHaveCount(4);
+
+    // Inicio → Seleccionar objetos: un rectángulo alrededor elige lo que queda dentro.
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitemcheckbox', { name: 'Seleccionar objetos' }).click();
+    const r = (await obj('Rectángulo 1').boundingBox())!;
+    await page.mouse.move(r.x - 6, r.y - 6);
+    await page.mouse.down();
+    await page.mouse.move(r.x + r.width + 6, r.y + r.height + 6, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator('.rc-draw__item.is-selected')).toHaveCount(1);
+    await expect(obj('Rectángulo 1')).toHaveClass(/is-selected/);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.rc-draw__item.is-selected')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

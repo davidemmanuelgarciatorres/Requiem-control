@@ -852,6 +852,82 @@ export const es = {
       invalid: "La fórmula no se puede leer: la celda muestra #ERROR!.",
       step: "Paso {i} de {n}",
     },
+    drawings: {
+      shapesTitle: "Formas",
+      iconsTitle: "Íconos",
+      search: "Buscar íconos",
+      noIcons: "No hay íconos con ese nombre.",
+      base: {
+        image: "Imagen", text: "CuadroTexto", icon: "Gráfico"
+      },
+      kinds: {
+        image: "imagen", shape: "forma", text: "cuadro de texto", icon: "ícono"
+      },
+      selected: "Objeto seleccionado: {names}. Usa las flechas para moverlo, Supr para eliminarlo, Tab para pasar al siguiente y Esc para volver a las celdas.",
+      tooMany: "Cada hoja puede tener hasta {n} objetos.",
+      needTwo: "Selecciona dos o más objetos (tres o más para distribuirlos).",
+      needGroup: "Los objetos seleccionados no están agrupados.",
+      needObject: "Selecciona primero un objeto (una imagen, una forma, un cuadro de texto o un ícono).",
+      drawHint: "Arrastra en la hoja para dibujar la forma, o haz clic para ponerla con su tamaño normal. Intro la pone en la celda activa y Esc cancela.",
+      selectHint: "Arrastra un rectángulo alrededor de los objetos que quieres seleccionar. Esc termina.",
+      noObjects: "Esta hoja no tiene objetos.",
+      noSelection: "Selecciona un objeto de la hoja para cambiar su formato.",
+      inserted: "Se insertó {name}.",
+      deleted: "Se {n|eliminó|eliminaron} {n} {n|objeto|objetos}.",
+      groups: {
+        lines: "Líneas", basic: "Formas básicas", arrows: "Flechas de bloque", stars: "Estrellas", callouts: "Llamadas"
+      },
+      shapes: {
+        rect: "Rectángulo", roundRect: "Rectángulo redondeado", ellipse: "Elipse", triangle: "Triángulo isósceles",
+        rtTriangle: "Triángulo rectángulo", diamond: "Rombo", parallelogram: "Paralelogramo", trapezoid: "Trapecio",
+        pentagon: "Pentágono", hexagon: "Hexágono", octagon: "Octágono", star5: "Estrella de 5 puntas", star4: "Estrella de 4 puntas",
+        heart: "Corazón", rightArrow: "Flecha derecha", leftArrow: "Flecha izquierda", upArrow: "Flecha arriba",
+        downArrow: "Flecha abajo", leftRightArrow: "Flecha izquierda y derecha", chevron: "Cheurón", homePlate: "Pentágono (flecha)",
+        mathPlus: "Más", cloud: "Nube", wedgeRectCallout: "Llamada rectangular", wedgeEllipseCallout: "Llamada ovalada", can: "Cilindro",
+        cube: "Cubo", smileyFace: "Cara sonriente", lightningBolt: "Rayo", line: "Línea", arrow: "Flecha"
+      },
+      icons: {
+        "chart-bar": "Gráfico de barras", "chart-line": "Gráfico de líneas", "chart-pie": "Gráfico circular",
+        "trending-up": "Tendencia al alza", "trending-down": "Tendencia a la baja", "dollar-sign": "Dinero", wallet: "Cartera",
+        "credit-card": "Tarjeta de crédito", "piggy-bank": "Alcancía", receipt: "Recibo", calculator: "Calculadora",
+        percent: "Porcentaje", "shopping-cart": "Carrito de compras", package: "Paquete", truck: "Camión", store: "Tienda",
+        building: "Edificio", factory: "Fábrica", briefcase: "Maletín", users: "Personas", user: "Persona",
+        "user-check": "Persona verificada", handshake: "Apretón de manos", phone: "Teléfono", mail: "Correo",
+        "message-circle": "Mensaje", calendar: "Calendario", clock: "Reloj", "alarm-clock": "Despertador", "check-circle": "Correcto",
+        "x-circle": "Incorrecto", "alert-triangle": "Advertencia", info: "Información", "help-circle": "Ayuda", star: "Estrella",
+        heart: "Corazón", "thumbs-up": "Me gusta", "thumbs-down": "No me gusta", flag: "Bandera", target: "Objetivo", award: "Premio",
+        trophy: "Trofeo", lightbulb: "Idea", rocket: "Cohete", settings: "Configuración", wrench: "Herramienta", lock: "Candado cerrado",
+        unlock: "Candado abierto", shield: "Escudo", key: "Llave", globe: "Mundo", "map-pin": "Ubicación", home: "Casa",
+        "file-text": "Documento", folder: "Carpeta", clipboard: "Portapapeles", database: "Base de datos", server: "Servidor",
+        cloud: "Nube", wifi: "Wi-Fi", laptop: "Computadora portátil", smartphone: "Teléfono celular", printer: "Impresora",
+        camera: "Cámara", leaf: "Hoja", sun: "Sol", moon: "Luna", zap: "Energía", "arrow-up": "Flecha arriba",
+        "arrow-down": "Flecha abajo", "arrow-left": "Flecha izquierda", "arrow-right": "Flecha derecha"
+      },
+      format: {
+        title: "Formato", titleOf: "Formato de {name}", several: "{n} objetos seleccionados: los cambios se aplican a todos.",
+        colors: "Relleno y contorno", fill: "Relleno", noFill: "Sin relleno", line: "Contorno", noLine: "Sin contorno", border: "Borde",
+        noBorder: "Sin borde", width: "Grosor (pt)", iconColor: "Color del ícono", text: "Texto", fontSize: "Tamaño de fuente",
+        fontColor: "Color de fuente", fontStyle: "Estilo de fuente", b: "Negrita", i: "Cursiva", u: "Subrayado",
+        alignH: "Alineación horizontal", alignV: "Alineación vertical", left: "Izquierda", center: "Centro", right: "Derecha",
+        top: "Arriba", middle: "En medio", bottom: "Abajo", size: "Tamaño y giro", w: "Ancho (px)", h: "Alto (px)",
+        lock: "Bloquear relación de aspecto", rotation: "Giro (°)", identity: "Nombre y accesibilidad", name: "Nombre",
+        alt: "Texto alternativo", altHint: "Describe el objeto para quien usa un lector de pantalla (se guarda también en XLSX y ODS).",
+        arrange: "Organizar"
+      },
+      pane: {
+        title: "Selección", showAll: "Mostrar todo", hideAll: "Ocultar todo", show: "Mostrar {name}", hide: "Ocultar {name}",
+        up: "Traer adelante", down: "Enviar atrás", list: "Objetos de la hoja, del de más arriba al de más abajo",
+        rename: "Nombre del objeto"
+      },
+      order: {
+        front: "Traer al frente", forward: "Traer adelante", backward: "Enviar atrás", back: "Enviar al fondo"
+      },
+      align: {
+        left: "Alinear a la izquierda", center: "Alinear al centro", right: "Alinear a la derecha", top: "Alinear arriba",
+        middle: "Alinear al medio", bottom: "Alinear abajo", distributeH: "Distribuir horizontalmente",
+        distributeV: "Distribuir verticalmente"
+      },
+    },
     watch: {
       title: "Ventana de inspección",
       add: "Agregar inspección",
@@ -1711,6 +1787,17 @@ export const es = {
       "workbook.too_many": "Tu organización llegó al máximo de libros.",
       "sheet.too_many": "El libro llegó al máximo de hojas.",
       "sheet.cut_special": "Lo que se corta solo se puede pegar completo.",
+      "sheet.image_format": "Formato no admitido. Usa PNG, JPG, GIF, WebP o BMP.",
+      "sheet.image_too_large": "La imagen pesa más de 5 MB.",
+      "sheet.image_pixels": "La imagen tiene demasiados píxeles (hasta 40 millones).",
+      "sheet.image_empty": "El archivo está vacío.",
+      "sheet.image_invalid": "No se pudo leer la imagen.",
+      "sheet.image_limit": "El libro llegó al máximo de imágenes.",
+      "sheet.image_space": "Las imágenes del libro ya ocupan todo el espacio permitido.",
+      "sheet.image_missing": "La imagen ya no está en el libro.",
+      "sheet.object_invalid": "El objeto no es válido.",
+      "sheet.object_limit": "La hoja llegó al máximo de objetos.",
+      "sheet.object_missing": "El objeto ya no está en la hoja.",
       "sheet.invalid_range": "Ese rango no es válido.",
       "sheet.invalid_position": "Esa posición está fuera de la hoja.",
       "sheet.outline_depth": "No se pueden anidar más de 7 niveles de grupos.",
@@ -1790,8 +1877,9 @@ export const es = {
       "name.not_found": "Ese nombre ya no existe.",
       "name.too_many": "El libro llegó al máximo de nombres (1,000).",
     },
-    menu: { file: "Archivo", home: "Inicio", insert: "Insertar", layout: "Diseño de página", formulas: "Fórmulas", data: "Datos", review: "Revisar", view: "Vista", automate: "Automatizar", developer: "Desarrollador", ai: "IA", format: "Formato", tools: "Herramientas", extensions: "Extensiones", help: "Ayuda", tableDesign: "Diseño de tabla" },
+    menu: { file: "Archivo", home: "Inicio", insert: "Insertar", layout: "Diseño de página", formulas: "Fórmulas", data: "Datos", review: "Revisar", view: "Vista", automate: "Automatizar", developer: "Desarrollador", ai: "IA", format: "Formato", tools: "Herramientas", extensions: "Extensiones", help: "Ayuda", tableDesign: "Diseño de tabla", shapeFormat: "Formato de forma" },
     cmd: {
+      objectFormat: "Formato del objeto", editText: "Modificar texto", altText: "Texto alternativo", bringToFront: "Traer al frente", bringForward: "Traer adelante", sendBackward: "Enviar atrás", sendToBack: "Enviar al fondo", rotateRight: "Girar 90° a la derecha", rotateLeft: "Girar 90° a la izquierda", flipVertical: "Voltear verticalmente", flipHorizontal: "Voltear horizontalmente", duplicateObjects: "Duplicar", deleteObjects: "Eliminar objeto",
       aiAssistant: "Panel de IA", aiFormula: "Fórmula con lenguaje natural", aiAnalyze: "Analizar con IA", aiClean: "Limpiar datos con IA", aiReport: "Generar informe con IA", aiExplain: "Explicar con IA", aiHistory: "Cambios hechos por IA",
       fillDown: "Rellenar hacia abajo", fillRight: "Rellenar hacia la derecha",
       new: "Nuevo libro", open: "Abrir", recent: "Recientes", import: "Importar", save: "Guardar", saveAs: "Guardar como",

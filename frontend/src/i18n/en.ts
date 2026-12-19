@@ -910,6 +910,77 @@ export const en: Dictionary = {
       invalid: "The formula can't be read: the cell shows #ERROR!.",
       step: "Step {i} of {n}",
     },
+    drawings: {
+      shapesTitle: "Shapes",
+      iconsTitle: "Icons",
+      search: "Search icons",
+      noIcons: "No icons match that name.",
+      base: {
+        image: "Picture", text: "TextBox", icon: "Graphic"
+      },
+      kinds: {
+        image: "picture", shape: "shape", text: "text box", icon: "icon"
+      },
+      selected: "Object selected: {names}. Use the arrow keys to move it, Delete to remove it, Tab for the next one and Esc to go back to the cells.",
+      tooMany: "Each sheet can have up to {n} objects.",
+      needTwo: "Select two or more objects (three or more to distribute them).",
+      needGroup: "The selected objects are not grouped.",
+      needObject: "First select an object (a picture, a shape, a text box or an icon).",
+      drawHint: "Drag on the sheet to draw the shape, or click to place it at its normal size. Enter places it at the active cell and Esc cancels.",
+      selectHint: "Drag a rectangle around the objects you want to select. Esc ends it.",
+      noObjects: "This sheet has no objects.",
+      noSelection: "Select an object on the sheet to change its format.",
+      inserted: "{name} was inserted.",
+      deleted: "{n} {n|object was|objects were} deleted.",
+      groups: {
+        lines: "Lines", basic: "Basic shapes", arrows: "Block arrows", stars: "Stars", callouts: "Callouts"
+      },
+      shapes: {
+        rect: "Rectangle", roundRect: "Rounded rectangle", ellipse: "Oval", triangle: "Isosceles triangle", rtTriangle: "Right triangle",
+        diamond: "Diamond", parallelogram: "Parallelogram", trapezoid: "Trapezoid", pentagon: "Pentagon", hexagon: "Hexagon",
+        octagon: "Octagon", star5: "5-point star", star4: "4-point star", heart: "Heart", rightArrow: "Right arrow",
+        leftArrow: "Left arrow", upArrow: "Up arrow", downArrow: "Down arrow", leftRightArrow: "Left-right arrow", chevron: "Chevron",
+        homePlate: "Pentagon arrow", mathPlus: "Plus", cloud: "Cloud", wedgeRectCallout: "Rectangular callout",
+        wedgeEllipseCallout: "Oval callout", can: "Cylinder", cube: "Cube", smileyFace: "Smiley face", lightningBolt: "Lightning bolt",
+        line: "Line", arrow: "Arrow"
+      },
+      icons: {
+        "chart-bar": "Bar chart", "chart-line": "Line chart", "chart-pie": "Pie chart", "trending-up": "Trending up",
+        "trending-down": "Trending down", "dollar-sign": "Money", wallet: "Wallet", "credit-card": "Credit card",
+        "piggy-bank": "Piggy bank", receipt: "Receipt", calculator: "Calculator", percent: "Percent", "shopping-cart": "Shopping cart",
+        package: "Package", truck: "Truck", store: "Store", building: "Building", factory: "Factory", briefcase: "Briefcase",
+        users: "People", user: "Person", "user-check": "Verified person", handshake: "Handshake", phone: "Phone", mail: "Mail",
+        "message-circle": "Message", calendar: "Calendar", clock: "Clock", "alarm-clock": "Alarm clock", "check-circle": "Correct",
+        "x-circle": "Incorrect", "alert-triangle": "Warning", info: "Info", "help-circle": "Help", star: "Star", heart: "Heart",
+        "thumbs-up": "Like", "thumbs-down": "Dislike", flag: "Flag", target: "Target", award: "Award", trophy: "Trophy",
+        lightbulb: "Idea", rocket: "Rocket", settings: "Settings", wrench: "Tool", lock: "Locked", unlock: "Unlocked", shield: "Shield",
+        key: "Key", globe: "Globe", "map-pin": "Location", home: "Home", "file-text": "Document", folder: "Folder",
+        clipboard: "Clipboard", database: "Database", server: "Server", cloud: "Cloud", wifi: "Wi-Fi", laptop: "Laptop",
+        smartphone: "Smartphone", printer: "Printer", camera: "Camera", leaf: "Leaf", sun: "Sun", moon: "Moon", zap: "Energy",
+        "arrow-up": "Arrow up", "arrow-down": "Arrow down", "arrow-left": "Arrow left", "arrow-right": "Arrow right"
+      },
+      format: {
+        title: "Format", titleOf: "Format {name}", several: "{n} objects selected: changes apply to all of them.",
+        colors: "Fill and line", fill: "Fill", noFill: "No fill", line: "Line", noLine: "No line", border: "Border",
+        noBorder: "No border", width: "Width (pt)", iconColor: "Icon color", text: "Text", fontSize: "Font size",
+        fontColor: "Font color", fontStyle: "Font style", b: "Bold", i: "Italic", u: "Underline", alignH: "Horizontal alignment",
+        alignV: "Vertical alignment", left: "Left", center: "Center", right: "Right", top: "Top", middle: "Middle", bottom: "Bottom",
+        size: "Size and rotation", w: "Width (px)", h: "Height (px)", lock: "Lock aspect ratio", rotation: "Rotation (°)",
+        identity: "Name and accessibility", name: "Name", alt: "Alt text",
+        altHint: "Describe the object for people who use a screen reader (it is also saved in XLSX and ODS).", arrange: "Arrange"
+      },
+      pane: {
+        title: "Selection", showAll: "Show all", hideAll: "Hide all", show: "Show {name}", hide: "Hide {name}", up: "Bring forward",
+        down: "Send backward", list: "Objects on the sheet, from top to bottom", rename: "Object name"
+      },
+      order: {
+        front: "Bring to front", forward: "Bring forward", backward: "Send backward", back: "Send to back"
+      },
+      align: {
+        left: "Align left", center: "Align center", right: "Align right", top: "Align top", middle: "Align middle",
+        bottom: "Align bottom", distributeH: "Distribute horizontally", distributeV: "Distribute vertically"
+      },
+    },
     watch: {
       title: "Watch Window",
       add: "Add Watch",
@@ -1710,6 +1781,17 @@ export const en: Dictionary = {
       "workbook.too_many": "Your organization reached the maximum number of workbooks.",
       "sheet.too_many": "The workbook reached the maximum number of sheets.",
       "sheet.cut_special": "What you cut can only be pasted in full.",
+      "sheet.image_format": "Unsupported format. Use PNG, JPG, GIF, WebP or BMP.",
+      "sheet.image_too_large": "The picture is larger than 5 MB.",
+      "sheet.image_pixels": "The picture has too many pixels (up to 40 million).",
+      "sheet.image_empty": "The file is empty.",
+      "sheet.image_invalid": "The picture could not be read.",
+      "sheet.image_limit": "The workbook reached the maximum number of pictures.",
+      "sheet.image_space": "The pictures in the workbook already use all the allowed space.",
+      "sheet.image_missing": "The picture is no longer in the workbook.",
+      "sheet.object_invalid": "The object is not valid.",
+      "sheet.object_limit": "The sheet reached the maximum number of objects.",
+      "sheet.object_missing": "The object is no longer on the sheet.",
       "sheet.invalid_range": "That range is not valid.",
       "sheet.outline_depth": "Groups can't be nested more than 7 levels deep.",
       "sheet.evaluate_not_formula": "The active cell doesn't contain a formula.",
@@ -1789,8 +1871,9 @@ export const en: Dictionary = {
       "name.not_found": "That name no longer exists.",
       "name.too_many": "The workbook reached the maximum number of names (1,000).",
     },
-    menu: { file: "File", home: "Home", insert: "Insert", layout: "Page layout", formulas: "Formulas", data: "Data", review: "Review", view: "View", automate: "Automate", developer: "Developer", ai: "AI", format: "Format", tools: "Tools", extensions: "Extensions", help: "Help", tableDesign: "Table design" },
+    menu: { file: "File", home: "Home", insert: "Insert", layout: "Page layout", formulas: "Formulas", data: "Data", review: "Review", view: "View", automate: "Automate", developer: "Developer", ai: "AI", format: "Format", tools: "Tools", extensions: "Extensions", help: "Help", tableDesign: "Table design", shapeFormat: "Shape format" },
     cmd: {
+      objectFormat: "Format object", editText: "Edit text", altText: "Alt text", bringToFront: "Bring to front", bringForward: "Bring forward", sendBackward: "Send backward", sendToBack: "Send to back", rotateRight: "Rotate right 90°", rotateLeft: "Rotate left 90°", flipVertical: "Flip vertical", flipHorizontal: "Flip horizontal", duplicateObjects: "Duplicate", deleteObjects: "Delete object",
       aiAssistant: "AI panel", aiFormula: "Formula from plain language", aiAnalyze: "Analyze with AI", aiClean: "Clean data with AI", aiReport: "Generate report with AI", aiExplain: "Explain with AI", aiHistory: "Changes made by AI",
       fillDown: "Fill down", fillRight: "Fill right",
       new: "New workbook", open: "Open", recent: "Recent", import: "Import", save: "Save", saveAs: "Save as", saveCopy: "Save a copy",

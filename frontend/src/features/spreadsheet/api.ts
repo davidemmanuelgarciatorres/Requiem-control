@@ -37,6 +37,8 @@ export const sheetsApi = {
   evaluate: (id: string, sheet: string, r: number, c: number) => api<EvalResult>(`${base}/${id}/sheets/${sheet}/evaluate?r=${r}&c=${c}`),
   /** Fórmulas → Ventana Inspección: las celdas que se vigilan en el libro, con su valor y su fórmula. */
   watches: (id: string) => api<{ revision: number; watches: WatchItem[] }>(`${base}/${id}/watches`),
+  /** Insertar → Imagen: sube la imagen al libro (el servidor la revisa y la vuelve a codificar); después la usa un objeto. */
+  uploadImage: (id: string, file: File) => uploadFile<{ id: string; width: number; height: number; mime: string }>(`${base}/${id}/images`, file),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>

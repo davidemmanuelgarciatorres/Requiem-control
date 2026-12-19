@@ -689,3 +689,81 @@
   white-space: nowrap; text-overflow: ellipsis;
 }
 .rc-sheet-subtotal__remove { margin-right: auto; }
+
+/* ---- Objetos de dibujo: imágenes, formas, cuadros de texto e íconos (DrawingLayer.tsx) */
+.rc-draw { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 3; pointer-events: none; }
+.rc-draw__item { position: absolute; box-sizing: border-box; pointer-events: auto; transform-origin: 50% 50%; cursor: pointer; touch-action: auto; user-select: none; }
+.rc-draw__item.is-movable { cursor: move; touch-action: none; }
+.rc-draw__item.is-line { pointer-events: none; }
+.rc-draw__item.is-line .rc-draw__hit { pointer-events: stroke; }
+.rc-draw__img { display: block; box-sizing: border-box; width: 100%; height: 100%; object-fit: fill; pointer-events: none; -webkit-user-drag: none; }
+.rc-draw__icon { display: block; pointer-events: none; }
+.rc-draw__svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.rc-draw__hit { fill: none; stroke: transparent; stroke-width: 12px; }
+.rc-draw__text {
+  position: absolute; inset: 0; display: flex; box-sizing: border-box; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.2; font-family: var(--rc-sheet-font, inherit); pointer-events: none;
+}
+.rc-draw__sel { position: absolute; inset: -1px; border: 1px dashed var(--rc-accent); pointer-events: none; }
+.rc-draw__item.is-line .rc-draw__sel { display: none; }
+.rc-draw__group { position: absolute; box-sizing: border-box; border: 1px solid var(--rc-accent); pointer-events: none; }
+.rc-draw__h, .rc-draw__rot {
+  position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; box-sizing: border-box; border: 1px solid var(--rc-accent);
+  background: var(--rc-sheet-bg); border-radius: 2px; pointer-events: auto; touch-action: none; z-index: 1;
+}
+@media (pointer: coarse) {
+  .rc-draw__h, .rc-draw__rot { width: 18px; height: 18px; margin: -9px 0 0 -9px; }
+}
+.rc-draw__h--nw { left: 0; top: 0; cursor: nwse-resize; }
+.rc-draw__h--n { left: 50%; top: 0; cursor: ns-resize; }
+.rc-draw__h--ne { left: 100%; top: 0; cursor: nesw-resize; }
+.rc-draw__h--e { left: 100%; top: 50%; cursor: ew-resize; }
+.rc-draw__h--se { left: 100%; top: 100%; cursor: nwse-resize; }
+.rc-draw__h--s { left: 50%; top: 100%; cursor: ns-resize; }
+.rc-draw__h--sw { left: 0; top: 100%; cursor: nesw-resize; }
+.rc-draw__h--w { left: 0; top: 50%; cursor: ew-resize; }
+.rc-draw__h--end { border-radius: 50%; cursor: crosshair; }
+.rc-draw__rot { left: 50%; top: -22px; border-radius: 50%; cursor: grab; }
+.rc-draw__rot::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 12px; background: var(--rc-accent); }
+.rc-draw-zone { position: absolute; left: var(--hw); top: var(--hh); right: 0; bottom: 0; z-index: 6; cursor: crosshair; touch-action: none; }
+.rc-draw-zone--select { cursor: default; }
+.rc-draw-zone__box { position: absolute; box-sizing: border-box; border: 1px dashed var(--rc-accent); background: color-mix(in srgb, var(--rc-accent) 10%, transparent); pointer-events: none; }
+.rc-draw-zone__box.is-shape { border-style: solid; background: color-mix(in srgb, #4472C4 25%, transparent); }
+.rc-draw-zone__line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.rc-draw-zone__line line { stroke: var(--rc-accent); stroke-width: 2px; }
+.rc-draw-editor {
+  position: absolute; z-index: 8; box-sizing: border-box; margin: 0; resize: none; overflow: auto; border: 2px solid var(--rc-accent);
+  outline: none; line-height: 1.2; font-family: var(--rc-sheet-font, inherit);
+}
+/* Abajo a la derecha, como Buscar, sin llegar a los menús (la pestaña «Formato de forma» queda a la vista). */
+.rc-draw-panel { max-height: max(240px, calc(100dvh - 320px)); }
+.rc-draw-format__set { display: grid; gap: var(--rc-space-2); margin: 0; padding: var(--rc-space-3); border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); min-width: 0; }
+.rc-draw-format__set legend { padding: 0 4px; font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); }
+.rc-draw-format__row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--rc-space-2); }
+.rc-draw-format__row > .rc-form__field { flex: 1 1 110px; min-width: 0; }
+.rc-draw-format__color { display: grid; gap: 4px; font-size: var(--rc-fs-sm); }
+.rc-draw-format__color input { width: 44px; height: 32px; padding: 2px; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-sm, 6px); background: transparent; cursor: pointer; }
+.rc-draw-format__num { flex: 0 1 110px; }
+.rc-draw-format__preview { display: flex; justify-content: center; }
+.rc-draw-format__thumb { position: relative; width: 64px; height: 64px; display: grid; place-items: center; }
+.rc-draw-format__thumb > * { position: relative; }
+.rc-draw-pane { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; }
+.rc-draw-pane__row { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: var(--rc-radius-sm, 6px); }
+.rc-draw-pane__row.is-selected { background: color-mix(in srgb, var(--rc-accent) 16%, transparent); }
+.rc-draw-pane__row.is-hidden .rc-draw-pane__name { color: var(--rc-text-secondary); text-decoration: line-through; }
+.rc-draw-pane__row.is-grouped { padding-left: 16px; }
+.rc-draw-pane__name { flex: 1; min-width: 0; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 4px; }
+.rc-draw-pane__name:focus-visible { outline: 2px solid var(--rc-accent); }
+.rc-draw-pane__rename { flex: 1; min-width: 0; }
+.rc-draw-gallery { display: grid; gap: var(--rc-space-3); }
+.rc-draw-gallery__title { margin: 0 0 6px; font-size: var(--rc-fs-sm); font-weight: 600; color: var(--rc-text-secondary); }
+.rc-draw-gallery__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
+.rc-draw-gallery__grid--icons { max-height: 340px; overflow: auto; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+.rc-draw-gallery__item {
+  display: grid; place-items: center; min-width: 40px; min-height: 40px; padding: 4px; border: 1px solid transparent; border-radius: var(--rc-radius-sm, 6px);
+  background: none; color: var(--rc-text); cursor: pointer;
+}
+.rc-draw-gallery__item:hover, .rc-draw-gallery__item:focus-visible { border-color: var(--rc-accent); background: color-mix(in srgb, var(--rc-accent) 12%, transparent); outline: none; }
+@media (max-width: 767.98px) {
+  .rc-draw-panel { max-height: 50dvh; }
+}

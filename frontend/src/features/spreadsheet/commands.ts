@@ -6,6 +6,10 @@ import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
 import type { Pos } from './Grid';
 
+export type ObjectAction =
+  | 'image' | 'shapes' | 'icons' | 'textBox' | 'select' | 'align' | 'group' | 'ungroup' | 'pane' | 'format' | 'editText' | 'altText'
+  | 'front' | 'forward' | 'backward' | 'back' | 'rotateRight' | 'rotateLeft' | 'flipV' | 'flipH' | 'duplicate' | 'delete';
+
 /** Todo lo que necesitan los comandos; la página lo construye con su estado actual. */
 export type CommandContext = {
   sheet: SheetMeta;
@@ -78,6 +82,9 @@ export type CommandContext = {
   /** Datos → Subtotales: el cuadro con la lista de la celda activa. */
   subtotals: () => void;
   calc: (kind: 'now' | 'auto' | 'manual') => void;
+  /** Objetos de dibujo: Insertar → Imagen, Formas, Íconos y Cuadro de texto; Inicio → Seleccionar objetos; Diseño de
+   * página → Alinear, Agrupar, Desagrupar y Panel de selección; y la pestaña «Formato de forma» del objeto elegido. */
+  objects: (action: ObjectAction) => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
     tooManyBands: string;
@@ -357,5 +364,29 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     calcSheet: () => ctx.calc('now'),
     calcAuto: () => ctx.calc('auto'),
     calcManual: () => ctx.calc('manual'),
+    // Objetos de dibujo
+    image: () => ctx.objects('image'),
+    imageOverCells: () => ctx.objects('image'),
+    shapes: () => ctx.objects('shapes'),
+    icons: () => ctx.objects('icons'),
+    textBox: () => ctx.objects('textBox'),
+    selectObjects: () => ctx.objects('select'),
+    alignObjects: () => ctx.objects('align'),
+    groupObjects: () => ctx.objects('group'),
+    ungroupObjects: () => ctx.objects('ungroup'),
+    selectionPane: () => ctx.objects('pane'),
+    objectFormat: () => ctx.objects('format'),
+    editText: () => ctx.objects('editText'),
+    altText: () => ctx.objects('altText'),
+    bringToFront: () => ctx.objects('front'),
+    bringForward: () => ctx.objects('forward'),
+    sendBackward: () => ctx.objects('backward'),
+    sendToBack: () => ctx.objects('back'),
+    rotateRight: () => ctx.objects('rotateRight'),
+    rotateLeft: () => ctx.objects('rotateLeft'),
+    flipVertical: () => ctx.objects('flipV'),
+    flipHorizontal: () => ctx.objects('flipH'),
+    duplicateObjects: () => ctx.objects('duplicate'),
+    deleteObjects: () => ctx.objects('delete'),
   };
 }

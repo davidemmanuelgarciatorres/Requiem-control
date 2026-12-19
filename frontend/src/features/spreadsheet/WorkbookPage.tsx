@@ -10,7 +10,12 @@ import { errorMessage } from '../auth/errors';
 import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
-import { availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type OutlineAction, type ShiftChoice, type ShiftMode, type TableOption } from './commands';
+import {
+  availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ObjectAction, type OutlineAction, type ShiftChoice, type ShiftMode, type TableOption,
+} from './commands';
+import { FormatPanel, IconGallery, SelectionPane, ShapeGallery } from './DrawingPanels';
+import type { ShapeName } from './model/drawings';
+import { pickImage, useDrawings, type DrawingLabels } from './useDrawings';
 import { CellStyleGallery } from './CellStyleGallery';
 import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
 import { CondManager } from './CondManager';
@@ -95,6 +100,9 @@ type DialogState =
   | { kind: 'subtotals'; sheet: string; list: Rect; columns: { index: number; name: string }[]; initial: SubtotalSpec }
   | { kind: 'tableStyles' }
   | { kind: 'cellStyles' }
+  /** Insertar → Formas e Insertar → Íconos (las galerías). */
+  | { kind: 'shapes' }
+  | { kind: 'icons' }
   | { kind: 'link'; sheet: string; rect: Rect; draft: LinkDraft }
   | { kind: 'resizeTable'; sheet: string; id: string }
   | { kind: 'totalsList'; sheet: string; r: number; c: number; items: ListChoice[]; more: ListChoice; current: string; anchor: ListAnchor | null }
@@ -167,7 +175,7 @@ function WorkbookPage({ id }: { id: string }) {
   const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false, pageBreaks: false, outlineSymbols: true });
   const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' | 'object' } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // Buscar y reemplazar: panel abierto (y `key` cambia al volver a pedirlo) y lo último que se buscó.
   const [find, setFind] = useState<{ mode: FindMode; key: number } | null>(null);
@@ -262,6 +270,92 @@ function WorkbookPage({ id }: { id: string }) {
       if (now !== from && now instanceof HTMLElement && now.matches('input, textarea, select, [contenteditable="true"]')) return;
       gridEl()?.focus({ preventScroll: true });
     });
+  };
+
+  // ---- objetos de dibujo (imágenes, formas, cuadros de texto e íconos)
+
+  const dd = s.drawings;
+  const drawLabels = useMemo<DrawingLabels>(() => ({
+    base: (o) => (o.kind === 'shape' ? dd.shapes[(o.shape ?? 'rect') as ShapeName] ?? dd.shapes.rect : dd.base[o.kind]),
+    kind: (o) => dd.kinds[o.kind],
+    selected: (list) => interpolate(dd.selected, { names: list.join(', ') }),
+    tooMany: dd.tooMany, needTwo: dd.needTwo, needGroup: dd.needGroup, drawHint: dd.drawHint, selectHint: dd.selectHint,
+  }), [dd]);
+  const drawings = useDrawings({
+    workbookId: id, sheet, zoom, readOnly, active: target, send: wbs.sendChecked, notify, fail: (e) => notify(errorText(e)),
+    onMenu: (x, y) => setMenu({ x, y, target: 'object' }), labels: drawLabels,
+  });
+  const objectCommand = (action: ObjectAction) => {
+    const dw = drawings;
+    const any = () => {
+      if (dw.chosen.length) return true;
+      notify(dd.needObject);
+      return false;
+    };
+    switch (action) {
+      case 'image':
+        pickImage((f) => void dw.insertImage(f).then(() => focusGrid()));
+        return;
+      case 'shapes':
+      case 'icons':
+        setDialog({ kind: action });
+        return;
+      case 'textBox':
+        dw.ctl.setMode({ kind: 'draw', shape: 'rect', text: true });
+        focusGrid();
+        return;
+      case 'select':
+        dw.ctl.setMode(dw.ctl.mode?.kind === 'select' ? null : { kind: 'select' });
+        focusGrid();
+        return;
+      case 'align':
+        if (any()) dw.setPanel({ kind: 'format', focus: 'arrange' });
+        return;
+      case 'group':
+        dw.group();
+        return;
+      case 'ungroup':
+        dw.ungroup();
+        return;
+      case 'pane':
+        dw.setPanel(dw.panel?.kind === 'selection' ? null : { kind: 'selection' });
+        return;
+      case 'format':
+        if (any()) dw.setPanel({ kind: 'format' });
+        return;
+      case 'altText':
+        if (any()) dw.setPanel({ kind: 'format', focus: 'alt' });
+        return;
+      case 'editText': {
+        const one = dw.chosen.length === 1 ? dw.chosen[0]! : null;
+        if (one && (one.kind === 'shape' || one.kind === 'text') && one.shape !== 'line' && one.shape !== 'arrow') dw.ctl.startEdit(one.id);
+        else notify(dd.needObject);
+        return;
+      }
+      case 'front':
+      case 'forward':
+      case 'backward':
+      case 'back':
+        if (any()) dw.order(action);
+        return;
+      case 'rotateRight':
+      case 'rotateLeft':
+        if (any()) dw.transform(action === 'rotateRight' ? 'right' : 'left');
+        return;
+      case 'flipV':
+      case 'flipH':
+        if (any()) dw.transform(action);
+        return;
+      case 'duplicate':
+        if (any()) dw.duplicate();
+        return;
+      case 'delete':
+        if (any()) {
+          notify(interpolate(dd.deleted, { n: dw.chosen.length }));
+          dw.remove(dw.chosen.map((o) => o.id));
+        }
+        return;
+    }
   };
 
   // ---- escribir en celdas
@@ -1275,6 +1369,7 @@ function WorkbookPage({ id }: { id: string }) {
     outline: outlineCommand,
     subtotals: () => void openSubtotals(),
     calc,
+    objects: objectCommand,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
     t: {
@@ -1425,9 +1520,13 @@ function WorkbookPage({ id }: { id: string }) {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const menuEntries = (targetKind: 'cell' | 'row' | 'col'): MenuEntry[] => {
-    const ids: string[] = ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
-    if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
+  const menuEntries = (targetKind: 'cell' | 'row' | 'col' | 'object'): MenuEntry[] => {
+    const ids: string[] = targetKind === 'object' ? [] : ['cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'sep'];
+    if (targetKind === 'object') {
+      const one = drawings.chosen.length === 1 ? drawings.chosen[0]! : null;
+      if (one && (one.kind === 'shape' || one.kind === 'text') && one.shape !== 'line' && one.shape !== 'arrow') ids.push('editText');
+      ids.push('duplicateObjects', 'deleteObjects', 'sep', 'bringToFront', 'sendToBack', 'groupObjects', 'ungroupObjects', 'sep', 'objectFormat', 'altText', 'selectionPane');
+    } else if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
     else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
     else ids.push('insertCells', 'deleteCells', 'insertRowAbove', 'insertColLeft', 'deleteRows', 'deleteCols', 'sep', 'clearContents', 'clearFormats', 'merge', 'unmerge', 'sep', 'fillDown', 'fillRight', 'sep', 'sortAsc', 'sortDesc', 'sort', 'filter', 'sep', 'link');
     const labels = s.cmd as Record<string, string>;
@@ -1528,8 +1627,12 @@ function WorkbookPage({ id }: { id: string }) {
           {readOnly ? wb.name : <button type="button" className="rc-sheet-title__btn" title={s.cmd.rename} onClick={handlers.rename}>{wb.name}</button>}
         </h1>
       </header>
-      <MenuBar handlers={handlers} readOnly={readOnly} contextual={activeTable ? ['tableDesign'] : []}
-        checked={{ ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching }} />
+      <MenuBar handlers={handlers} readOnly={readOnly}
+        contextual={[...(activeTable ? (['tableDesign'] as const) : []), ...(drawings.chosen.length ? (['shapeFormat'] as const) : [])]}
+        checked={{
+          ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching,
+          selectObjects: drawings.ctl.mode?.kind === 'select', selectionPane: drawings.panel?.kind === 'selection',
+        }} />
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
       {view.formulaBar && (
@@ -1605,7 +1708,8 @@ function WorkbookPage({ id }: { id: string }) {
             const lk = linkAt(pos);
             if (lk) followLink(lk);
             return !!lk;
-          }} />
+          }}
+          drawings={drawings.ctl} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
@@ -1672,6 +1776,32 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'evaluate' && (
         <EvaluateDialog workbookId={id} sheetId={dialog.sheet} sheetName={dialog.name} r={dialog.r} c={dialog.c} describeError={errorText} onClose={closeDialog} />
+      )}
+      {drawings.panel?.kind === 'format' && (
+        <FormatPanel dw={drawings} focus={drawings.panel.focus} onClose={() => {
+          drawings.setPanel(null);
+          focusGrid();
+        }} />
+      )}
+      {drawings.panel?.kind === 'selection' && (
+        <SelectionPane dw={drawings} onClose={() => {
+          drawings.setPanel(null);
+          focusGrid();
+        }} />
+      )}
+      {dialog?.kind === 'shapes' && (
+        <ShapeGallery onClose={closeDialog} onPick={(shape) => {
+          setDialog(null);
+          drawings.ctl.setMode({ kind: 'draw', shape, text: false });
+          focusGrid();
+        }} />
+      )}
+      {dialog?.kind === 'icons' && (
+        <IconGallery onClose={closeDialog} onPick={(icon, svg) => {
+          setDialog(null);
+          void drawings.insertIcon(icon, svg);
+          focusGrid();
+        }} />
       )}
       {watching && (
         <WatchPanel workbookId={id} revision={wb.revision} sheets={sheets} sheetId={sheet.id} rect={rect} settings={wb.settings} readOnly={readOnly}

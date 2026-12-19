@@ -15,6 +15,9 @@ import { axes, HEADER_HEIGHT, HEADER_WIDTH } from './layout';
 import { turnedAlign } from './measure';
 import { allGroups, maxLevel, spansOf, type OutlineAxis } from './model/outline';
 import { OutlineLane, OutlineLevels, type OutlineLabels } from './OutlineGutter';
+import { DrawingEditor, DrawingLayer, DrawingZone } from './DrawingLayer';
+import { boxOf, type Drawing } from './model/drawings';
+import type { DrawingCtl } from './useDrawings';
 
 export type Pos = { r: number; c: number };
 export type Selection = { active: Pos; anchor: Pos; focus: Pos };
@@ -87,6 +90,8 @@ type Props = {
   /** Esquema de la hoja (Datos → Agrupar): el margen con los botones de nivel y el «−»/«+» de cada grupo. Sin esto (o
    * sin grupos), no hay margen. */
   outline?: { labels: OutlineLabels; readOnly: boolean; onToggle: (axis: OutlineAxis, index: number, level: number, collapse: boolean) => void; onLevel: (axis: OutlineAxis, level: number) => void } | null;
+  /** Objetos de dibujo de la hoja (imágenes, formas, íconos…): se dibujan encima de las celdas. */
+  drawings?: DrawingCtl | null;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -420,6 +425,8 @@ export function Grid(p: Props) {
   };
 
   const onBodyPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    // Un clic en una celda deja de elegir los objetos (el clic en un objeto no llega hasta aquí).
+    if (p.drawings?.selected.size) p.drawings.select([]);
     if (e.button === 2) {
       const pos = hitCell(e.clientX, e.clientY);
       if (!contains(sel, pos.r, pos.c)) selectTo(pos, false);
@@ -580,6 +587,12 @@ export function Grid(p: Props) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (p.editing) return;
+    // Con objetos elegidos (o en «Seleccionar objetos» o al dibujar una forma), las teclas son para ellos.
+    const dw = p.drawings;
+    if (dw && (dw.selected.size || dw.mode) && dw.onKey(e)) {
+      e.preventDefault();
+      return;
+    }
     const f = e.altKey && e.key === 'ArrowDown' ? filterHeadAt(active.r, active.c) : undefined;
     if (f && !f.readOnly) {
       // Como Excel: Alt+↓ en un título abre la ventana de filtro de esa columna.
@@ -745,7 +758,21 @@ export function Grid(p: Props) {
   };
 
   const wrapClass = `rc-grid-wrap${p.gridlines ? '' : ' no-gridlines'}${drag ? ' is-dragging' : ''}`;
-  const announce = p.labels.cell(a1(active.r, active.c), activeText);
+  const announce = p.drawings?.announce || p.labels.cell(a1(active.r, active.c), activeText);
+  const dw = p.drawings ?? null;
+  const layer = (part: (o: Drawing) => boolean, ox: number, oy: number) => dw && <DrawingLayer ctl={dw} rows={rows} cols={cols} ox={ox} oy={oy} part={part} />;
+  const toSheet = (clientX: number, clientY: number) => {
+    const rect = bodyRef.current!.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    return { x: x < frozenW ? x : x + scroll.x, y: y < frozenH ? y : y + scroll.y };
+  };
+  // El cuadro para escribir el texto de una forma: en la pantalla, donde se ve la forma.
+  const editedObj = dw?.editing ? dw.objects.find((o) => o.id === dw.editing!.id) : undefined;
+  const editedBox = editedObj && (() => {
+    const b = boxOf(dw!.preview?.[editedObj.id] ?? editedObj, rows, cols);
+    return { ...b, left: hw + b.left - (editedObj.c >= fc ? scroll.x : 0), top: hh + b.top - (editedObj.r >= fr ? scroll.y : 0) };
+  })();
   const am = mergeAt(active);
   const ac = am ? { r: am.r0, c: am.c0 } : active;
   // aria-activedescendant solo apunta a una celda que está dibujada.
@@ -813,6 +840,7 @@ export function Grid(p: Props) {
             {renderBlock(r0, r1, c0, c1, 0, 0)}
             {circleMarks(r0, r1, c0, c1, 0, 0)}
             {selectionBox(0, 0)}
+            {layer((o) => o.r >= fr && o.c >= fc, 0, 0)}
             {p.pageLines && (() => {
               const { area, rows: pr, cols: pc, manualRows, manualCols } = p.pageLines;
               const left = cols.start(area.c0);
@@ -841,6 +869,7 @@ export function Grid(p: Props) {
                     {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
                     {circleMarks(0, fr - 1, c0, c1, scroll.x, 0)}
                     {selectionBox(scroll.x, 0)}
+                    {layer((o) => o.r < fr && o.c >= fc, scroll.x, 0)}
                   </div>
                 )}
                 {fc > 0 && (
@@ -848,6 +877,7 @@ export function Grid(p: Props) {
                     {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
                     {circleMarks(r0, r1, 0, fc - 1, 0, scroll.y)}
                     {selectionBox(0, scroll.y)}
+                    {layer((o) => o.r >= fr && o.c < fc, 0, scroll.y)}
                   </div>
                 )}
                 {fr > 0 && fc > 0 && (
@@ -855,6 +885,7 @@ export function Grid(p: Props) {
                     {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
                     {circleMarks(0, fr - 1, 0, fc - 1, 0, 0)}
                     {selectionBox(0, 0)}
+                    {layer((o) => o.r < fr && o.c < fc, 0, 0)}
                   </div>
                 )}
               </div>
@@ -862,6 +893,8 @@ export function Grid(p: Props) {
           </div>
         </div>
         <span className="sr-only" aria-live="polite">{announce}</span>
+        {dw?.mode && <DrawingZone ctl={dw} toSheet={toSheet} zoom={zoom} onWheel={(dx, dy) => bodyRef.current?.scrollBy(dx, dy)} />}
+        {dw && editedBox && <DrawingEditor ctl={dw} box={editedBox} zoom={zoom} onDone={() => bodyRef.current?.focus({ preventScroll: true })} />}
         {resizing && (
           <div className={`rc-grid-guide rc-grid-guide--${resizing.axis}`} aria-hidden="true"
             style={resizing.axis === 'col'
