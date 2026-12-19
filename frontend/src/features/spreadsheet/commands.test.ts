@@ -26,7 +26,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
-    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), findReplace: spy('findReplace'), sort: spy('sort'),
+    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
     shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'),
     t: {

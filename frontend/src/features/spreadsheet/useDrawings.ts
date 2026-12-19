@@ -6,16 +6,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { interpolate } from '../../lib/format';
 import { sheetsApi } from './api';
+import type { ChartCtx } from './DrawingLayer';
 import { axes, type Axis } from './layout';
 import {
   aligned, boxOf, DEFAULT_FONT, deleteOp, duplicated, grouped, LINES, MAX_OBJECTS, newId, nextName, objectsOf, orderOp, placed, putOp, reordered, withGroups,
-  type AlignMode, type Box, type Drawing, type OrderMode, type ShapeDrawing, type ShapeName,
+  type AlignMode, type Box, type ChartDrawing, type Drawing, type OrderMode, type ShapeDrawing, type ShapeName,
 } from './model/drawings';
+import { CHART_H, CHART_W, type ChartFields } from './model/charts';
 import type { Op, OpsResult, SheetMeta } from './model/types';
 import type { Pos } from './Grid';
 
 export type DrawMode = null | { kind: 'select' } | { kind: 'draw'; shape: ShapeName; text: boolean };
-export type DrawingPanel = null | { kind: 'format'; focus?: 'arrange' | 'alt' } | { kind: 'selection' };
+export type FormatFocus = 'arrange' | 'alt' | 'elements' | 'colors';
+export type DrawingPanel = null | { kind: 'format'; focus?: FormatFocus } | { kind: 'selection' };
 
 export type DrawingLabels = {
   base: (o: Pick<Drawing, 'kind'> & { shape?: string }) => string;
@@ -54,6 +57,9 @@ export type DrawingCtl = {
   selectIn: (box: Box) => void;
   onKey: (e: KeyboardEvent<HTMLElement>) => boolean;
   menu: (x: number, y: number) => void;
+  /** Abre el panel Formato del objeto elegido (doble clic en un gráfico). */
+  format: () => void;
+  chart: ChartCtx;
 };
 
 type Options = {
@@ -67,6 +73,7 @@ type Options = {
   fail: (e: unknown) => void;
   onMenu: (x: number, y: number) => void;
   labels: DrawingLabels;
+  chart: ChartCtx;
 };
 
 const FIT = { w: 480, h: 320 }; // tamaño máximo de una imagen al insertarla (px al 100 %)
@@ -216,6 +223,13 @@ export function useDrawings(o: Options) {
     [o.workbookId, o.active, base, insert],
   );
 
+  /** Insertar → Gráfico: con su tamaño normal, con la esquina en (r, c). */
+  const insertChart = useCallback(
+    (fields: ChartFields, at: Pos) =>
+      insert([{ ...base('chart'), ...fields, kind: 'chart', r: at.r, c: at.c, w: CHART_W, h: CHART_H } satisfies ChartDrawing]),
+    [base, insert],
+  );
+
   /** Cambia el color de un ícono: se vuelve a dibujar su imagen (la que viaja en XLSX y ODS). */
   const recolorIcon = useCallback(
     async (obj: Drawing, fill: string, svg: SVGSVGElement | null) => {
@@ -286,8 +300,9 @@ export function useDrawings(o: Options) {
 
   const transform = useCallback(
     (how: 'right' | 'left' | 'flipH' | 'flipV') => {
-      if (!chosen.length || readOnly) return;
-      commit(chosen.map((x) => {
+      const turnable = chosen.filter((x) => x.kind !== 'chart'); // un gráfico no se gira ni se voltea (Excel tampoco)
+      if (!turnable.length || readOnly) return;
+      commit(turnable.map((x) => {
         if (how === 'flipH') return { ...x, fh: !x.fh };
         if (how === 'flipV') return { ...x, fv: !x.fv };
         let rot = x.rot + (how === 'right' ? 90 : -90);
@@ -405,7 +420,8 @@ export function useDrawings(o: Options) {
       }
       if (e.altKey && (k === 'ArrowLeft' || k === 'ArrowRight')) {
         // Como Excel: Alt+← y Alt+→ giran 15°.
-        commit(chosen.map((x) => {
+        const turnable = chosen.filter((x) => x.kind !== 'chart');
+        if (turnable.length) commit(turnable.map((x) => {
           let rot = x.rot + (k === 'ArrowRight' ? 15 : -15);
           if (rot > 180) rot -= 360;
           if (rot <= -180) rot += 360;
@@ -463,10 +479,10 @@ export function useDrawings(o: Options) {
 
   const ctl: DrawingCtl = {
     sheet: sheetId, objects, selected, preview, readOnly, editing, mode, announce, imageUrl, select, setPreview, commit, startEdit, setEditValue, endEdit,
-    setMode, drawIn, selectIn, onKey, menu: o.onMenu,
+    setMode, drawIn, selectIn, onKey, menu: o.onMenu, format: () => setPanel({ kind: 'format' }), chart: o.chart,
   };
   return {
-    ctl, chosen, panel, setPanel, insertImage, insertIcon, recolorIcon, remove, order, align, group, ungroup, transform, duplicate, setHidden, rows, cols,
+    ctl, chosen, panel, setPanel, insertImage, insertIcon, insertChart, recolorIcon, remove, order, align, group, ungroup, transform, duplicate, setHidden, rows, cols,
   };
 }
 

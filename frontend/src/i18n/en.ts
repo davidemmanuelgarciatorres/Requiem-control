@@ -916,10 +916,10 @@ export const en: Dictionary = {
       search: "Search icons",
       noIcons: "No icons match that name.",
       base: {
-        image: "Picture", text: "TextBox", icon: "Graphic"
+        image: "Picture", text: "TextBox", icon: "Graphic", chart: "Chart"
       },
       kinds: {
-        image: "picture", shape: "shape", text: "text box", icon: "icon"
+        image: "picture", shape: "shape", text: "text box", icon: "icon", chart: "chart"
       },
       selected: "Object selected: {names}. Use the arrow keys to move it, Delete to remove it, Tab for the next one and Esc to go back to the cells.",
       tooMany: "Each sheet can have up to {n} objects.",
@@ -979,6 +979,67 @@ export const en: Dictionary = {
       align: {
         left: "Align left", center: "Align center", right: "Align right", top: "Align top", middle: "Align middle",
         bottom: "Align bottom", distributeH: "Distribute horizontally", distributeV: "Distribute vertically"
+      },
+    },
+    charts: {
+      insertTitle: "Insert chart", changeTitle: "Change chart type", recommended: "Recommended charts", all: "All charts",
+      types: "Chart types",
+      families: {
+        column: "Column", line: "Line", pie: "Pie", bar: "Bar", area: "Area", scatter: "X Y (Scatter)", radar: "Radar",
+        histogram: "Histogram", waterfall: "Waterfall", funnel: "Funnel", combo: "Combo", surface: "Surface", map: "Map"
+      },
+      variants: {
+        columnClustered: "Clustered column", columnStacked: "Stacked column", columnPercent: "100% stacked column",
+        barClustered: "Clustered bar", barStacked: "Stacked bar", barPercent: "100% stacked bar", line: "Line",
+        lineMarkers: "Line with markers", lineStacked: "Stacked line", linePercent: "100% stacked line", area: "Area",
+        areaStacked: "Stacked area", areaPercent: "100% stacked area", pie: "Pie", doughnut: "Doughnut", scatter: "Scatter",
+        scatterSmooth: "Scatter with smooth lines and markers", scatterLines: "Scatter with straight lines and markers",
+        scatterLinesOnly: "Scatter with straight lines", bubble: "Bubble", radar: "Radar", radarMarkers: "Radar with markers",
+        histogram: "Histogram", pareto: "Pareto", waterfall: "Waterfall", funnel: "Funnel", comboLine: "Clustered column - Line",
+        comboLine2: "Clustered column - Line on secondary axis"
+      },
+      soon: "Coming soon",
+      needData: "Select the cells with the chart data (with their headers) and try again.",
+      needChart: "Select a chart first.",
+      preview: "Preview", loading: "Reading the data…",
+      title: "Chart Title", increase: "Increase", decrease: "Decrease", total: "Total",
+      trendNames: { linear: "Linear", exp: "Exponential", log: "Logarithmic", poly: "Polynomial", power: "Power", movavg: "Moving average" },
+      trendOf: "{kind} ({series})",
+      truncated: "The chart uses more cells than are read at once: the first ones are shown.",
+      noSource: "This chart has no single data range: change its series from “Select data”.",
+      saved: "Downloaded the image “{name}”.", imageError: "Couldn't create the chart image.",
+      data: {
+        title: "Select data source", range: "Chart data range", rangeHint: "For example, A1:C7 or 'Sheet 1'!A1:C7.",
+        apply: "Use the range", switch: "Switch row/column", series: "Series", add: "Add", remove: "Remove", up: "Move up", down: "Move down",
+        name: "Series name", nameHint: "Text or a cell (for example, =B1).", values: "Series values", cats: "Horizontal axis labels (categories)",
+        x: "X values", y: "Y values", sizes: "Bubble sizes", hidden: "Show data in hidden rows and columns", blanks: "Empty cells",
+        blankGap: "Gaps", blankZero: "Zero", blankSpan: "Connect data points with a line",
+        badRange: "Type a valid range (for example, A1:C7).", noSeries: "The chart needs at least one series.", seriesN: "Series{n}",
+        empty: "That range has no data."
+      },
+      format: {
+        elements: "Chart elements", titleShow: "Show the title", titleText: "Title text", titleAuto: "Empty: the series name or “Chart Title”.",
+        legend: "Legend", legendPos: { none: "None", right: "Right", left: "Left", top: "Top", bottom: "Bottom" },
+        labels: "Data labels", axisX: "Horizontal axis", axisY: "Vertical axis", axisY2: "Secondary vertical axis", axisTitle: "Axis title",
+        gridY: "Horizontal gridlines", gridX: "Vertical gridlines",
+        style: "Colors and fill", palette: "Colors",
+        palettes: {
+          colorful1: "Colorful 1", colorful2: "Colorful 2", colorful3: "Colorful 3", colorful4: "Colorful 4", mono1: "Monochromatic 1",
+          mono2: "Monochromatic 2", mono3: "Monochromatic 3", mono4: "Monochromatic 4", mono5: "Monochromatic 5", mono6: "Monochromatic 6"
+        },
+        background: "Chart fill", plotFill: "Plot area fill", border: "Chart border", none: "None", textColor: "Text color",
+        axes: "Axes", show: "Show the axis", min: "Minimum", max: "Maximum", major: "Major unit", autoHint: "Empty: automatic.",
+        log: "Logarithmic scale", reverse: "In reverse order", numFmt: "Number format", numFmtHint: "For example, #,##0 or 0%. Empty: the cells' format.",
+        series: "Series", pickSeries: "Series", color: "Color", autoColor: "Automatic color", lineWidth: "Line width (pt)", noLine: "No line",
+        markers: "Markers", smooth: "Smoothed line", seriesLabels: "Series data labels", labelsInherit: "Same as the chart",
+        on: "Yes", off: "No", type: "Series chart type", secondary: "Plot on the secondary axis", hide: "Hide the series (chart filter)",
+        trend: "Trendline", trendNone: "None", order: "Order", period: "Period", forward: "Forecast forward (periods)",
+        backward: "Forecast backward (periods)", eq: "Display equation on chart", r2: "Display R-squared value",
+        trendName: "Trendline name", trendColor: "Trendline color",
+        options: "Chart options", gap: "Gap width (%)", overlap: "Series overlap (%)", hole: "Doughnut hole size (%)",
+        bins: "Bins", binsAuto: "Automatic", binsWidth: "Bin width", binsCount: "Number of bins",
+        overflow: "Overflow bin (greater than)", underflow: "Underflow bin (less than or equal to)", totals: "Points that are totals",
+        noTotals: "The data hasn't been read yet."
       },
     },
     watch: {
@@ -1790,6 +1851,7 @@ export const en: Dictionary = {
       "sheet.image_space": "The pictures in the workbook already use all the allowed space.",
       "sheet.image_missing": "The picture is no longer in the workbook.",
       "sheet.object_invalid": "The object is not valid.",
+      "sheet.chart_invalid": "The chart is not valid: check the ranges of its series.",
       "sheet.object_limit": "The sheet reached the maximum number of objects.",
       "sheet.object_missing": "The object is no longer on the sheet.",
       "sheet.invalid_range": "That range is not valid.",
@@ -1871,8 +1933,9 @@ export const en: Dictionary = {
       "name.not_found": "That name no longer exists.",
       "name.too_many": "The workbook reached the maximum number of names (1,000).",
     },
-    menu: { file: "File", home: "Home", insert: "Insert", layout: "Page layout", formulas: "Formulas", data: "Data", review: "Review", view: "View", automate: "Automate", developer: "Developer", ai: "AI", format: "Format", tools: "Tools", extensions: "Extensions", help: "Help", tableDesign: "Table design", shapeFormat: "Shape format" },
+    menu: { file: "File", home: "Home", insert: "Insert", layout: "Page layout", formulas: "Formulas", data: "Data", review: "Review", view: "View", automate: "Automate", developer: "Developer", ai: "AI", format: "Format", tools: "Tools", extensions: "Extensions", help: "Help", tableDesign: "Table design", shapeFormat: "Shape format", chartDesign: "Chart design" },
     cmd: {
+      changeChartType: "Change chart type", selectData: "Select data", switchRowCol: "Switch row/column", chartElements: "Add chart element", chartColors: "Change colors", saveChartImage: "Save as picture",
       objectFormat: "Format object", editText: "Edit text", altText: "Alt text", bringToFront: "Bring to front", bringForward: "Bring forward", sendBackward: "Send backward", sendToBack: "Send to back", rotateRight: "Rotate right 90°", rotateLeft: "Rotate left 90°", flipVertical: "Flip vertical", flipHorizontal: "Flip horizontal", duplicateObjects: "Duplicate", deleteObjects: "Delete object",
       aiAssistant: "AI panel", aiFormula: "Formula from plain language", aiAnalyze: "Analyze with AI", aiClean: "Clean data with AI", aiReport: "Generate report with AI", aiExplain: "Explain with AI", aiHistory: "Changes made by AI",
       fillDown: "Fill down", fillRight: "Fill right",

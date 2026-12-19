@@ -6,6 +6,7 @@ import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
 import type { Pos } from './Grid';
 
+export type ChartAction = 'insert' | 'changeType' | 'selectData' | 'switchRowCol' | 'elements' | 'colors' | 'saveImage';
 export type ObjectAction =
   | 'image' | 'shapes' | 'icons' | 'textBox' | 'select' | 'align' | 'group' | 'ungroup' | 'pane' | 'format' | 'editText' | 'altText'
   | 'front' | 'forward' | 'backward' | 'back' | 'rotateRight' | 'rotateLeft' | 'flipV' | 'flipH' | 'duplicate' | 'delete';
@@ -85,6 +86,8 @@ export type CommandContext = {
   /** Objetos de dibujo: Insertar → Imagen, Formas, Íconos y Cuadro de texto; Inicio → Seleccionar objetos; Diseño de
    * página → Alinear, Agrupar, Desagrupar y Panel de selección; y la pestaña «Formato de forma» del objeto elegido. */
   objects: (action: ObjectAction) => void;
+  /** Insertar → Gráfico y la pestaña Diseño de gráfico. */
+  charts: (action: ChartAction) => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
     tooManyBands: string;
@@ -388,5 +391,12 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     flipHorizontal: () => ctx.objects('flipH'),
     duplicateObjects: () => ctx.objects('duplicate'),
     deleteObjects: () => ctx.objects('delete'),
+    chart: () => ctx.charts('insert'),
+    changeChartType: () => ctx.charts('changeType'),
+    selectData: () => ctx.charts('selectData'),
+    switchRowCol: () => ctx.charts('switchRowCol'),
+    chartElements: () => ctx.charts('elements'),
+    chartColors: () => ctx.charts('colors'),
+    saveChartImage: () => ctx.charts('saveImage'),
   };
 }

@@ -110,6 +110,7 @@ class Series(BaseModel):
     smooth: bool = False  # línea suavizada
     labels: bool | None = None  # etiquetas de datos de esta serie (None = las del gráfico)
     trend: Trend | None = None
+    hide: bool = False  # Filtros de gráfico: la serie sigue en el gráfico pero no se dibuja
 
     @field_validator("name")
     @classmethod
@@ -217,14 +218,13 @@ class ChartFields(BaseModel):
 
 def normalize(obj: dict[str, Any]) -> dict[str, Any]:
     """Lo que no tiene sentido en un gráfico se quita: no se gira ni se voltea (Excel tampoco), las series de otro tipo
-    solo existen en columnas, líneas y áreas, y los tipos con una sola serie se quedan con la primera."""
+    solo existen en columnas, líneas y áreas. Circular, histograma, Pareto, cascada y embudo dibujan solo la primera
+    serie, pero las demás se conservan (como Excel) para que volver a otro tipo no las pierda."""
     obj = {**obj, "rot": 0, "fh": False, "fv": False}
     kind = obj["chart"]
     series = [dict(s) for s in obj["series"]]
     if kind not in COMBO_TYPES:
         series = [{**s, "type": None, "axis2": False} for s in series]
-    if kind in ("pie", "histogram", "pareto", "waterfall", "funnel"):
-        series = series[:1]  # circular, histograma, Pareto, cascada y embudo usan una serie (Excel también)
     obj["series"] = series
     return obj
 

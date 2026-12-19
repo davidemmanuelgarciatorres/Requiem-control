@@ -858,10 +858,10 @@ export const es = {
       search: "Buscar íconos",
       noIcons: "No hay íconos con ese nombre.",
       base: {
-        image: "Imagen", text: "CuadroTexto", icon: "Gráfico"
+        image: "Imagen", text: "CuadroTexto", icon: "Gráfico", chart: "Gráfico"
       },
       kinds: {
-        image: "imagen", shape: "forma", text: "cuadro de texto", icon: "ícono"
+        image: "imagen", shape: "forma", text: "cuadro de texto", icon: "ícono", chart: "gráfico"
       },
       selected: "Objeto seleccionado: {names}. Usa las flechas para moverlo, Supr para eliminarlo, Tab para pasar al siguiente y Esc para volver a las celdas.",
       tooMany: "Cada hoja puede tener hasta {n} objetos.",
@@ -926,6 +926,67 @@ export const es = {
         left: "Alinear a la izquierda", center: "Alinear al centro", right: "Alinear a la derecha", top: "Alinear arriba",
         middle: "Alinear al medio", bottom: "Alinear abajo", distributeH: "Distribuir horizontalmente",
         distributeV: "Distribuir verticalmente"
+      },
+    },
+    charts: {
+      insertTitle: "Insertar gráfico", changeTitle: "Cambiar tipo de gráfico", recommended: "Gráficos recomendados", all: "Todos los gráficos",
+      types: "Tipos de gráfico",
+      families: {
+        column: "Columna", line: "Línea", pie: "Circular", bar: "Barra", area: "Área", scatter: "X Y (Dispersión)", radar: "Radial",
+        histogram: "Histograma", waterfall: "Cascada", funnel: "Embudo", combo: "Cuadro combinado", surface: "Superficie", map: "Mapa"
+      },
+      variants: {
+        columnClustered: "Columna agrupada", columnStacked: "Columna apilada", columnPercent: "Columna 100 % apilada",
+        barClustered: "Barra agrupada", barStacked: "Barra apilada", barPercent: "Barra 100 % apilada", line: "Línea",
+        lineMarkers: "Línea con marcadores", lineStacked: "Línea apilada", linePercent: "Línea 100 % apilada", area: "Área",
+        areaStacked: "Área apilada", areaPercent: "Área 100 % apilada", pie: "Circular", doughnut: "Anillo", scatter: "Dispersión",
+        scatterSmooth: "Dispersión con líneas suavizadas y marcadores", scatterLines: "Dispersión con líneas rectas y marcadores",
+        scatterLinesOnly: "Dispersión con líneas rectas", bubble: "Burbujas", radar: "Radial", radarMarkers: "Radial con marcadores",
+        histogram: "Histograma", pareto: "Pareto", waterfall: "Cascada", funnel: "Embudo", comboLine: "Columna agrupada - Línea",
+        comboLine2: "Columna agrupada - Línea en eje secundario"
+      },
+      soon: "Próximamente",
+      needData: "Selecciona las celdas con los datos del gráfico (con sus títulos) y vuelve a intentarlo.",
+      needChart: "Selecciona primero un gráfico.",
+      preview: "Vista previa", loading: "Leyendo los datos…",
+      title: "Título del gráfico", increase: "Aumento", decrease: "Disminución", total: "Total",
+      trendNames: { linear: "Lineal", exp: "Exponencial", log: "Logarítmica", poly: "Polinómica", power: "Potencial", movavg: "Media móvil" },
+      trendOf: "{kind} ({series})",
+      truncated: "El gráfico usa más celdas de las que se leen de una vez: se muestran las primeras.",
+      noSource: "Este gráfico no tiene un solo rango de datos: cambia las series desde «Seleccionar datos».",
+      saved: "Se descargó la imagen «{name}».", imageError: "No se pudo crear la imagen del gráfico.",
+      data: {
+        title: "Seleccionar origen de datos", range: "Rango de datos del gráfico", rangeHint: "Por ejemplo, A1:C7 o 'Hoja 1'!A1:C7.",
+        apply: "Usar el rango", switch: "Cambiar fila/columna", series: "Series", add: "Agregar", remove: "Quitar", up: "Subir", down: "Bajar",
+        name: "Nombre de la serie", nameHint: "Un texto o una celda (por ejemplo, =B1).", values: "Valores de la serie", cats: "Rótulos del eje horizontal (categorías)",
+        x: "Valores X", y: "Valores Y", sizes: "Tamaños de burbuja", hidden: "Mostrar datos en filas y columnas ocultas", blanks: "Celdas vacías",
+        blankGap: "Espacios", blankZero: "Cero", blankSpan: "Conectar los puntos con una línea",
+        badRange: "Escribe un rango válido (por ejemplo, A1:C7).", noSeries: "El gráfico necesita al menos una serie.", seriesN: "Serie {n}",
+        empty: "Ese rango no tiene datos."
+      },
+      format: {
+        elements: "Elementos del gráfico", titleShow: "Mostrar el título", titleText: "Texto del título", titleAuto: "Vacío: el nombre de la serie o «Título del gráfico».",
+        legend: "Leyenda", legendPos: { none: "Ninguna", right: "Derecha", left: "Izquierda", top: "Arriba", bottom: "Abajo" },
+        labels: "Etiquetas de datos", axisX: "Eje horizontal", axisY: "Eje vertical", axisY2: "Eje vertical secundario", axisTitle: "Título del eje",
+        gridY: "Líneas de división horizontales", gridX: "Líneas de división verticales",
+        style: "Colores y fondo", palette: "Colores",
+        palettes: {
+          colorful1: "Multicolor 1", colorful2: "Multicolor 2", colorful3: "Multicolor 3", colorful4: "Multicolor 4", mono1: "Monocromático 1",
+          mono2: "Monocromático 2", mono3: "Monocromático 3", mono4: "Monocromático 4", mono5: "Monocromático 5", mono6: "Monocromático 6"
+        },
+        background: "Fondo del gráfico", plotFill: "Fondo del área de trazado", border: "Borde del gráfico", none: "Ninguno", textColor: "Color del texto",
+        axes: "Ejes", show: "Mostrar el eje", min: "Mínimo", max: "Máximo", major: "Unidad mayor", autoHint: "Vacío: automático.",
+        log: "Escala logarítmica", reverse: "En orden inverso", numFmt: "Formato de número", numFmtHint: "Por ejemplo, #,##0 o 0 %. Vacío: el de las celdas.",
+        series: "Series", pickSeries: "Serie", color: "Color", autoColor: "Color automático", lineWidth: "Grosor de línea (pt)", noLine: "Sin línea",
+        markers: "Marcadores", smooth: "Línea suavizada", seriesLabels: "Etiquetas de datos de la serie", labelsInherit: "Como el gráfico",
+        on: "Sí", off: "No", type: "Tipo de la serie", secondary: "Trazar en el eje secundario", hide: "Ocultar la serie (filtro del gráfico)",
+        trend: "Línea de tendencia", trendNone: "Ninguna", order: "Orden", period: "Período", forward: "Pronóstico hacia adelante (períodos)",
+        backward: "Pronóstico hacia atrás (períodos)", eq: "Presentar la ecuación en el gráfico", r2: "Presentar el valor R cuadrado",
+        trendName: "Nombre de la línea de tendencia", trendColor: "Color de la línea de tendencia",
+        options: "Opciones del gráfico", gap: "Ancho del intervalo (%)", overlap: "Superposición de series (%)", hole: "Tamaño del agujero (%)",
+        bins: "Rangos", binsAuto: "Automático", binsWidth: "Ancho del rango", binsCount: "Número de rangos",
+        overflow: "Rango de desbordamiento (mayor que)", underflow: "Rango de subdesbordamiento (menor o igual que)", totals: "Puntos que son totales",
+        noTotals: "Los datos todavía no se leen."
       },
     },
     watch: {
@@ -1796,6 +1857,7 @@ export const es = {
       "sheet.image_space": "Las imágenes del libro ya ocupan todo el espacio permitido.",
       "sheet.image_missing": "La imagen ya no está en el libro.",
       "sheet.object_invalid": "El objeto no es válido.",
+      "sheet.chart_invalid": "El gráfico no es válido: revisa los rangos de sus series.",
       "sheet.object_limit": "La hoja llegó al máximo de objetos.",
       "sheet.object_missing": "El objeto ya no está en la hoja.",
       "sheet.invalid_range": "Ese rango no es válido.",
@@ -1877,8 +1939,9 @@ export const es = {
       "name.not_found": "Ese nombre ya no existe.",
       "name.too_many": "El libro llegó al máximo de nombres (1,000).",
     },
-    menu: { file: "Archivo", home: "Inicio", insert: "Insertar", layout: "Diseño de página", formulas: "Fórmulas", data: "Datos", review: "Revisar", view: "Vista", automate: "Automatizar", developer: "Desarrollador", ai: "IA", format: "Formato", tools: "Herramientas", extensions: "Extensiones", help: "Ayuda", tableDesign: "Diseño de tabla", shapeFormat: "Formato de forma" },
+    menu: { file: "Archivo", home: "Inicio", insert: "Insertar", layout: "Diseño de página", formulas: "Fórmulas", data: "Datos", review: "Revisar", view: "Vista", automate: "Automatizar", developer: "Desarrollador", ai: "IA", format: "Formato", tools: "Herramientas", extensions: "Extensiones", help: "Ayuda", tableDesign: "Diseño de tabla", shapeFormat: "Formato de forma", chartDesign: "Diseño de gráfico" },
     cmd: {
+      changeChartType: "Cambiar tipo de gráfico", selectData: "Seleccionar datos", switchRowCol: "Cambiar entre filas y columnas", chartElements: "Agregar elemento de gráfico", chartColors: "Cambiar colores", saveChartImage: "Guardar como imagen",
       objectFormat: "Formato del objeto", editText: "Modificar texto", altText: "Texto alternativo", bringToFront: "Traer al frente", bringForward: "Traer adelante", sendBackward: "Enviar atrás", sendToBack: "Enviar al fondo", rotateRight: "Girar 90° a la derecha", rotateLeft: "Girar 90° a la izquierda", flipVertical: "Voltear verticalmente", flipHorizontal: "Voltear horizontalmente", duplicateObjects: "Duplicar", deleteObjects: "Eliminar objeto",
       aiAssistant: "Panel de IA", aiFormula: "Fórmula con lenguaje natural", aiAnalyze: "Analizar con IA", aiClean: "Limpiar datos con IA", aiReport: "Generar informe con IA", aiExplain: "Explicar con IA", aiHistory: "Cambios hechos por IA",
       fillDown: "Rellenar hacia abajo", fillRight: "Rellenar hacia la derecha",

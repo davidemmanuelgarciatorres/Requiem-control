@@ -119,6 +119,8 @@ def write_xlsx(ws: Any, sheet: Any, images: dict[str, bytes]) -> None:
     """Prepara los objetos de la hoja; el escritor del libro los pone en su dibujo al guardar."""
     objs = []
     for o in dw.load(getattr(sheet, "objects", None)):
+        if o["kind"] == "chart":
+            continue  # los gráficos todavía no se escriben en XLSX (documentado en SPREADSHEET.md)
         if o["kind"] in ("image", "icon") and (not o.get("image") or o["image"] not in images):
             continue  # un ícono sin su dibujo PNG o una imagen que ya no está: no hay qué escribir
         objs.append(o)

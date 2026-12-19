@@ -5,12 +5,18 @@
  * cuadrícula (Tab, flechas…) y el Panel de selección los lista por nombre.
  */
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { ChartView, type ChartText } from './ChartView';
 import type { Axis } from './layout';
+import type { ChartData } from './model/charts';
 import { ICONS } from './model/icons';
 import {
   angleTo, bounds, boxOf, LINES, placed, resized, resizedRotated, shapePath, type Box, type Drawing, type ResizeHandle,
 } from './model/drawings';
+import type { WorkbookSettings } from './model/types';
 import type { DrawingCtl } from './useDrawings';
+
+/** Lo que hace falta para dibujar los gráficos: sus datos (del servidor), los textos y el formato de números. */
+export type ChartCtx = { data: Readonly<Record<string, ChartData>>; text: ChartText; settings: Pick<WorkbookSettings, 'locale' | 'decimal'> };
 
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const PX_PER_PT = 4 / 3;
@@ -177,11 +183,12 @@ export function DrawingLayer({ ctl, rows, cols, ox, oy, part }: LayerProps) {
     const editing = ctl.editing?.id === o.id;
     return (
       <div key={o.id} className={`rc-draw__item${isSel ? ' is-selected' : ''}${line ? ' is-line' : ''}${isSel && !ctl.readOnly ? ' is-movable' : ''}`}
-        style={style} data-object={o.name}
+        style={style} data-object={o.name} data-id={o.id}
         onPointerDown={(e) => startMove(e, o0)} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel}
         onDoubleClick={(e) => {
           e.stopPropagation();
           if (o.kind === 'shape' || o.kind === 'text') ctl.startEdit(o.id);
+          else if (o.kind === 'chart' && !ctl.readOnly) ctl.format();
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -189,10 +196,10 @@ export function DrawingLayer({ ctl, rows, cols, ox, oy, part }: LayerProps) {
           if (!ctl.selected.has(o.id)) ctl.select([o.id]);
           ctl.menu(e.clientX, e.clientY);
         }}>
-        <Content o={o} w={b.width} h={b.height} zoom={zoom} url={ctl.imageUrl} hideText={editing} />
+        <Content o={o} w={b.width} h={b.height} zoom={zoom} url={ctl.imageUrl} hideText={editing} chart={ctl.chart} />
         {isSel && <span className="rc-draw__sel" />}
         {single?.id === o.id && !ctl.readOnly && (
-          <Handles target={[o0]} shown={o} line={line} rotate={!line} onStart={startHandle} onMove={onMove} onUp={onUp} onCancel={onCancel} />
+          <Handles target={[o0]} shown={o} line={line} rotate={!line && o.kind !== 'chart'} onStart={startHandle} onMove={onMove} onUp={onUp} onCancel={onCancel} />
         )}
       </div>
     );
@@ -255,9 +262,13 @@ function snap45(from: { x: number; y: number }, to: { x: number; y: number }) {
 }
 
 /** Lo que se ve de un objeto (sin la selección). También lo usan las vistas previas de los paneles. */
-export function Content({ o, w, h, zoom, url, hideText = false }: {
-  o: Drawing; w: number; h: number; zoom: number; url: (image: string) => string; hideText?: boolean;
+export function Content({ o, w, h, zoom, url, hideText = false, chart }: {
+  o: Drawing; w: number; h: number; zoom: number; url: (image: string) => string; hideText?: boolean; chart: ChartCtx;
 }) {
+  if (o.kind === 'chart') {
+    // Se dibuja al 100 % y el navegador lo escala (con el zoom de la hoja o en la miniatura del panel).
+    return <ChartView chart={o} data={chart.data[o.id] ?? null} width={o.w} height={o.h} settings={chart.settings} text={chart.text} />;
+  }
   const flip = o.fh || o.fv ? `scale(${o.fh ? -1 : 1}, ${o.fv ? -1 : 1})` : undefined;
   if (o.kind === 'image') {
     const border = o.line ? `${Math.max(1, o.lw * PX_PER_PT * zoom)}px solid ${o.line}` : undefined;

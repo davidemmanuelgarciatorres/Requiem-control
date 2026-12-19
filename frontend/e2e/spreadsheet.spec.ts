@@ -2098,6 +2098,125 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('charts: insert from one cell with the recommended chart, live values, rows that grow the range, change type, format with a trendline, switch row/column, save as picture, undo and reload', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await expect(cell(page, 'A1')).toBeVisible();
+    const rows = [['Mes', 'Ventas', 'Costos'], ['Ene', '100', '60'], ['Feb', '140', '70'], ['Mar', '90', '50'], ['Abr', '160', '80']];
+    for (const [i, row] of rows.entries()) {
+      for (const [j, v] of row.entries()) await typeIn(page, `${'ABC'[j]}${i + 1}`, v);
+    }
+    const chart = page.locator('.rc-draw__item[data-object="Gráfico 1"]');
+    const svg = chart.locator('svg[data-chart]');
+    const bar = (title: string) => chart.locator('title', { hasText: title });
+
+    // Insertar → Gráfico desde una celda: toma el bloque de datos y recomienda columnas agrupadas.
+    await goTo(page, 'B3');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Gráfico', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insertar gráfico' });
+    await expect(dialog.getByRole('tab', { name: 'Gráficos recomendados' })).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.getByRole('button', { name: 'Columna agrupada' })).toHaveAttribute('aria-pressed', 'true');
+    const preview = dialog.getByRole('figure', { name: 'Vista previa' });
+    await expect(preview).toHaveAttribute('aria-busy', 'false');
+    await expect(preview.locator('title', { hasText: 'Ventas · Feb: 140' })).toHaveCount(1);
+    const r = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    // Todos los gráficos: los que todavía no se dibujan dicen «Próximamente».
+    await dialog.getByRole('tab', { name: 'Todos los gráficos' }).click();
+    await expect(dialog.getByRole('button', { name: /Superficie/ })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: /Superficie/ })).toContainText('Próximamente');
+    await dialog.getByRole('button', { name: 'Aplicar' }).click();
+    await expect(chart).toBeVisible();
+    await expect(chart).toHaveClass(/is-selected/);
+    await expect(svg).toHaveAttribute('data-chart', 'column');
+    await expect(bar('Costos · Abr: 80')).toHaveCount(1);
+    await expect(chart.locator('.rc-chart__legend')).toContainText('Ventas');
+    await expect(chart.locator('.rc-chart__legend')).toContainText('Costos');
+    await expect(menu(page, 'Diseño de gráfico')).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Los valores vienen de las celdas: al cambiar una, el gráfico cambia.
+    await typeIn(page, 'B2', '300');
+    await expect(bar('Ventas · Ene: 300')).toHaveCount(1);
+    // Una fila insertada dentro de los datos agranda el rango de las series (como Excel).
+    await goTo(page, 'A4');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Insertar fila arriba' }).click();
+    await typeIn(page, 'A4', 'Feb½');
+    await typeIn(page, 'B4', '120');
+    await expect(bar('Ventas · Feb½: 120')).toHaveCount(1);
+
+    // Diseño de gráfico → Seleccionar datos: el rango creció con la fila.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    await page.getByRole('menuitem', { name: 'Seleccionar datos' }).click();
+    const data = page.getByRole('dialog', { name: 'Seleccionar origen de datos' });
+    await expect(data.getByLabel('Rango de datos del gráfico')).toHaveValue(/\$A\$1:\$C\$6$/);
+    await expect(data.getByLabel('Valores de la serie')).toHaveValue(/\$B\$2:\$B\$6$/);
+    await data.getByRole('button', { name: 'Cancelar' }).click();
+
+    // Cambiar tipo de gráfico → Línea con marcadores; deshacer vuelve a columnas.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    await page.getByRole('menuitem', { name: 'Cambiar tipo de gráfico' }).click();
+    const types = page.getByRole('dialog', { name: 'Cambiar tipo de gráfico' });
+    await types.getByRole('button', { name: 'Línea', exact: true }).click();
+    await types.getByRole('button', { name: 'Línea con marcadores' }).click();
+    await types.getByRole('button', { name: 'Aplicar' }).click();
+    await expect(svg).toHaveAttribute('data-chart', 'line');
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(svg).toHaveAttribute('data-chart', 'column');
+
+    // Agregar elemento de gráfico: el panel Formato con el título y una línea de tendencia con su ecuación.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    await page.getByRole('menuitem', { name: 'Agregar elemento de gráfico' }).click();
+    const panel = page.getByRole('dialog', { name: 'Formato de Gráfico 1' });
+    await panel.getByLabel('Texto del título').fill('Resultados');
+    await panel.getByLabel('Texto del título').press('Enter');
+    await expect(chart.locator('.rc-chart__title')).toHaveText('Resultados');
+    await panel.getByLabel('Línea de tendencia').selectOption({ label: 'Lineal' });
+    await expect(chart.locator('.rc-chart__legend')).toContainText('Lineal (Ventas)');
+    await panel.getByLabel('Presentar la ecuación en el gráfico').check();
+    await expect(chart.locator('[data-trend-label]').first()).toContainText('y =');
+    await panel.getByRole('button', { name: 'Cerrar' }).click();
+
+    // Cambiar entre filas y columnas: una serie por mes.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    await page.getByRole('menuitem', { name: 'Cambiar entre filas y columnas' }).click();
+    await expect(chart.locator('.rc-chart__legend')).toContainText('Abr');
+    await expect(bar('Abr · Costos: 80')).toHaveCount(1);
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+
+    // Guardar como imagen: un PNG con el nombre del gráfico.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Guardar como imagen' }).click();
+    const png = await download;
+    expect(png.suggestedFilename()).toBe('Gráfico 1.png');
+    const bytes = await readFile((await png.path())!);
+    expect(bytes.subarray(1, 4).toString()).toBe('PNG');
+
+    // Se queda al recargar; Supr lo elimina y Ctrl+Z lo devuelve.
+    await page.reload();
+    await expect(chart.locator('.rc-chart__title')).toHaveText('Resultados');
+    await expect(bar('Abr · Costos: 80')).toHaveCount(1);
+    await chart.click();
+    await page.keyboard.press('Delete');
+    await expect(chart).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expect(chart).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

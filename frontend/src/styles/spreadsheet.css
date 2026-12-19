@@ -767,3 +767,46 @@
 @media (max-width: 767.98px) {
   .rc-draw-panel { max-height: 50dvh; }
 }
+
+/* ---- Gráficos (ChartView.tsx, ChartDialog.tsx, ChartFormat.tsx). El gráfico conserva sus colores (los de Office) en los
+   dos temas, como una imagen: así se ve igual al imprimirlo y al abrirlo en Excel o LibreOffice. */
+.rc-chart { display: block; width: 100%; height: 100%; overflow: hidden; }
+.rc-draw-format__sub { margin: var(--rc-space-2) 0 0; font-size: var(--rc-fs-sm); font-weight: 600; color: var(--rc-text-secondary); }
+.rc-chart-palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; }
+.rc-chart-palette {
+  display: flex; gap: 2px; padding: 6px; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-sm, 6px); background: none; cursor: pointer;
+}
+.rc-chart-palette span { flex: 1; height: 14px; border-radius: 2px; }
+.rc-chart-palette[aria-checked='true'] { border-color: var(--rc-accent); box-shadow: 0 0 0 1px var(--rc-accent); }
+.rc-chart-palette:focus-visible { outline: 2px solid var(--rc-accent); outline-offset: 1px; }
+.rc-chart-dialog { display: grid; gap: var(--rc-space-3); }
+.rc-chart-dialog__tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rc-glass-border); }
+.rc-chart-dialog__tabs [aria-selected='true'] { border-bottom: 2px solid var(--rc-accent); border-radius: 0; }
+.rc-chart-dialog__body { display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); gap: var(--rc-space-3); align-items: start; }
+.rc-chart-dialog__list { display: grid; gap: 2px; max-height: 420px; overflow: auto; }
+.rc-chart-dialog__main { display: grid; gap: var(--rc-space-2); min-width: 0; }
+.rc-chart-dialog__variants { display: flex; flex-wrap: wrap; gap: 4px; }
+.rc-chart-dialog__name { margin: 0; font-weight: 600; }
+.rc-chart-type {
+  display: inline-grid; place-items: center; min-width: 48px; min-height: 44px; padding: 6px; border: 1px solid transparent;
+  border-radius: var(--rc-radius-sm, 6px); background: none; color: var(--rc-text); cursor: pointer; font: inherit;
+}
+.rc-chart-type--wide { display: flex; justify-content: flex-start; gap: 10px; text-align: left; flex-wrap: wrap; }
+.rc-chart-type:hover:not(:disabled), .rc-chart-type:focus-visible { border-color: var(--rc-accent); outline: none; }
+.rc-chart-type[aria-pressed='true'] { border-color: var(--rc-accent); background: color-mix(in srgb, var(--rc-accent) 16%, transparent); }
+.rc-chart-type:disabled { opacity: 0.55; cursor: default; }
+.rc-chart-type__soon { flex-basis: 100%; padding-left: 30px; font-size: var(--rc-fs-xs, 0.75rem); color: var(--rc-text-secondary); }
+.rc-chart-preview { position: relative; margin: 0; width: 100%; aspect-ratio: 480 / 288; border-radius: var(--rc-radius-sm, 6px); overflow: hidden; }
+.rc-chart-preview__note {
+  position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 4px; font-size: var(--rc-fs-sm);
+  background: color-mix(in srgb, #000 60%, transparent); color: #fff;
+}
+.rc-chart-preview__note--error { right: 8px; background: color-mix(in srgb, #b91c1c 85%, transparent); }
+.rc-chart-data { display: grid; gap: var(--rc-space-3); }
+.rc-chart-data__row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rc-chart-data__row > .rc-input { flex: 1 1 180px; min-width: 0; }
+.rc-chart-data__grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--rc-space-3); }
+@media (max-width: 767.98px) {
+  .rc-chart-dialog__body, .rc-chart-data__grid { grid-template-columns: minmax(0, 1fr); }
+  .rc-chart-dialog__list { max-height: 180px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}

@@ -5,6 +5,7 @@
  * de las formas, pasar de la posición en pantalla al ancla, alinear, distribuir, agrupar y cambiar el orden.
  */
 import type { Axis } from '../layout';
+import { chartOf, type ChartFields } from './charts';
 import type { Op } from './types';
 
 export const SHAPES = [
@@ -34,7 +35,9 @@ export type ShapeDrawing = Base & {
   kind: 'shape' | 'text'; shape: ShapeName; fill: string | null; line: string | null; lw: number; text: string; font: DrawingFont;
 };
 export type IconDrawing = Base & { kind: 'icon'; icon: string; fill: string; image: string | null };
-export type Drawing = ImageDrawing | ShapeDrawing | IconDrawing;
+/** Un gráfico (ver `charts.ts`). */
+export type ChartDrawing = Base & ChartFields & { kind: 'chart' };
+export type Drawing = ImageDrawing | ShapeDrawing | IconDrawing | ChartDrawing;
 
 export const MAX_OBJECTS = 500;
 export const MAX_PX = 20000;
@@ -43,7 +46,9 @@ const BASE_DEFAULTS = { name: '', alt: '', x: 0, y: 0, rot: 0, fh: false, fv: fa
 
 /** Los objetos de una hoja tal como llegan (con los valores predeterminados escritos). */
 export function objectsOf(raw: unknown): Drawing[] {
-  return Array.isArray(raw) ? (raw as Drawing[]).map((o) => ({ ...BASE_DEFAULTS, ...o }) as Drawing) : [];
+  return Array.isArray(raw)
+    ? (raw as Drawing[]).map((o) => (o.kind === 'chart' ? chartOf({ ...BASE_DEFAULTS, ...o }) : { ...BASE_DEFAULTS, ...o }) as Drawing)
+    : [];
 }
 
 export const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);

@@ -8,10 +8,12 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, FlipHorizontal2, FlipVertical2, X } fr
 import { usePreferences } from '../../app/preferences';
 import { interpolate } from '../../lib/format';
 import { Modal } from './Chrome';
+import { ChartFormat } from './ChartFormat';
 import { Content } from './DrawingLayer';
+import { ColorField, NumField, TextField } from './DrawingFields';
 import { ICONS, ICON_NAMES } from './model/icons';
 import { LINES, MAX_PX, SHAPE_GROUPS, shapePath, type AlignMode, type Drawing, type OrderMode, type ShapeName } from './model/drawings';
-import type { Drawings } from './useDrawings';
+import type { Drawings, FormatFocus } from './useDrawings';
 
 type Dict = ReturnType<typeof usePreferences>['t']['sheets']['drawings'];
 
@@ -78,78 +80,11 @@ export function IconGallery({ onPick, onClose }: { onPick: (icon: string, svg: S
   );
 }
 
-/** Un campo de color que guarda al cerrar el selector (no con cada paso del arrastre). */
-function ColorField({ label, value, disabled, onPick }: { label: string; value: string; disabled: boolean; onPick: (c: string) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  const pick = useRef(onPick);
-  useEffect(() => {
-    pick.current = onPick;
-  });
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const on = () => pick.current(el.value.toUpperCase());
-    el.addEventListener('change', on);
-    return () => el.removeEventListener('change', on);
-  }, []);
-  return (
-    <label className="rc-draw-format__color">
-      <span>{label}</span>
-      <input ref={ref} type="color" defaultValue={value} key={value} disabled={disabled} />
-    </label>
-  );
-}
-
-/** Un número que se guarda al salir del campo o con Intro. */
-function NumField({ label, value, min, max, step, disabled, onSet }: {
-  label: string; value: number; min: number; max: number; step: number; disabled: boolean; onSet: (v: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const done = () => {
-    if (draft === null) return;
-    const v = Number(draft.replace(',', '.'));
-    setDraft(null);
-    if (Number.isFinite(v) && v !== value) onSet(Math.max(min, Math.min(max, v)));
-  };
-  return (
-    <label className="rc-form__field rc-draw-format__num">
-      <span>{label}</span>
-      <input className="rc-input" type="number" inputMode="decimal" min={min} max={max} step={step} disabled={disabled}
-        value={draft ?? String(Math.round(value * 100) / 100)} onChange={(e) => setDraft(e.target.value)} onBlur={done}
-        onKeyDown={(e) => { if (e.key === 'Enter') done(); }} />
-    </label>
-  );
-}
-
-function TextField({ label, value, disabled, multiline, max, hint, id, onSet }: {
-  label: string; value: string; disabled: boolean; multiline?: boolean; max: number; hint?: string; id: string; onSet: (v: string) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const done = () => {
-    if (draft === null) return;
-    setDraft(null);
-    if (draft !== value) onSet(draft.slice(0, max));
-  };
-  const common = {
-    id, className: 'rc-input', disabled, maxLength: max, value: draft ?? value, onBlur: done,
-    'aria-describedby': hint ? `${id}-hint` : undefined,
-  };
-  return (
-    <div className="rc-form__field">
-      <label htmlFor={id}>{label}</label>
-      {multiline
-        ? <textarea {...common} rows={3} onChange={(e) => setDraft(e.target.value)} />
-        : <input {...common} type="text" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') done(); }} />}
-      {hint && <small id={`${id}-hint`} className="rc-form__hint">{hint}</small>}
-    </div>
-  );
-}
-
 const ALIGNS: AlignMode[] = ['left', 'center', 'right', 'top', 'middle', 'bottom', 'distributeH', 'distributeV'];
 const ORDERS: OrderMode[] = ['front', 'forward', 'backward', 'back'];
 
 /** Formato del objeto (o de los objetos) elegidos. Cada cambio es una operación con deshacer. */
-export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: 'arrange' | 'alt'; onClose: () => void }) {
+export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: FormatFocus; onClose: () => void }) {
   const { t } = usePreferences();
   const d = t.sheets.drawings;
   const f = d.format;
@@ -162,7 +97,9 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: 'arr
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const target = focus === 'alt' ? el.querySelector<HTMLElement>('#rc-draw-alt') : focus === 'arrange' ? el.querySelector<HTMLElement>('#rc-draw-arrange button') : null;
+    const target = focus === 'alt' ? el.querySelector<HTMLElement>('#rc-draw-alt')
+      : focus === 'arrange' ? el.querySelector<HTMLElement>('#rc-draw-arrange button')
+        : focus ? el.querySelector<HTMLElement>(`#rc-chart-${focus} input, #rc-chart-${focus} button`) : null;
     (target ?? el.querySelector<HTMLElement>('input, button'))?.focus();
   }, [focus]);
 
@@ -172,7 +109,7 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: 'arr
   };
   const shapes = objs.filter((o): o is Extract<Drawing, { kind: 'shape' | 'text' }> => o.kind === 'shape' || o.kind === 'text');
   const filled = shapes.filter((o) => !LINES.has(o.shape));
-  const lined = objs.filter((o) => o.kind !== 'icon');
+  const lined = objs.filter((o) => o.kind !== 'icon' && o.kind !== 'chart');
   const icons = objs.filter((o) => o.kind === 'icon');
   const firstShape = shapes[0];
   const firstFilled = filled[0];
@@ -190,9 +127,14 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: 'arr
         {one && (
           <div className="rc-draw-format__preview" aria-hidden="true">
             <div className="rc-draw-format__thumb">
-              <Content o={{ ...one, rot: 0 }} w={64} h={Math.max(8, Math.min(64, (64 * one.h) / Math.max(one.w, 1)))} zoom={0.5} url={dw.ctl.imageUrl} />
+              <Content o={{ ...one, rot: 0 }} w={64} h={Math.max(8, Math.min(64, (64 * one.h) / Math.max(one.w, 1)))} zoom={0.5} url={dw.ctl.imageUrl} chart={dw.ctl.chart} />
             </div>
           </div>
+        )}
+        {one?.kind === 'chart' && (
+          // Mientras se guarda un cambio, el panel ya lo muestra (y el siguiente cambio parte de él).
+          <ChartFormat chart={(dw.ctl.preview?.[one.id] as typeof one | undefined) ?? one} data={dw.ctl.chart.data[one.id] ?? null} readOnly={ro}
+            onChange={(next) => dw.ctl.commit([next])} />
         )}
         {(filled.length > 0 || lined.length > 0 || icons.length > 0) && (
           <fieldset className="rc-draw-format__set">
@@ -287,13 +229,13 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: 'arr
               <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} disabled={ro} />
               <span>{f.lock}</span>
             </label>
-            <div className="rc-draw-format__row">
+            {one.kind !== 'chart' && <div className="rc-draw-format__row">
               <NumField label={f.rotation} value={one.rot} min={-360} max={360} step={1} disabled={ro} onSet={(rot) => apply((o) => ({ ...o, rot }))} />
               <button type="button" className="rc-sheet-tool" aria-label={t.sheets.cmd.flipHorizontal} title={t.sheets.cmd.flipHorizontal} aria-pressed={one.fh} disabled={ro}
                 onClick={() => dw.transform('flipH')}><FlipHorizontal2 size={16} /></button>
               <button type="button" className="rc-sheet-tool" aria-label={t.sheets.cmd.flipVertical} title={t.sheets.cmd.flipVertical} aria-pressed={one.fv} disabled={ro}
                 onClick={() => dw.transform('flipV')}><FlipVertical2 size={16} /></button>
-            </div>
+            </div>}
           </fieldset>
         )}
         {one && (

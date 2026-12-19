@@ -12,6 +12,7 @@ from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets import chart_data, condformat, ranged, validation
+from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import watches as wt
 from app.sheets.calc import steps, xl
@@ -603,6 +604,17 @@ def chart_values(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> dict[str, An
     sheet = _live_sheet(db, wb, sheet_id)
     settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
     return {"revision": wb.revision, **chart_data.sheet_charts(db, live_sheets(db, wb.id), sheet, settings)}
+
+
+def chart_preview(db: Session, wb: Workbook, sheet_id: uuid.UUID, raw: dict[str, Any]) -> dict[str, Any]:
+    """Los datos de un gráfico que todavía no se inserta (la vista previa de «Insertar gráfico»). Solo lee."""
+    _live_sheet(db, wb, sheet_id)
+    try:
+        chart = dw.validate({"id": "preview", "r": 0, "c": 0, "w": 480, "h": 288, **raw, "kind": "chart"})
+    except ValueError as e:
+        raise ApiError(422, "sheet.chart_invalid", "El gráfico no es válido.", {"detail": str(e)[:500]}) from e
+    settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
+    return {"revision": wb.revision, **chart_data.preview(db, live_sheets(db, wb.id), chart, settings)}
 
 
 def watch_values(db: Session, wb: Workbook) -> dict[str, Any]:

@@ -172,7 +172,8 @@ def _num_text(n: float, decimal: str) -> str:
 
 def bins(values: list[float], spec: dict[str, Any], decimal: str) -> tuple[list[str], list[float]]:
     """Histograma como Excel: el primer intervalo es [mín, mín + ancho] y los demás (a, b]; el ancho automático sigue
-    la regla de referencia normal de Scott. Con desbordamiento y subdesbordamiento, los extremos van juntos."""
+    la regla de referencia normal de Scott, redondeado a tres cifras para que los intervalos se lean. Con
+    desbordamiento y subdesbordamiento, los extremos van juntos."""
     if not values:
         return [], []
     under, over = spec.get("under"), spec.get("over")
@@ -195,7 +196,7 @@ def bins(values: list[float], spec: dict[str, Any], decimal: str) -> tuple[list[
         else:
             n = len(mid)
             sd = math.sqrt(sum((v - sum(mid) / n) ** 2 for v in mid) / (n - 1)) if n > 1 else 0.0
-            width = 3.5 * sd / n ** (1 / 3) if sd > 0 else 1.0
+            width = float(f"{3.5 * sd / n ** (1 / 3):.3g}") if sd > 0 else 1.0
         count = max(1, math.ceil(span / width - 1e-9)) if span > 0 else 1
         if spec.get("count"):
             count = int(spec["count"])
@@ -430,6 +431,14 @@ def chart_values(chart: dict[str, Any], rd: _Reader, decimal: str) -> dict[str, 
                 pairs = [(x, y) for x, y in zip(xs, s["values"], strict=False) if y is not None]
                 s["trend"] = trendline([x for x, _ in pairs], [y for _, y in pairs], spec["trend"], decimal)
     return out
+
+
+def preview(
+    db: Session, sheets: list[WorkbookSheet], chart: dict[str, Any], settings: dict[str, Any]
+) -> dict[str, Any]:
+    budget = _Budget()
+    out = chart_values(chart, _Reader(db, sheets, settings, budget), str(settings.get("decimal", ".")))
+    return {"chart": out, "truncated": budget.truncated}
 
 
 def sheet_charts(

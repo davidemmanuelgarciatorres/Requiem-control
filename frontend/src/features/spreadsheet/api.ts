@@ -1,4 +1,5 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
+import type { ChartData, ChartFields } from './model/charts';
 import type { CfMark, CfRule } from './model/condformat';
 import type { EvalResult } from './model/evaluate';
 import type { FindRequest, FindResult } from './model/find';
@@ -39,6 +40,12 @@ export const sheetsApi = {
   watches: (id: string) => api<{ revision: number; watches: WatchItem[] }>(`${base}/${id}/watches`),
   /** Insertar → Imagen: sube la imagen al libro (el servidor la revisa y la vuelve a codificar); después la usa un objeto. */
   uploadImage: (id: string, file: File) => uploadFile<{ id: string; width: number; height: number; mime: string }>(`${base}/${id}/images`, file),
+  /** Los datos de los gráficos de la hoja (los lee y calcula el servidor), por identificador del gráfico. */
+  charts: (id: string, sheet: string) =>
+    api<{ revision: number; charts: Record<string, ChartData>; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/charts`),
+  /** Los datos de un gráfico que todavía no está en la hoja (la vista previa de Insertar gráfico y Seleccionar datos). */
+  chartPreview: (id: string, sheet: string, chart: Partial<ChartFields>) =>
+    api<{ revision: number; chart: ChartData; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/charts/preview`, { method: 'POST', body: { chart } }),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>

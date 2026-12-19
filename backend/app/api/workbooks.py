@@ -322,6 +322,23 @@ def charts(
     return service.chart_values(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
 
 
+class ChartPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chart: dict[str, Any]
+
+
+@router.post("/{workbook_id}/sheets/{sheet_id}/charts/preview")
+def chart_preview(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    body: ChartPreviewIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Los datos de un gráfico que todavía no está en la hoja (vista previa de «Insertar gráfico»). No cambia nada."""
+    return service.chart_preview(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id, body.chart)
+
+
 @router.get("/{workbook_id}/sheets/{sheet_id}/evaluate")
 def evaluate(
     workbook_id: UUID,

@@ -11,10 +11,18 @@ import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
 import {
-  availableHandlers, defaultShift, shiftOps, wholeLines, type CommandContext, type ObjectAction, type OutlineAction, type ShiftChoice, type ShiftMode, type TableOption,
+  availableHandlers, defaultShift, shiftOps, wholeLines, type ChartAction, type CommandContext, type ObjectAction, type OutlineAction, type ShiftChoice, type ShiftMode,
+  type TableOption,
 } from './commands';
+import { ChartTypeDialog, SelectDataDialog, seriesForRange } from './ChartDialog';
+import { chartImage, type ChartText } from './ChartView';
+import type { ChartCtx } from './DrawingLayer';
 import { FormatPanel, IconGallery, SelectionPane, ShapeGallery } from './DrawingPanels';
-import type { ShapeName } from './model/drawings';
+import {
+  guessLayout, newChart, recommended as recommendCharts, rangeRef, seriesFrom, VARIANTS, variantById, variantOf, withVariant, type ChartFields, type Layout,
+} from './model/charts';
+import type { ChartDrawing, ShapeName } from './model/drawings';
+import { useChartData } from './useChartData';
 import { pickImage, useDrawings, type DrawingLabels } from './useDrawings';
 import { CellStyleGallery } from './CellStyleGallery';
 import { CondFormatMenu, CondQuickDialog, type QuickKind } from './CondFormatMenu';
@@ -71,6 +79,8 @@ import { useCondMarks } from './useCondMarks';
 import { blockCount, useWorkbook } from './useWorkbook';
 
 type DialogState =
+  | { kind: 'chartInsert'; block: Rect; layout: Layout & { by: 'col' | 'row' }; at: Pos; recommended: string[] }
+  | { kind: 'chartType' | 'chartData'; id: string }
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
   | { kind: 'info' | 'history' | 'settings' | 'shortcuts' | 'numberFormat' | 'errors' | 'trace' | 'import' | 'importInto' | 'names' | 'defineName' | 'print' | 'orientation' }
@@ -274,6 +284,23 @@ function WorkbookPage({ id }: { id: string }) {
 
   // ---- objetos de dibujo (imágenes, formas, cuadros de texto e íconos)
 
+  // Gráficos: sus datos los lee el servidor cada vez que el libro cambia (solo si la hoja tiene gráficos).
+  const cx = s.charts;
+  const rawObjects = sheet?.objects;
+  const hasCharts = useMemo(() => Array.isArray(rawObjects) && rawObjects.some((o) => (o as { kind?: string }).kind === 'chart'), [rawObjects]);
+  // Si los gráficos piden más celdas de las que se leen de una vez, se avisa (se dibujan las primeras).
+  const chartData = useChartData(id, sheetId, hasCharts, revisionNow, () => notify(cx.truncated));
+  const chartText = useMemo<ChartText>(() => ({
+    title: cx.title, increase: cx.increase, decrease: cx.decrease, total: cx.total,
+    trend: (kind, series) => interpolate(cx.trendOf, { kind: (cx.trendNames as Record<string, string>)[kind] ?? kind, series }),
+  }), [cx]);
+  const fmtLocale = wb?.settings.locale ?? 'es-MX';
+  const fmtDecimal = wb?.settings.decimal ?? '.';
+  const chartCtx = useMemo<ChartCtx>(
+    () => ({ data: chartData.charts, text: chartText, settings: { locale: fmtLocale, decimal: fmtDecimal } }),
+    [chartData.charts, chartText, fmtLocale, fmtDecimal],
+  );
+
   const dd = s.drawings;
   const drawLabels = useMemo<DrawingLabels>(() => ({
     base: (o) => (o.kind === 'shape' ? dd.shapes[(o.shape ?? 'rect') as ShapeName] ?? dd.shapes.rect : dd.base[o.kind]),
@@ -283,7 +310,7 @@ function WorkbookPage({ id }: { id: string }) {
   }), [dd]);
   const drawings = useDrawings({
     workbookId: id, sheet, zoom, readOnly, active: target, send: wbs.sendChecked, notify, fail: (e) => notify(errorText(e)),
-    onMenu: (x, y) => setMenu({ x, y, target: 'object' }), labels: drawLabels,
+    onMenu: (x, y) => setMenu({ x, y, target: 'object' }), labels: drawLabels, chart: chartCtx,
   });
   const objectCommand = (action: ObjectAction) => {
     const dw = drawings;
@@ -357,6 +384,103 @@ function WorkbookPage({ id }: { id: string }) {
         return;
     }
   };
+
+  // ---- gráficos (Insertar → Gráfico y Diseño de gráfico)
+
+  const chosenChart = (): ChartDrawing | null => {
+    const one = drawings.chosen.find((o): o is ChartDrawing => o.kind === 'chart');
+    return one ?? null;
+  };
+  const chartCommand = (action: ChartAction) => {
+    if (!sheet) return;
+    if (action === 'insert') {
+      if (readOnly) return;
+      // Como Excel: con una sola celda elegida, el bloque de datos que la rodea; con un rango, ese rango.
+      const one = rect.r0 === rect.r1 && rect.c0 === rect.c1;
+      sheetsApi.region(id, sheet.id, rect, one).then((reg) => {
+        if (reg.empty) {
+          notify(cx.needData);
+          return;
+        }
+        const [r0, c0, r1, c1] = reg.range;
+        const block = { r0, c0, r1, c1 };
+        const layout = guessLayout(block, reg.header, reg.kinds);
+        const series = seriesFrom(sheet.name, block, layout, layout.by, 'column');
+        if (!series.length) {
+          notify(cx.needData);
+          return;
+        }
+        const points = layout.by === 'col' ? r1 - r0 + 1 - (layout.headRow ? 1 : 0) : c1 - c0 + 1 - (layout.headCol ? 1 : 0);
+        const xy = !layout.headCol && reg.kinds.length >= 2 && reg.kinds.every((k) => k === 'number');
+        const rec = recommendCharts(series.length, points, xy)
+          .map((r) => VARIANTS.find((v) => v.chart === r.chart && (v.grouping ?? 'clustered') === (r.grouping ?? 'clustered') && !v.combo)?.id)
+          .filter((v): v is string => !!v);
+        // El gráfico queda a la derecha de los datos (dos columnas después), con su esquina en la primera fila.
+        const at = { r: r0, c: Math.min(c1 + 2, sheet.col_count - 1) };
+        setDialog({ kind: 'chartInsert', block, layout, at, recommended: [...new Set(rec)] });
+      }, (e: unknown) => notify(errorText(e)));
+      return;
+    }
+    const chart = chosenChart();
+    if (!chart) {
+      notify(cx.needChart);
+      return;
+    }
+    switch (action) {
+      case 'changeType':
+      case 'selectData':
+        setDialog({ kind: action === 'changeType' ? 'chartType' : 'chartData', id: chart.id });
+        return;
+      case 'switchRowCol':
+        if (!chart.src) {
+          notify(cx.noSource);
+          return;
+        }
+        seriesForRange(id, sheets, chart.src, chart.by === 'col' ? 'row' : 'col', chart).then((res) => {
+          if (res === 'bad' || res === 'empty') notify(res === 'bad' ? cx.noSource : cx.data.empty);
+          else drawings.ctl.commit([{ ...chart, ...res }]);
+        }, (e: unknown) => notify(errorText(e)));
+        return;
+      case 'elements':
+      case 'colors':
+        drawings.setPanel({ kind: 'format', focus: action });
+        return;
+      case 'saveImage': {
+        const svg = boxRef.current?.querySelector<SVGSVGElement>(`[data-id="${chart.id}"] svg`);
+        const name = `${chart.name}.png`;
+        void chartImage(svg, chart.w, chart.h).then((blob) => {
+          if (!blob) {
+            notify(cx.imageError);
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = name;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          notify(interpolate(cx.saved, { name }));
+        });
+        return;
+      }
+    }
+  };
+  /** Los gráficos del diálogo de tipos: al insertar, las series se arman de nuevo para cada tipo (en dispersión, la
+   * primera columna de números es X); al cambiar el tipo, se conserva el gráfico. */
+  const chartDialog = dialog?.kind === 'chartInsert' || dialog?.kind === 'chartType' ? dialog : null;
+  const typeChart = chartDialog?.kind === 'chartType' ? drawings.ctl.objects.find((o): o is ChartDrawing => o.id === chartDialog.id && o.kind === 'chart') : undefined;
+  const dataChart = dialog?.kind === 'chartData' ? drawings.ctl.objects.find((o): o is ChartDrawing => o.id === dialog.id && o.kind === 'chart') : undefined;
+  const sheetName = sheet?.name ?? '';
+  const makeChart = useCallback((vid: string): ChartFields => {
+    const v = variantById(vid) ?? VARIANTS[0]!;
+    if (chartDialog?.kind === 'chartInsert') {
+      const { block, layout } = chartDialog;
+      const series = seriesFrom(sheetName, block, layout, layout.by, v.chart);
+      return newChart(series, v, rangeRef(sheetName, block), layout.by);
+    }
+    if (!typeChart) return newChart([], v, null, 'col');
+    return vid === variantOf(typeChart) ? typeChart : withVariant(typeChart, v);
+  }, [chartDialog, typeChart, sheetName]);
 
   // ---- escribir en celdas
 
@@ -586,6 +710,7 @@ function WorkbookPage({ id }: { id: string }) {
     if (named) {
       const to = nameTarget(named, sheets);
       if (!to || to.sheet.hidden) return false;
+      if (drawings.chosen.length) drawings.ctl.select([]); // ir a celdas deja de elegir los objetos (como Excel)
       goToRange(to.sheet.id, toList(to.rect));
       return true;
     }
@@ -608,6 +733,7 @@ function WorkbookPage({ id }: { id: string }) {
     if (!dest) return false;
     const r = parseRange(ref, dest.row_count, dest.col_count);
     if (!r || r.r1 >= dest.row_count || r.c1 >= dest.col_count) return false;
+    if (drawings.chosen.length) drawings.ctl.select([]);
     if (dest.id !== sheet?.id) switchSheet(dest.id, fromRect(r));
     else {
       setSelection(fromRect(r));
@@ -1370,6 +1496,7 @@ function WorkbookPage({ id }: { id: string }) {
     subtotals: () => void openSubtotals(),
     calc,
     objects: objectCommand,
+    charts: chartCommand,
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
     t: {
@@ -1525,6 +1652,7 @@ function WorkbookPage({ id }: { id: string }) {
     if (targetKind === 'object') {
       const one = drawings.chosen.length === 1 ? drawings.chosen[0]! : null;
       if (one && (one.kind === 'shape' || one.kind === 'text') && one.shape !== 'line' && one.shape !== 'arrow') ids.push('editText');
+      if (one?.kind === 'chart') ids.push('changeChartType', 'selectData', 'saveChartImage', 'sep');
       ids.push('duplicateObjects', 'deleteObjects', 'sep', 'bringToFront', 'sendToBack', 'groupObjects', 'ungroupObjects', 'sep', 'objectFormat', 'altText', 'selectionPane');
     } else if (targetKind === 'row') ids.push('insertRowAbove', 'insertRowBelow', 'deleteRows', 'sep', 'clearContents', 'hideRows', 'unhideRows', 'rowHeight');
     else if (targetKind === 'col') ids.push('insertColLeft', 'insertColRight', 'deleteCols', 'sep', 'clearContents', 'hideCols', 'unhideCols', 'colWidth');
@@ -1628,7 +1756,10 @@ function WorkbookPage({ id }: { id: string }) {
         </h1>
       </header>
       <MenuBar handlers={handlers} readOnly={readOnly}
-        contextual={[...(activeTable ? (['tableDesign'] as const) : []), ...(drawings.chosen.length ? (['shapeFormat'] as const) : [])]}
+        contextual={[
+          ...(activeTable ? (['tableDesign'] as const) : []), ...(drawings.chosen.length ? (['shapeFormat'] as const) : []),
+          ...(drawings.chosen.some((o) => o.kind === 'chart') ? (['chartDesign'] as const) : []),
+        ]}
         checked={{
           ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching,
           selectObjects: drawings.ctl.mode?.kind === 'select', selectionPane: drawings.panel?.kind === 'selection',
@@ -1788,6 +1919,27 @@ function WorkbookPage({ id }: { id: string }) {
           drawings.setPanel(null);
           focusGrid();
         }} />
+      )}
+      {chartDialog && (chartDialog.kind === 'chartInsert' || typeChart) && (
+        <ChartTypeDialog key={chartDialog.kind === 'chartType' ? chartDialog.id : 'insert'} mode={chartDialog.kind === 'chartInsert' ? 'insert' : 'change'}
+          workbookId={id} sheetId={sheet.id} make={makeChart} recommended={chartDialog.kind === 'chartInsert' ? chartDialog.recommended : []}
+          initial={chartDialog.kind === 'chartInsert' ? (chartDialog.recommended[0] ?? 'columnClustered') : variantOf(typeChart!)}
+          settings={wb.settings} text={chartText} onClose={closeDialog}
+          onOk={(fields) => {
+            setDialog(null);
+            if (chartDialog.kind === 'chartInsert') {
+              void drawings.insertChart(fields, chartDialog.at);
+            } else if (typeChart) drawings.ctl.commit([{ ...typeChart, ...fields }]);
+            focusGrid();
+          }} />
+      )}
+      {dataChart && (
+        <SelectDataDialog workbookId={id} sheet={sheet} sheets={sheets} chart={dataChart} settings={wb.settings} text={chartText} onClose={closeDialog}
+          onOk={(fields) => {
+            setDialog(null);
+            drawings.ctl.commit([{ ...dataChart, ...fields }]);
+            focusGrid();
+          }} />
       )}
       {dialog?.kind === 'shapes' && (
         <ShapeGallery onClose={closeDialog} onPick={(shape) => {

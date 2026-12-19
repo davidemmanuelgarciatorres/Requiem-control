@@ -335,7 +335,7 @@ describe('workbook page', () => {
     renderApp('/sheets/wb-1');
     await user.click(await screen.findByRole('button', { name: 'Insertar' }));
     const menu = screen.getByRole('menu', { name: 'Insertar' });
-    const chart = within(menu).getByRole('menuitem', { name: 'Gráfico Próximamente' });
+    const chart = within(menu).getByRole('menuitem', { name: 'Gráfico dinámico Próximamente' });
     expect(chart).toBeDisabled();
     expect(chart).toHaveTextContent('Próximamente');
     expect(within(menu).getByRole('menuitem', { name: 'Nueva hoja' })).toBeEnabled();

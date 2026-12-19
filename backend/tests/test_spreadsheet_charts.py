@@ -89,9 +89,10 @@ def test_chart_model():
         dw.validate(chart(axis_y={"log": True, "min": 0}))
     with pytest.raises(ValueError):
         dw.validate(chart(chart="sunburst"))
-    # circular, histograma, Pareto, cascada y embudo se quedan con una serie; solo columnas, líneas y áreas combinan
+    # circular, histograma, Pareto, cascada y embudo dibujan la primera serie pero conservan las demás (como Excel);
+    # solo columnas, líneas y áreas combinan
     pie = dw.validate(chart(chart="pie"))
-    assert len(pie["series"]) == 1
+    assert len(pie["series"]) == 2
     combo = chart(chart="column")
     combo["series"][1] = {**combo["series"][1], "type": "line", "axis2": True}
     assert dw.validate(combo)["series"][1]["type"] == "line"
@@ -161,10 +162,10 @@ def test_histogram_pareto_and_waterfall():
     n = len(vals)
     mean = sum(vals) / n
     sd = math.sqrt(sum((v - mean) ** 2 for v in vals) / (n - 1))
-    width = 3.5 * sd / n ** (1 / 3)  # regla de Scott, como Excel
+    width = float(f"{3.5 * sd / n ** (1 / 3):.3g}")  # regla de Scott, como Excel, con tres cifras
     labels, counts = cd.bins(vals, {}, ".")
     assert len(labels) == math.ceil((9 - 1) / width) and sum(counts) == n
-    assert labels[0].startswith("[1, ") and labels[1].startswith("(")  # el primero cerrado, los demás (a, b]
+    assert labels[0] == f"[1, {1 + width:g}]" and labels[1].startswith("(")  # el primero cerrado, los demás (a, b]
     labels, counts = cd.bins(vals, {"width": 2}, ".")
     assert labels == ["[1, 3]", "(3, 5]", "(5, 7]", "(7, 9]"] and counts == [6, 3, 0, 1]
     labels, counts = cd.bins(vals, {"count": 2}, ",")
@@ -326,3 +327,22 @@ def test_chart_access(client, make_client):
     assert bad.status_code == 403
     missing = client.get(f"/api/workbooks/{wb['id']}/sheets/00000000-0000-0000-0000-000000000000/charts")
     assert missing.status_code == 404
+
+    # La vista previa de «Insertar gráfico» calcula sin guardar (también para quien solo ve el libro)
+    url = f"/api/workbooks/{wb['id']}/sheets/{s1}/charts/preview"
+    pre = viewer.send("POST", url, json={"chart": {"chart": "pie", "series": [{"values": "='Hoja 1'!$B$2:$B$3"}]}})
+    assert pre.status_code == 200 and pre.json()["chart"]["series"][0]["values"] == [1200, 1500]
+    assert len(objects(client, wb)) == 1
+    bad = client.send("POST", url, json={"chart": {"chart": "pie", "series": [{"values": "B2:B3"}]}})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "sheet.chart_invalid"
+
+
+def test_files_with_charts_still_download(client):
+    """Mientras los gráficos no viajan en los archivos, un libro con gráficos se descarga en cada formato sin ellos."""
+    from tests.test_spreadsheet_files import export
+
+    client.register("ana@example.com")
+    wb, s1 = sales_book(client)
+    apply(client, wb, {"type": "objects_put", "sheet": s1, "objects": [chart(), {**chart("g2"), "chart": "pie"}]})
+    for fmt in ("xlsx", "ods", "xml", "html", "csv"):
+        assert export(client, wb["id"], fmt).content
