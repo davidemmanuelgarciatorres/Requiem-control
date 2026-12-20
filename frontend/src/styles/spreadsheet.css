@@ -769,6 +769,39 @@
 .rc-draw__h--end { border-radius: 50%; cursor: crosshair; }
 .rc-draw__rot { left: 50%; top: -22px; border-radius: 50%; cursor: grab; }
 .rc-draw__rot::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 12px; background: var(--rc-accent); }
+/* Segmentación de datos: se dibuja al 100 % y se escala con el zoom; sus colores son los de su estilo (los de la hoja,
+ * como las celdas, en cualquier tema). */
+.rc-slicer {
+  position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; border: 1px solid; border-radius: 2px;
+  transform-origin: 0 0; overflow: hidden; color: #000; font: 12px/1.2 var(--rc-sheet-font, Calibri, Arial, sans-serif);
+}
+.rc-slicer__head { display: flex; align-items: center; gap: 4px; flex: none; }
+.rc-slicer__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.rc-slicer__btn {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; border: 1px solid transparent; border-radius: 2px;
+  color: #404040; cursor: pointer;
+}
+.rc-slicer__btn:hover { border-color: #C6C6C6; background: #F3F3F3; }
+.rc-slicer__btn.is-on { border-color: #A6A6A6; background: #E1E1E1; }
+.rc-slicer__btn.is-off { color: #C0C0C0; cursor: default; }
+.rc-slicer__btn.is-off:hover { border-color: transparent; background: transparent; }
+.rc-slicer__items { flex: 1; min-height: 0; display: grid; align-content: start; overflow-x: hidden; overflow-y: auto; }
+.rc-slicer__item {
+  box-sizing: border-box; display: block; min-width: 0; padding: 0 6px; border: 1px solid; border-radius: 2px; overflow: hidden; line-height: 24px;
+  text-align: center; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.rc-slicer__note { flex: 1; display: flex; align-items: center; justify-content: center; padding: 8px; color: #7F7F7F; text-align: center; }
+.rc-slicer-dialog__list, .rc-slicer-dialog__group {
+  display: grid; gap: 4px; margin: 0; padding: var(--rc-space-2) var(--rc-space-3); border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); min-width: 0;
+}
+.rc-slicer-dialog__list { max-height: min(320px, 50dvh); overflow: auto; }
+.rc-slicer-dialog__list .is-empty { color: var(--rc-text-muted); }
+.rc-slicer-styles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.rc-slicer-swatch { position: relative; display: block; padding: 3px; border: 2px solid transparent; border-radius: var(--rc-radius-sm, 6px); cursor: pointer; }
+.rc-slicer-swatch.is-on { border-color: var(--rc-accent); }
+.rc-slicer-swatch:focus-within { outline: 2px solid var(--rc-accent); outline-offset: 2px; }
+.rc-slicer-swatch__box { display: grid; gap: 3px; padding: 4px; border: 1px solid; border-radius: 2px; background: #FFFFFF; }
+.rc-slicer-swatch__box > span { display: block; height: 8px; border: 1px solid; border-radius: 1px; }
 .rc-draw-zone { position: absolute; left: var(--hw); top: var(--hh); right: 0; bottom: 0; z-index: 6; cursor: crosshair; touch-action: none; }
 .rc-draw-zone--select { cursor: default; }
 .rc-draw-zone__box { position: absolute; box-sizing: border-box; border: 1px dashed var(--rc-accent); background: color-mix(in srgb, var(--rc-accent) 10%, transparent); pointer-events: none; }

@@ -85,7 +85,7 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
 
     // Lo que todavía no existe se ve desactivado y lo dice.
     await menu(page, 'Insertar').click();
-    await expect(page.getByRole('menuitem', { name: 'Gráfico Próximamente' })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: 'Imagen en celda Próximamente' })).toBeDisabled();
     await page.keyboard.press('Escape');
 
     // Otra hoja; al volver, los datos siguen ahí.
@@ -1337,7 +1337,8 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     const totalsBox = page.getByRole('menuitemcheckbox', { name: 'Fila de totales', exact: true });
     await expect(totalsBox).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('menuitemcheckbox', { name: 'Filas con bandas', exact: true })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Segmentaciones Próximamente', exact: true })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: 'Quitar duplicados Próximamente', exact: true })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: 'Segmentaciones', exact: true })).toBeEnabled();
     const axe = await new AxeBuilder({ page }).include('[role="menu"]').analyze();
     expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
     await totalsBox.click();
@@ -2403,6 +2404,128 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     await page.keyboard.press('Control+z');
     await expect(bar('Suma de Ventas · Norte - B: 20')).toHaveCount(1);
     await expect(pie).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('slicers: insert from a pivot table, click, Ctrl+click and multi-select, the accessible item list, clear, settings, undo, reload and a table slicer', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await expect(cell(page, 'A1')).toBeVisible();
+    const rows = [['Región', 'Producto', 'Ventas'], ['Norte', 'A', '10'], ['Norte', 'B', '20'], ['Sur', 'A', '5'], ['Sur', 'B', '7']];
+    for (const [i, row] of rows.entries()) {
+      for (const [j, v] of row.entries()) await typeIn(page, `${'ABC'[j]}${i + 1}`, v);
+    }
+    const axe = async () => {
+      const r = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+      expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    };
+
+    // Una tabla dinámica de ventas por región.
+    await goTo(page, 'B3');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Tabla dinámica', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Crear tabla dinámica' }).getByRole('button', { name: 'Aceptar' }).click();
+    const pane = page.getByRole('dialog', { name: 'Campos de tabla dinámica' });
+    await pane.getByRole('checkbox', { name: /Región/ }).click();
+    await expect(cell(page, 'A4')).toHaveText('Norte');
+    await pane.getByRole('checkbox', { name: /Ventas/ }).click();
+    await expect(cell(page, 'B6')).toHaveText('42');
+    await pane.getByRole('button', { name: 'Cerrar' }).click();
+
+    // Sin una tabla o tabla dinámica en la celda activa, dice dónde ponerla.
+    await goTo(page, 'H20');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Segmentaciones', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Coloca la celda activa dentro de una tabla o de una tabla dinámica.' })).toBeVisible();
+
+    // Analizar tabla dinámica → Segmentaciones: una por campo (también de uno que no está en el informe).
+    await goTo(page, 'A4');
+    await menu(page, 'Analizar tabla dinámica').click();
+    await page.getByRole('menuitem', { name: 'Segmentaciones', exact: true }).click();
+    const insert = page.getByRole('dialog', { name: 'Insertar segmentación de datos' });
+    await insert.getByRole('checkbox', { name: 'Producto' }).check();
+    await axe();
+    await insert.getByRole('button', { name: 'Aceptar' }).click();
+    const slicer = page.locator('.rc-draw__item[data-object="Producto"]');
+    const item = (label: string) => slicer.locator(`.rc-slicer__item[title="${label}"]`);
+    await expect(item('A')).toHaveClass(/is-on/);
+    await expect(item('B')).toHaveClass(/is-on/);
+
+    // Un clic elige solo ese elemento y filtra; Ctrl + clic agrega otro (con todos, sin filtro); Ctrl+Z deshace.
+    await item('A').click();
+    await expect(cell(page, 'B6')).toHaveText('15');
+    await expect(item('B')).not.toHaveClass(/is-on/);
+    await item('B').click({ modifiers: ['Control'] });
+    await expect(cell(page, 'B6')).toHaveText('42');
+    await item('B').click();
+    await expect(cell(page, 'B6')).toHaveText('27');
+    await expect(item('A')).not.toHaveClass(/is-on/);
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'B6')).toHaveText('42');
+    // «Selección múltiple»: cada clic agrega o quita.
+    await slicer.locator('[data-action="multi"]').click();
+    await item('A').click();
+    await expect(cell(page, 'B6')).toHaveText('27');
+    await expect(item('B')).toHaveClass(/is-on/);
+
+    // La pestaña «Segmentación»: la lista con casillas (para el teclado), borrar el filtro y la configuración.
+    await slicer.locator('.rc-slicer__title').click();
+    await menu(page, 'Segmentación').click();
+    await page.getByRole('menuitem', { name: 'Elementos de la segmentación…' }).click();
+    const list = page.getByRole('dialog', { name: 'Elementos de Producto' });
+    await expect(list.getByRole('checkbox', { name: 'A', exact: true })).not.toBeChecked();
+    await list.getByRole('checkbox', { name: 'A', exact: true }).check();
+    await list.getByRole('checkbox', { name: 'B', exact: true }).uncheck();
+    await axe();
+    await list.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(cell(page, 'B6')).toHaveText('15');
+    await menu(page, 'Segmentación').click();
+    await page.getByRole('menuitem', { name: 'Borrar filtro' }).click();
+    await expect(cell(page, 'B6')).toHaveText('42');
+    await menu(page, 'Segmentación').click();
+    await page.getByRole('menuitem', { name: 'Configuración de segmentación…' }).click();
+    const settings = page.getByRole('dialog', { name: 'Configuración de segmentación de datos' });
+    await expect(settings.getByText('Origen: tabla dinámica TablaDinámica1 · campo Producto')).toBeVisible();
+    await settings.getByLabel('Título').fill('Artículo');
+    await settings.getByLabel('Columnas de botones').fill('2');
+    await settings.getByTitle('Estilo de segmentación oscuro 1').click(); // la muestra (el botón de opción está dentro)
+    await expect(settings.getByRole('radio', { name: 'Estilo de segmentación oscuro 1' })).toBeChecked();
+    await axe();
+    await settings.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(slicer.locator('.rc-slicer__title')).toHaveText('Artículo');
+
+    // Lo elegido y la segmentación se quedan al recargar (sin «Selección múltiple», un clic elige solo ese).
+    await expect(slicer.locator('[data-action="multi"]')).toHaveClass(/is-on/);
+    await slicer.locator('[data-action="multi"]').click();
+    await item('B').click();
+    await expect(cell(page, 'B6')).toHaveText('27');
+    await page.reload();
+    await page.getByRole('tab', { name: 'Hoja 2' }).click();
+    await expect(cell(page, 'B6')).toHaveText('27');
+    await expect(slicer.locator('.rc-slicer__title')).toHaveText('Artículo');
+    await expect(item('B')).toHaveClass(/is-on/);
+    await expect(item('A')).not.toHaveClass(/is-on/);
+
+    // Una segmentación de una tabla (Diseño de tabla → Segmentaciones) oculta sus filas.
+    await page.getByRole('tab', { name: 'Hoja 1' }).click();
+    await goTo(page, 'B2');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Tabla', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Crear tabla' }).getByRole('button', { name: 'Aceptar' }).click();
+    await menu(page, 'Diseño de tabla').click();
+    await page.getByRole('menuitem', { name: 'Segmentaciones', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Insertar segmentación de datos' }).getByRole('checkbox', { name: 'Región' }).check();
+    await page.getByRole('dialog', { name: 'Insertar segmentación de datos' }).getByRole('button', { name: 'Aceptar' }).click();
+    const region = page.locator('.rc-draw__item[data-object="Región"]');
+    await region.locator('.rc-slicer__item[title="Sur"]').click();
+    await expect(cell(page, 'A2')).toHaveCount(0);
+    await expect(cell(page, 'A4')).toHaveText('Sur');
+    await region.locator('[data-action="clear"]').click();
+    await expect(cell(page, 'A2')).toHaveText('Norte');
     expect(errors).toEqual([]);
   });
 

@@ -109,7 +109,7 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: Form
   };
   const shapes = objs.filter((o): o is Extract<Drawing, { kind: 'shape' | 'text' }> => o.kind === 'shape' || o.kind === 'text');
   const filled = shapes.filter((o) => !LINES.has(o.shape));
-  const lined = objs.filter((o) => o.kind !== 'icon' && o.kind !== 'chart');
+  const lined = objs.filter((o) => o.kind !== 'icon' && o.kind !== 'chart' && o.kind !== 'slicer');
   const icons = objs.filter((o) => o.kind === 'icon');
   const firstShape = shapes[0];
   const firstFilled = filled[0];
@@ -127,7 +127,7 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: Form
         {one && (
           <div className="rc-draw-format__preview" aria-hidden="true">
             <div className="rc-draw-format__thumb">
-              <Content o={{ ...one, rot: 0 }} w={64} h={Math.max(8, Math.min(64, (64 * one.h) / Math.max(one.w, 1)))} zoom={0.5} url={dw.ctl.imageUrl} chart={dw.ctl.chart} />
+              <Content o={{ ...one, rot: 0 }} w={64} h={Math.max(8, Math.min(64, (64 * one.h) / Math.max(one.w, 1)))} zoom={0.5} url={dw.ctl.imageUrl} chart={dw.ctl.chart} slicer={dw.ctl.slicer} />
             </div>
           </div>
         )}
@@ -153,14 +153,14 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: Form
             {firstLined && (
               <div className="rc-draw-format__row">
                 <ColorField label={firstLined.kind === 'image' ? f.border : f.line} value={firstLined.line ?? '#000000'} disabled={ro || firstLined.line === null}
-                  onPick={(c) => apply((o) => (o.kind !== 'icon' ? { ...o, line: c } : null))} />
+                  onPick={(c) => apply((o) => (o.kind !== 'icon' && o.kind !== 'slicer' ? { ...o, line: c } : null))} />
                 <label className="rc-check">
                   <input type="checkbox" checked={firstLined.line === null} disabled={ro}
-                    onChange={(e) => apply((o) => (o.kind !== 'icon' ? { ...o, line: e.target.checked ? null : '#2F528F' } : null))} />
+                    onChange={(e) => apply((o) => (o.kind !== 'icon' && o.kind !== 'slicer' ? { ...o, line: e.target.checked ? null : '#2F528F' } : null))} />
                   <span>{firstLined.kind === 'image' ? f.noBorder : f.noLine}</span>
                 </label>
                 <NumField label={f.width} value={firstLined.lw} min={0.25} max={20} step={0.25} disabled={ro || firstLined.line === null}
-                  onSet={(v) => apply((o) => (o.kind !== 'icon' ? { ...o, lw: v } : null))} />
+                  onSet={(v) => apply((o) => (o.kind !== 'icon' && o.kind !== 'slicer' ? { ...o, lw: v } : null))} />
               </div>
             )}
             {icons.length > 0 && (
@@ -229,7 +229,7 @@ export function FormatPanel({ dw, focus, onClose }: { dw: Drawings; focus?: Form
               <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} disabled={ro} />
               <span>{f.lock}</span>
             </label>
-            {one.kind !== 'chart' && <div className="rc-draw-format__row">
+            {one.kind !== 'chart' && one.kind !== 'slicer' && <div className="rc-draw-format__row">
               <NumField label={f.rotation} value={one.rot} min={-360} max={360} step={1} disabled={ro} onSet={(rot) => apply((o) => ({ ...o, rot }))} />
               <button type="button" className="rc-sheet-tool" aria-label={t.sheets.cmd.flipHorizontal} title={t.sheets.cmd.flipHorizontal} aria-pressed={one.fh} disabled={ro}
                 onClick={() => dw.transform('flipH')}><FlipHorizontal2 size={16} /></button>

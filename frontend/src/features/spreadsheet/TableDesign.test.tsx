@@ -32,8 +32,9 @@ describe('Diseño de tabla (menú contextual)', () => {
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' })).toHaveAttribute('aria-checked', 'false');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Filas con bandas' })).toHaveAttribute('aria-checked', 'true');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Botón de filtro' })).toHaveAttribute('aria-checked', 'true');
-    // La segmentación todavía no está: no aparenta funcionar. «Resumir con tabla dinámica» ya crea una.
-    expect(within(menu).getByRole('menuitem', { name: /Segmentaciones/ })).toBeDisabled();
+    // «Quitar duplicados» todavía no está: no aparenta funcionar. La segmentación y «Resumir con tabla dinámica» ya funcionan.
+    expect(within(menu).getByRole('menuitem', { name: /Quitar duplicados/ })).toBeDisabled();
+    expect(within(menu).getByRole('menuitem', { name: /Segmentaciones/ })).toBeEnabled();
     expect(within(menu).getByRole('menuitem', { name: /Resumir con tabla dinámica/ })).toBeEnabled();
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' }));
     expect(handlers.tableTotalRow).toHaveBeenCalledTimes(1);
@@ -45,9 +46,9 @@ describe('Diseño de tabla (menú contextual)', () => {
     open(['tableDesign'], { tableHeaderRow: true, tableTotalRow: false });
     fireEvent.click(screen.getByRole('button', { name: 'Diseño de tabla' }));
     const menu = screen.getByRole('menu', { name: 'Diseño de tabla' });
-    const convert = within(menu).getByRole('menuitem', { name: 'Convertir en rango' });
-    convert.focus();
-    fireEvent.keyDown(convert, { key: 'ArrowDown' });
+    const slicers = within(menu).getByRole('menuitem', { name: 'Segmentaciones' });
+    slicers.focus();
+    fireEvent.keyDown(slicers, { key: 'ArrowDown' });
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de encabezado' })).toHaveFocus();
   });
 });

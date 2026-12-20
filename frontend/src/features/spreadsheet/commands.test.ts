@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../i18n/en';
 import { es } from '../../i18n/es';
-import { availableHandlers, defaultShift, PIVOT_COMMANDS, shiftOps, wholeLines, type CommandContext } from './commands';
+import { availableHandlers, defaultShift, PIVOT_COMMANDS, shiftOps, SLICER_COMMANDS, wholeLines, type CommandContext } from './commands';
 import { AVAILABLE_COMMANDS, MENUS } from './menus';
 import type { SheetMeta } from './model/types';
 
@@ -26,7 +26,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     zoomToSelection: spy('zoomToSelection'), toggle: spy('toggle'), fullscreen: spy('fullscreen'), selectRange: vi.fn(() => true),
     workbook: { create: spy('create'), rename: spy('rename'), duplicate: spy('duplicate'), trash: spy('trash'), save: spy('save') },
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
-    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), pivots: spy('pivots'), findReplace: spy('findReplace'), sort: spy('sort'),
+    trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), pivots: spy('pivots'), slicers: spy('slicers'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
     shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'),
     t: {
@@ -123,8 +123,7 @@ describe('spreadsheet commands', () => {
     for (const id of ['tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol', 'tableBandedCols', 'tableFilterButton']) h[id]!();
     expect((ctx.tableOption as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]))
       .toEqual(['header', 'totals', 'banded_rows', 'first_col', 'last_col', 'banded_cols', 'filter_button']);
-    // La segmentación de la tabla todavía no está: se ve como «Próximamente», sin comando.
-    expect(h.slicers).toBeUndefined();
+    expect(h.slicers).toBeDefined();
     expect(h.pivotChart).toBeDefined();
   });
 
@@ -137,6 +136,17 @@ describe('spreadsheet commands', () => {
     for (const item of [...MENUS.pivotAnalyze, ...MENUS.pivotDesign]) {
       if ('id' in item && item.id !== 'slicers') expect(PIVOT_COMMANDS).toContain(item.id);
     }
+  });
+
+  it('segmentaciones: Insertar, Datos, Diseño de tabla, Analizar y la pestaña «Segmentación» llaman a su comando', () => {
+    const { ctx } = spyContext();
+    const h = availableHandlers(ctx);
+    for (const id of SLICER_COMMANDS) h[id]!();
+    expect((ctx.slicers as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([...SLICER_COMMANDS]);
+    for (const menu of ['insert', 'data', 'tableDesign', 'pivotAnalyze'] as const) {
+      expect(MENUS[menu].some((i) => 'id' in i && i.id === 'slicers')).toBe(true);
+    }
+    for (const id of ['slicerSettings', 'slicerItems', 'slicerClear']) expect(MENUS.slicerTools.some((i) => 'id' in i && i.id === id)).toBe(true);
   });
 
   it('Filtrar, Borrar y Volver a aplicar usan el mismo flujo', () => {

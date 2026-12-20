@@ -6,6 +6,7 @@
  */
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { ChartView, type ChartText } from './ChartView';
+import { SlicerView, type SlicerCtx } from './SlicerView';
 import type { Axis } from './layout';
 import type { ChartData } from './model/charts';
 import { ICONS } from './model/icons';
@@ -188,7 +189,7 @@ export function DrawingLayer({ ctl, rows, cols, ox, oy, part }: LayerProps) {
         onDoubleClick={(e) => {
           e.stopPropagation();
           if (o.kind === 'shape' || o.kind === 'text') ctl.startEdit(o.id);
-          else if (o.kind === 'chart' && !ctl.readOnly) ctl.format();
+          else if ((o.kind === 'chart' || o.kind === 'slicer') && !ctl.readOnly) ctl.format();
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -196,10 +197,10 @@ export function DrawingLayer({ ctl, rows, cols, ox, oy, part }: LayerProps) {
           if (!ctl.selected.has(o.id)) ctl.select([o.id]);
           ctl.menu(e.clientX, e.clientY);
         }}>
-        <Content o={o} w={b.width} h={b.height} zoom={zoom} url={ctl.imageUrl} hideText={editing} chart={ctl.chart} />
+        <Content o={o} w={b.width} h={b.height} zoom={zoom} url={ctl.imageUrl} hideText={editing} chart={ctl.chart} slicer={ctl.slicer} interactive />
         {isSel && <span className="rc-draw__sel" />}
         {single?.id === o.id && !ctl.readOnly && (
-          <Handles target={[o0]} shown={o} line={line} rotate={!line && o.kind !== 'chart'} onStart={startHandle} onMove={onMove} onUp={onUp} onCancel={onCancel} />
+          <Handles target={[o0]} shown={o} line={line} rotate={!line && o.kind !== 'chart' && o.kind !== 'slicer'} onStart={startHandle} onMove={onMove} onUp={onUp} onCancel={onCancel} />
         )}
       </div>
     );
@@ -262,13 +263,16 @@ function snap45(from: { x: number; y: number }, to: { x: number; y: number }) {
 }
 
 /** Lo que se ve de un objeto (sin la selección). También lo usan las vistas previas de los paneles. */
-export function Content({ o, w, h, zoom, url, hideText = false, chart }: {
-  o: Drawing; w: number; h: number; zoom: number; url: (image: string) => string; hideText?: boolean; chart: ChartCtx;
+export function Content({ o, w, h, zoom, url, hideText = false, chart, slicer, interactive = false }: {
+  o: Drawing; w: number; h: number; zoom: number; url: (image: string) => string; hideText?: boolean; chart: ChartCtx; slicer: SlicerCtx;
+  /** En la hoja (no en la miniatura del panel): los botones de una segmentación filtran. */
+  interactive?: boolean;
 }) {
   if (o.kind === 'chart') {
     // Se dibuja al 100 % y el navegador lo escala (con el zoom de la hoja o en la miniatura del panel).
     return <ChartView chart={o} data={chart.data[o.id] ?? null} width={o.w} height={o.h} settings={chart.settings} text={chart.text} />;
   }
+  if (o.kind === 'slicer') return <SlicerView slicer={o} width={w} height={h} ctx={slicer} interactive={interactive} />;
   const flip = o.fh || o.fv ? `scale(${o.fh ? -1 : 1}, ${o.fv ? -1 : 1})` : undefined;
   if (o.kind === 'image') {
     const border = o.line ? `${Math.max(1, o.lw * PX_PER_PT * zoom)}px solid ${o.line}` : undefined;

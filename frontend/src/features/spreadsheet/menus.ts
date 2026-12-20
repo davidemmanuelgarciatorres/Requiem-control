@@ -9,9 +9,10 @@ export const CURRENT_PHASE = 3;
 
 export const MENU_IDS = ['file', 'home', 'insert', 'layout', 'formulas', 'data', 'review', 'view', 'automate', 'developer', 'ai', 'format', 'tools', 'extensions', 'help'] as const;
 /** Menús que aparecen solo en contexto, como las pestañas contextuales de Excel: «Diseño de tabla» con la celda activa
- * dentro de una tabla, «Formato de forma» con un objeto de dibujo elegido, «Diseño de gráfico» con un gráfico y
- * «Analizar» y «Diseño» de tabla dinámica con la celda activa dentro de una tabla dinámica. */
-export const CONTEXT_MENU_IDS = ['tableDesign', 'shapeFormat', 'chartDesign', 'pivotAnalyze', 'pivotDesign'] as const;
+ * dentro de una tabla, «Formato de forma» con un objeto de dibujo elegido, «Diseño de gráfico» con un gráfico,
+ * «Analizar» y «Diseño» de tabla dinámica con la celda activa dentro de una tabla dinámica y «Segmentación» con una
+ * segmentación de datos elegida. */
+export const CONTEXT_MENU_IDS = ['tableDesign', 'shapeFormat', 'chartDesign', 'pivotAnalyze', 'pivotDesign', 'slicerTools'] as const;
 export type ContextMenuId = (typeof CONTEXT_MENU_IDS)[number];
 export type MenuId = (typeof MENU_IDS)[number] | ContextMenuId;
 export type MenuItem = { id: string; phase: number; shortcut?: string } | { sep: true };
@@ -45,7 +46,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   ],
   insert: [
     ...at(1, 'insertSheet', 'insertRowAbove', 'insertColLeft'), sep,
-    ...at(4, 'table', 'pivotTable', 'chart', 'pivotChart'), sep,
+    ...at(4, 'table', 'pivotTable', 'chart', 'pivotChart', 'slicers'), sep,
     ...at(4, 'image', 'imageInCell', 'imageOverCells', 'shapes', 'icons', 'drawing', 'diagram', 'textBox'), sep,
     { id: 'link', phase: 4, shortcut: 'Ctrl+K' }, ...at(11, 'comment', 'note'), ...at(4, 'checkbox', 'dropdown'), sep,
     ...at(2, 'function'), ...at(10, 'namedFunction', 'form'), ...at(4, 'symbol', 'equation'), ...at(3, 'header', 'footer'),
@@ -111,7 +112,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
   extensions: [...at(10, 'addins', 'runMacro', 'manageScripts')],
   help: [...at(1, 'helpLink', 'shortcuts'), ...at(2, 'functionList'), ...at(1, 'reportProblem')],
   // Diseño de tabla (contextual): propiedades, herramientas, opciones de estilo (casillas, con el botón de filtro) y
-  // estilos, como en Excel. La segmentación llega con la capa de objetos de dibujo.
+  // estilos, como en Excel (con la segmentación de datos de sus columnas).
   tableDesign: [
     ...at(4, 'renameTable', 'resizeTable'), sep,
     ...at(4, 'summarizePivot'), ...at(5, 'removeDuplicates'), ...at(4, 'convertToRange', 'slicers'), sep,
@@ -133,7 +134,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(4, 'saveChartImage'),
   ],
   // Analizar tabla dinámica (contextual): nombre y opciones, el campo activo, datos (actualizar y origen), acciones y
-  // mostrar; el gráfico dinámico y la segmentación llegan después.
+  // mostrar (con el gráfico dinámico y la segmentación de datos).
   pivotAnalyze: [
     ...at(4, 'pivotRename', 'pivotOptions'), sep,
     ...at(4, 'pivotFieldSettings', 'pivotExpandField', 'pivotCollapseField'), sep,
@@ -147,6 +148,16 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(4, 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols'), sep,
     ...at(4, 'pivotCompact', 'pivotOutline', 'pivotTabular'), sep,
     ...at(4, 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone'),
+  ],
+  // Segmentación (contextual): con una segmentación de datos elegida; su configuración, sus elementos (la lista con
+  // casillas, para el teclado), borrar su filtro y, como cualquier objeto, formato (tamaño y posición), texto
+  // alternativo, organizar, duplicar y eliminar.
+  slicerTools: [
+    ...at(4, 'slicerSettings', 'slicerItems', 'slicerClear'), sep,
+    ...at(4, 'objectFormat', 'altText'), sep,
+    ...at(4, 'bringToFront', 'bringForward', 'sendBackward', 'sendToBack'), sep,
+    ...at(4, 'alignObjects', 'groupObjects', 'ungroupObjects', 'selectionPane'), sep,
+    ...at(4, 'duplicateObjects', 'deleteObjects'),
   ],
 };
 
@@ -166,6 +177,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'pivotRefreshAll', 'pivotChangeSource', 'pivotClear', 'pivotMove', 'pivotDelete', 'pivotFieldList', 'pivotHeaders', 'pivotSubtotalsOff',
   'pivotSubtotalsBottom', 'pivotSubtotalsTop', 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols', 'pivotCompact', 'pivotOutline',
   'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone', 'pivotChart',
+  'slicers', 'slicerSettings', 'slicerItems', 'slicerClear',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

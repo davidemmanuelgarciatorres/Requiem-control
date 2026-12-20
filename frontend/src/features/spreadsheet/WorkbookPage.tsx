@@ -79,6 +79,7 @@ import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
 import { useCondMarks } from './useCondMarks';
 import { usePivots } from './usePivots';
+import { useSlicers } from './useSlicers';
 import { blockCount, useWorkbook } from './useWorkbook';
 
 type DialogState =
@@ -313,9 +314,13 @@ function WorkbookPage({ id }: { id: string }) {
     selected: (list) => interpolate(dd.selected, { names: list.join(', ') }),
     tooMany: dd.tooMany, needTwo: dd.needTwo, needGroup: dd.needGroup, drawHint: dd.drawHint, selectHint: dd.selectHint,
   }), [dd]);
+  // Segmentaciones de datos: sus botones los arma el servidor; elegir filtra su tabla dinámica o su tabla.
+  const slicers = useSlicers({
+    workbookId: id, sheet, revision: revisionNow, target, readOnly, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
+  });
   const drawings = useDrawings({
     workbookId: id, sheet, zoom, readOnly, active: target, send: wbs.sendChecked, notify, fail: (e) => notify(errorText(e)),
-    onMenu: (x, y) => setMenu({ x, y, target: 'object' }), labels: drawLabels, chart: chartCtx,
+    onMenu: (x, y) => setMenu({ x, y, target: 'object' }), labels: drawLabels, chart: chartCtx, slicer: slicers.ctx,
   });
   const objectCommand = (action: ObjectAction) => {
     const dw = drawings;
@@ -1548,6 +1553,7 @@ function WorkbookPage({ id }: { id: string }) {
     objects: objectCommand,
     charts: chartCommand,
     pivots: pivots.command,
+    slicers: (command) => slicers.command(command, drawings),
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
     t: {
@@ -1808,8 +1814,9 @@ function WorkbookPage({ id }: { id: string }) {
       </header>
       <MenuBar handlers={handlers} readOnly={readOnly}
         contextual={[
-          ...(activeTable ? (['tableDesign'] as const) : []), ...(drawings.chosen.length ? (['shapeFormat'] as const) : []),
+          ...(activeTable ? (['tableDesign'] as const) : []), ...(drawings.chosen.some((o) => o.kind !== 'slicer') ? (['shapeFormat'] as const) : []),
           ...(drawings.chosen.some((o) => o.kind === 'chart') ? (['chartDesign'] as const) : []), ...pivots.contextual,
+          ...(drawings.chosen.some((o) => o.kind === 'slicer') ? (['slicerTools'] as const) : []),
         ]}
         checked={{
           ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching,
@@ -2008,6 +2015,7 @@ function WorkbookPage({ id }: { id: string }) {
         }} />
       )}
       {pivots.ui}
+      {slicers.ui(drawings)}
       {watching && (
         <WatchPanel workbookId={id} revision={wb.revision} sheets={sheets} sheetId={sheet.id} rect={rect} settings={wb.settings} readOnly={readOnly}
           send={(ops) => wbs.sendChecked(ops)} onGo={revealCell} notify={notify} describeError={errorText}

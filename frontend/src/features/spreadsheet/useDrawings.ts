@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { interpolate } from '../../lib/format';
 import { sheetsApi } from './api';
 import type { ChartCtx } from './DrawingLayer';
+import type { SlicerCtx } from './SlicerView';
 import { axes, type Axis } from './layout';
 import {
   aligned, boxOf, DEFAULT_FONT, deleteOp, duplicated, grouped, LINES, MAX_OBJECTS, newId, nextName, objectsOf, orderOp, placed, putOp, reordered, withGroups,
@@ -60,6 +61,7 @@ export type DrawingCtl = {
   /** Abre el panel Formato del objeto elegido (doble clic en un gráfico). */
   format: () => void;
   chart: ChartCtx;
+  slicer: SlicerCtx;
 };
 
 type Options = {
@@ -74,6 +76,7 @@ type Options = {
   onMenu: (x: number, y: number) => void;
   labels: DrawingLabels;
   chart: ChartCtx;
+  slicer: SlicerCtx;
 };
 
 const FIT = { w: 480, h: 320 }; // tamaño máximo de una imagen al insertarla (px al 100 %)
@@ -149,15 +152,22 @@ export function useDrawings(o: Options) {
     [readOnly, run, sheetId],
   );
 
+  /** Pone objetos nuevos en la hoja y los elige; true si se pusieron. */
   const insert = useCallback(
-    (objs: Drawing[]) => {
+    (objs: Drawing[]): Promise<boolean> => {
       if (objects.length + objs.length > MAX_OBJECTS) {
         notify(interpolate(labels.tooMany, { n: MAX_OBJECTS }));
-        return Promise.resolve();
+        return Promise.resolve(false);
       }
       return send([putOp(sheetId, objs)]).then(
-        () => setSelected({ sheet: sheetId, ids: objs.map((x) => x.id) }),
-        (e: unknown) => fail(e),
+        () => {
+          setSelected({ sheet: sheetId, ids: objs.map((x) => x.id) });
+          return true;
+        },
+        (e: unknown) => {
+          fail(e);
+          return false;
+        },
       );
     },
     [objects.length, send, sheetId, notify, labels.tooMany, fail],
@@ -300,7 +310,7 @@ export function useDrawings(o: Options) {
 
   const transform = useCallback(
     (how: 'right' | 'left' | 'flipH' | 'flipV') => {
-      const turnable = chosen.filter((x) => x.kind !== 'chart'); // un gráfico no se gira ni se voltea (Excel tampoco)
+      const turnable = chosen.filter((x) => x.kind !== 'chart' && x.kind !== 'slicer'); // un gráfico no se gira ni se voltea (Excel tampoco)
       if (!turnable.length || readOnly) return;
       commit(turnable.map((x) => {
         if (how === 'flipH') return { ...x, fh: !x.fh };
@@ -420,7 +430,7 @@ export function useDrawings(o: Options) {
       }
       if (e.altKey && (k === 'ArrowLeft' || k === 'ArrowRight')) {
         // Como Excel: Alt+← y Alt+→ giran 15°.
-        const turnable = chosen.filter((x) => x.kind !== 'chart');
+        const turnable = chosen.filter((x) => x.kind !== 'chart' && x.kind !== 'slicer');
         if (turnable.length) commit(turnable.map((x) => {
           let rot = x.rot + (k === 'ArrowRight' ? 15 : -15);
           if (rot > 180) rot -= 360;
@@ -479,10 +489,10 @@ export function useDrawings(o: Options) {
 
   const ctl: DrawingCtl = {
     sheet: sheetId, objects, selected, preview, readOnly, editing, mode, announce, imageUrl, select, setPreview, commit, startEdit, setEditValue, endEdit,
-    setMode, drawIn, selectIn, onKey, menu: o.onMenu, format: () => setPanel({ kind: 'format' }), chart: o.chart,
+    setMode, drawIn, selectIn, onKey, menu: o.onMenu, format: () => setPanel({ kind: 'format' }), chart: o.chart, slicer: o.slicer,
   };
   return {
-    ctl, chosen, panel, setPanel, insertImage, insertIcon, insertChart, recolorIcon, remove, order, align, group, ungroup, transform, duplicate, setHidden, rows, cols,
+    ctl, chosen, panel, setPanel, insert, insertImage, insertIcon, insertChart, recolorIcon, remove, order, align, group, ungroup, transform, duplicate, setHidden, rows, cols,
   };
 }
 

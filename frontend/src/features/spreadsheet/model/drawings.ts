@@ -6,6 +6,7 @@
  */
 import type { Axis } from '../layout';
 import { chartOf, type ChartFields } from './charts';
+import { slicerOf, type SlicerFields } from './slicers';
 import type { Op } from './types';
 
 export const SHAPES = [
@@ -37,7 +38,9 @@ export type ShapeDrawing = Base & {
 export type IconDrawing = Base & { kind: 'icon'; icon: string; fill: string; image: string | null };
 /** Un gráfico (ver `charts.ts`). */
 export type ChartDrawing = Base & ChartFields & { kind: 'chart' };
-export type Drawing = ImageDrawing | ShapeDrawing | IconDrawing | ChartDrawing;
+/** Una segmentación de datos (ver `slicers.ts`). */
+export type SlicerDrawing = Base & SlicerFields & { kind: 'slicer' };
+export type Drawing = ImageDrawing | ShapeDrawing | IconDrawing | ChartDrawing | SlicerDrawing;
 
 export const MAX_OBJECTS = 500;
 export const MAX_PX = 20000;
@@ -47,7 +50,8 @@ const BASE_DEFAULTS = { name: '', alt: '', x: 0, y: 0, rot: 0, fh: false, fv: fa
 /** Los objetos de una hoja tal como llegan (con los valores predeterminados escritos). */
 export function objectsOf(raw: unknown): Drawing[] {
   return Array.isArray(raw)
-    ? (raw as Drawing[]).map((o) => (o.kind === 'chart' ? chartOf({ ...BASE_DEFAULTS, ...o }) : { ...BASE_DEFAULTS, ...o }) as Drawing)
+    ? (raw as Drawing[]).map((o) => (o.kind === 'chart' ? chartOf({ ...BASE_DEFAULTS, ...o }) : o.kind === 'slicer' ? slicerOf({ ...BASE_DEFAULTS, ...o })
+      : { ...BASE_DEFAULTS, ...o }) as Drawing)
     : [];
 }
 

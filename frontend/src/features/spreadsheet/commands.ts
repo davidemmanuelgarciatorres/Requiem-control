@@ -15,6 +15,10 @@ export const PIVOT_COMMANDS = [
   'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone', 'pivotChart',
 ] as const;
 export type PivotCommand = (typeof PIVOT_COMMANDS)[number];
+/** Segmentaciones de datos: Insertar (y Datos, Diseño de tabla y Analizar tabla dinámica) → Segmentación de datos, y la
+ * pestaña contextual «Segmentación» con una segmentación elegida. */
+export const SLICER_COMMANDS = ['slicers', 'slicerSettings', 'slicerItems', 'slicerClear'] as const;
+export type SlicerCommand = (typeof SLICER_COMMANDS)[number];
 export type ChartAction = 'insert' | 'changeType' | 'selectData' | 'switchRowCol' | 'elements' | 'colors' | 'saveImage';
 export type ObjectAction =
   | 'image' | 'shapes' | 'icons' | 'textBox' | 'select' | 'align' | 'group' | 'ungroup' | 'pane' | 'format' | 'editText' | 'altText'
@@ -99,6 +103,8 @@ export type CommandContext = {
   charts: (action: ChartAction) => void;
   /** Tablas dinámicas (ver PIVOT_COMMANDS). */
   pivots: (command: PivotCommand) => void;
+  /** Segmentaciones de datos (ver SLICER_COMMANDS). */
+  slicers: (command: SlicerCommand) => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
     tooManyBands: string;
@@ -410,5 +416,6 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     chartColors: () => ctx.charts('colors'),
     saveChartImage: () => ctx.charts('saveImage'),
     ...Object.fromEntries(PIVOT_COMMANDS.map((id) => [id, () => ctx.pivots(id)])),
+    ...Object.fromEntries(SLICER_COMMANDS.map((id) => [id, () => ctx.slicers(id)])),
   };
 }
