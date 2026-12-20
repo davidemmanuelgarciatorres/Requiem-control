@@ -17,7 +17,7 @@ import { sheetsApi } from './api';
 import { ChartView, type ChartText } from './ChartView';
 import { Modal } from './Chrome';
 import {
-  CHART_H, CHART_W, FAMILIES, guessLayout, parseRangeRef, rangeRef, seriesFrom, type ChartData, type ChartFields, type ChartSeries,
+  CHART_H, CHART_W, FAMILIES, guessLayout, parseRangeRef, PIVOT_FAMILIES, rangeRef, seriesFrom, type ChartData, type ChartFields, type ChartSeries,
 } from './model/charts';
 import type { Rect, WorkbookSettings } from './model/types';
 
@@ -79,23 +79,25 @@ function ChartPreview({ workbookId, sheetId, chart, settings, text, onError }: {
   );
 }
 
-/** Insertar → Gráfico (con `base` armado de los datos elegidos) o Cambiar tipo de gráfico (con el gráfico elegido). */
-export function ChartTypeDialog({ mode, workbookId, sheetId, make, initial, recommended, settings, text, onOk, onClose }: {
+/** Insertar → Gráfico (con `base` armado de los datos elegidos) o Cambiar tipo de gráfico (con el gráfico elegido). Un
+ * gráfico dinámico (`pivot`) solo ofrece los tipos que admite y se titula «Insertar gráfico dinámico». */
+export function ChartTypeDialog({ mode, workbookId, sheetId, make, initial, recommended, settings, text, onOk, onClose, pivot = false }: {
   mode: 'insert' | 'change'; workbookId: string; sheetId: string;
   /** El gráfico con un subtipo (al insertar, las series se arman de nuevo: en dispersión la primera columna es X). */
   make: (variant: string) => ChartFields;
   initial: string; recommended: string[]; settings: Fmt; text: ChartText;
-  onOk: (fields: ChartFields) => void; onClose: () => void;
+  onOk: (fields: ChartFields) => void; onClose: () => void; pivot?: boolean;
 }) {
   const { t } = usePreferences();
   const c = t.sheets.charts;
+  const families = pivot ? PIVOT_FAMILIES : FAMILIES;
   const [tab, setTab] = useState<'recommended' | 'all'>(mode === 'insert' && recommended.length ? 'recommended' : 'all');
   const [chosen, setChosen] = useState(initial);
-  const [family, setFamily] = useState(() => FAMILIES.find((f) => f.variants.includes(initial))?.id ?? 'column');
+  const [family, setFamily] = useState(() => families.find((f) => f.variants.includes(initial))?.id ?? 'column');
   const [error, setError] = useState(false);
   const candidate = useMemo(() => make(chosen), [make, chosen]);
   const pick = (id: string) => setChosen(id);
-  const famVariants = FAMILIES.find((f) => f.id === family)?.variants ?? [];
+  const famVariants = families.find((f) => f.id === family)?.variants ?? [];
 
   const variantButton = (id: string, big = false) => {
     const Icon = ICON[id] ?? ChartColumn;
@@ -117,7 +119,7 @@ export function ChartTypeDialog({ mode, workbookId, sheetId, make, initial, reco
     </>
   );
   return (
-    <Modal title={mode === 'insert' ? c.insertTitle : c.changeTitle} onClose={onClose} wide footer={footer}>
+    <Modal title={mode === 'change' ? c.changeTitle : pivot ? c.pivotTitle : c.insertTitle} onClose={onClose} wide footer={footer}>
       <div className="rc-chart-dialog">
         <div className="rc-chart-dialog__tabs" role="tablist" aria-label={c.types}>
           {mode === 'insert' && recommended.length > 0 && (
@@ -135,7 +137,7 @@ export function ChartTypeDialog({ mode, workbookId, sheetId, make, initial, reco
           ) : (
             <div className="rc-chart-dialog__families">
               <div className="rc-chart-dialog__list" role="group" aria-label={c.types}>
-                {FAMILIES.map((f) => {
+                {families.map((f) => {
                   const Icon = FAMILY_ICON[f.id] ?? ChartColumn;
                   return (
                     <button key={f.id} type="button" className="rc-chart-type rc-chart-type--wide" aria-pressed={family === f.id}
@@ -145,7 +147,7 @@ export function ChartTypeDialog({ mode, workbookId, sheetId, make, initial, reco
                     </button>
                   );
                 })}
-                {SOON.map((id) => {
+                {!pivot && SOON.map((id) => {
                   const Icon = FAMILY_ICON[id]!;
                   return (
                     <button key={id} type="button" className="rc-chart-type rc-chart-type--wide" disabled aria-describedby={`rc-chart-soon-${id}`}>

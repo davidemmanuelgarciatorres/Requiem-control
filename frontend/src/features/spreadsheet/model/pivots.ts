@@ -42,6 +42,8 @@ export type Pivot = {
   /** Lo que dejó el último cálculo: el rango que ocupa, los títulos del origen y si cada campo es de números (n), de
    * fechas (d) o de texto (t), y dónde van los botones (relativo a la esquina). */
   range: [number, number, number, number] | null; heads: string[]; kinds: string[]; marks: unknown[][];
+  /** Lo que dibuja su gráfico dinámico: las filas de categorías y las columnas de series (relativas a la esquina). */
+  chart?: { cats?: [number, string[]][]; series?: [number, string][]; col?: number };
 };
 /** Un elemento de un campo (su botón de filtro): la clave con la que lo guarda el servidor, cómo se ve y si está oculto. */
 export type PivotItem = { key: string; label: string; hidden: boolean };
@@ -208,6 +210,7 @@ export function putOp(sheet: string, p: Pivot, overwrite = false): Op {
   delete spec.heads;
   delete spec.kinds;
   delete spec.marks;
+  delete spec.chart;
   return { type: 'pivot_put', sheet, pivot: spec, overwrite };
 }
 

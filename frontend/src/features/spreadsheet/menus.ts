@@ -165,7 +165,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'pivotTable', 'summarizePivot', 'pivotRename', 'pivotOptions', 'pivotFieldSettings', 'pivotExpandField', 'pivotCollapseField', 'pivotRefresh',
   'pivotRefreshAll', 'pivotChangeSource', 'pivotClear', 'pivotMove', 'pivotDelete', 'pivotFieldList', 'pivotHeaders', 'pivotSubtotalsOff',
   'pivotSubtotalsBottom', 'pivotSubtotalsTop', 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols', 'pivotCompact', 'pivotOutline',
-  'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone',
+  'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone', 'pivotChart',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

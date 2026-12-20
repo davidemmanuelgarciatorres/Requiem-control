@@ -147,6 +147,27 @@ def test_undo_delete_and_duplicate(client):
     assert [o["id"] for o in objects(client, wb)] == ["g1"]
 
 
+def test_pivot_table_and_chart_on_a_new_sheet(client):
+    # Insertar → Gráfico dinámico sobre datos: la hoja nueva, la tabla dinámica y su gráfico en un solo cambio.
+    client.register("ana@example.com")
+    wb, _s1, _data_sheet = sales(client)
+    res = apply(
+        client,
+        wb,
+        {"type": "sheet_add"},
+        {"type": "pivot_put", "sheet": "new", "pivot": pivot(rows=["Región"], values=[{"field": "Ventas"}])},
+        {"type": "objects_put", "sheet": "new", "objects": [pivot_chart(c=4)]},
+    )
+    new = next(s for s in book_meta(client, wb)["sheets"] if s["id"] == res["new_sheet"])
+    assert new["objects"][0]["pivot"] == "p1" and new["objects"][0]["series"][0]["values"].endswith("!$B$4:$B$5")
+    assert data(client, wb, new["id"])["charts"]["g1"]["series"][0]["values"] == [30, 12]
+    undo(client, wb, res)
+    assert all(s["id"] != res["new_sheet"] for s in book_meta(client, wb)["sheets"])
+    # Sin la hoja nueva antes en el mismo cambio, se rechaza.
+    bad = apply(client, wb, {"type": "objects_put", "sheet": "new", "objects": [pivot_chart()]}, status=422)
+    assert bad["error"]["code"] == "sheet.object_invalid"
+
+
 def test_preview_of_a_pivot_chart(client):
     client.register("ana@example.com")
     wb, s1, _data_sheet = sales(client)

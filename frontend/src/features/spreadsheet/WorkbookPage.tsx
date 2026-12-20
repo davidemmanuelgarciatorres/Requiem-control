@@ -19,9 +19,11 @@ import { chartImage, type ChartText } from './ChartView';
 import type { ChartCtx } from './DrawingLayer';
 import { FormatPanel, IconGallery, SelectionPane, ShapeGallery } from './DrawingPanels';
 import {
-  guessLayout, newChart, recommended as recommendCharts, rangeRef, seriesFrom, VARIANTS, variantById, variantOf, withVariant, type ChartFields, type Layout,
+  CHART_H, CHART_W, guessLayout, newChart, newPivotChart, recommended as recommendCharts, rangeRef, seriesFrom, VARIANTS, variantById, variantOf, withVariant,
+  type ChartFields, type Layout,
 } from './model/charts';
-import type { ChartDrawing, ShapeName } from './model/drawings';
+import { newId, nextName, objectsOf, type ChartDrawing, type ShapeName } from './model/drawings';
+import { pivotsOf, putOp as pivotPutOp, type Pivot } from './model/pivots';
 import { useChartData } from './useChartData';
 import { pickImage, useDrawings, type DrawingLabels } from './useDrawings';
 import { CellStyleGallery } from './CellStyleGallery';
@@ -81,6 +83,8 @@ import { blockCount, useWorkbook } from './useWorkbook';
 
 type DialogState =
   | { kind: 'chartInsert'; block: Rect; layout: Layout & { by: 'col' | 'row' }; at: Pos; recommended: string[] }
+  /** Gráfico dinámico de una tabla dinámica (`slots`: cuántas series muestra ahora). */
+  | { kind: 'chartPivot'; pivot: string; slots: number; at: Pos }
   | { kind: 'chartType' | 'chartData'; id: string }
   | { kind: 'prompt'; label: string; initial: string; onOk: (v: string) => void }
   | { kind: 'confirm'; message: string; onOk: () => void }
@@ -292,7 +296,7 @@ function WorkbookPage({ id }: { id: string }) {
   // Si los gráficos piden más celdas de las que se leen de una vez, se avisa (se dibujan las primeras).
   const chartData = useChartData(id, sheetId, hasCharts, revisionNow, () => notify(cx.truncated));
   const chartText = useMemo<ChartText>(() => ({
-    title: cx.title, increase: cx.increase, decrease: cx.decrease, total: cx.total,
+    title: cx.title, increase: cx.increase, decrease: cx.decrease, total: cx.total, pivotEmpty: cx.pivotEmpty, pivotMissing: cx.pivotMissing,
     trend: (kind, series) => interpolate(cx.trendOf, { kind: (cx.trendNames as Record<string, string>)[kind] ?? kind, series }),
   }), [cx]);
   const fmtLocale = wb?.settings.locale ?? 'es-MX';
@@ -388,6 +392,14 @@ function WorkbookPage({ id }: { id: string }) {
 
   // ---- gráficos (Insertar → Gráfico y Diseño de gráfico)
 
+  /** La tabla dinámica de un gráfico dinámico y su hoja (null si ya no está). */
+  const pivotHome = (pid: string): { sheet: string; p: Pivot } | null => {
+    for (const x of sheets) {
+      const p = pivotsOf(x).find((q) => q.id === pid);
+      if (p) return { sheet: x.id, p };
+    }
+    return null;
+  };
   const chosenChart = (): ChartDrawing | null => {
     const one = drawings.chosen.find((o): o is ChartDrawing => o.kind === 'chart');
     return one ?? null;
@@ -425,6 +437,17 @@ function WorkbookPage({ id }: { id: string }) {
     const chart = chosenChart();
     if (!chart) {
       notify(cx.needChart);
+      return;
+    }
+    const home = chart.pivot ? pivotHome(chart.pivot) : null;
+    if (chart.pivot && (action === 'selectData' || action === 'switchRowCol')) {
+      // Los datos de un gráfico dinámico son los de su tabla dinámica: «Cambiar fila/columna» cambia sus campos de
+      // filas por los de columnas (como Excel); «Seleccionar datos» dice dónde cambiarlos.
+      if (!home) return notify(cx.pivotMissing);
+      if (action === 'selectData') return notify(interpolate(cx.pivotData, { name: home.p.name }));
+      if (readOnly) return;
+      wbs.sendChecked([pivotPutOp(home.sheet, { ...home.p, rows: home.p.cols, cols: home.p.rows })])
+        .then(() => notify(interpolate(cx.pivotSwitched, { name: home.p.name })), (e: unknown) => notify(errorText(e)));
       return;
     }
     switch (action) {
@@ -468,7 +491,7 @@ function WorkbookPage({ id }: { id: string }) {
   };
   /** Los gráficos del diálogo de tipos: al insertar, las series se arman de nuevo para cada tipo (en dispersión, la
    * primera columna de números es X); al cambiar el tipo, se conserva el gráfico. */
-  const chartDialog = dialog?.kind === 'chartInsert' || dialog?.kind === 'chartType' ? dialog : null;
+  const chartDialog = dialog?.kind === 'chartInsert' || dialog?.kind === 'chartType' || dialog?.kind === 'chartPivot' ? dialog : null;
   const typeChart = chartDialog?.kind === 'chartType' ? drawings.ctl.objects.find((o): o is ChartDrawing => o.id === chartDialog.id && o.kind === 'chart') : undefined;
   const dataChart = dialog?.kind === 'chartData' ? drawings.ctl.objects.find((o): o is ChartDrawing => o.id === dialog.id && o.kind === 'chart') : undefined;
   const sheetName = sheet?.name ?? '';
@@ -479,6 +502,7 @@ function WorkbookPage({ id }: { id: string }) {
       const series = seriesFrom(sheetName, block, layout, layout.by, v.chart);
       return newChart(series, v, rangeRef(sheetName, block), layout.by);
     }
+    if (chartDialog?.kind === 'chartPivot') return newPivotChart(chartDialog.pivot, v, chartDialog.slots);
     if (!typeChart) return newChart([], v, null, 'col');
     return vid === variantOf(typeChart) ? typeChart : withVariant(typeChart, v);
   }, [chartDialog, typeChart, sheetName]);
@@ -1448,6 +1472,24 @@ function WorkbookPage({ id }: { id: string }) {
   const pivots = usePivots({
     workbookId: id, wb: wb ?? null, sheets, sheet, target, rect, readOnly, activeTable, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
     goTo: goToRange,
+    // Gráfico dinámico de la tabla dinámica activa: a su derecha (dos columnas después), con su esquina en su primera fila.
+    onPivotChart: (p: Pivot) => {
+      if (!sheet) return;
+      const box = p.range ?? [p.r, p.c, p.r, p.c];
+      const at = { r: box[0], c: Math.min(box[3] + 2, sheet.col_count - 1) };
+      setDialog({ kind: 'chartPivot', pivot: p.id, slots: p.chart?.series?.length ?? 0, at });
+    },
+    // Insertar → Gráfico dinámico sobre datos: el gráfico (vacío hasta que la tabla dinámica tenga valores) va con ella.
+    pivotChartOp: (where: string, pivotId: string, r: number, c: number) => {
+      const target0 = where === 'new' ? undefined : sheets.find((x) => x.id === where);
+      const fields = newPivotChart(pivotId, variantById('columnClustered')!, 0);
+      const obj: ChartDrawing = {
+        id: newId(), alt: '', x: 0, y: 0, rot: 0, fh: false, fv: false, hidden: false, group: null,
+        name: nextName(objectsOf(target0?.objects), dd.base.chart), ...fields, kind: 'chart',
+        r, c: Math.min(c + 4, (target0?.col_count ?? 26) - 1), w: CHART_W, h: CHART_H,
+      };
+      return { type: 'objects_put', sheet: where, objects: [obj] };
+    },
   });
 
   const ctx: CommandContext | null = sheet && wb ? {
@@ -1929,14 +1971,15 @@ function WorkbookPage({ id }: { id: string }) {
           focusGrid();
         }} />
       )}
-      {chartDialog && (chartDialog.kind === 'chartInsert' || typeChart) && (
-        <ChartTypeDialog key={chartDialog.kind === 'chartType' ? chartDialog.id : 'insert'} mode={chartDialog.kind === 'chartInsert' ? 'insert' : 'change'}
+      {chartDialog && (chartDialog.kind !== 'chartType' || typeChart) && (
+        <ChartTypeDialog key={chartDialog.kind === 'chartType' ? chartDialog.id : chartDialog.kind} mode={chartDialog.kind === 'chartType' ? 'change' : 'insert'}
           workbookId={id} sheetId={sheet.id} make={makeChart} recommended={chartDialog.kind === 'chartInsert' ? chartDialog.recommended : []}
-          initial={chartDialog.kind === 'chartInsert' ? (chartDialog.recommended[0] ?? 'columnClustered') : variantOf(typeChart!)}
+          initial={chartDialog.kind === 'chartInsert' ? (chartDialog.recommended[0] ?? 'columnClustered') : chartDialog.kind === 'chartPivot' ? 'columnClustered' : variantOf(typeChart!)}
+          pivot={chartDialog.kind === 'chartPivot' || !!typeChart?.pivot}
           settings={wb.settings} text={chartText} onClose={closeDialog}
           onOk={(fields) => {
             setDialog(null);
-            if (chartDialog.kind === 'chartInsert') {
+            if ('at' in chartDialog) {
               void drawings.insertChart(fields, chartDialog.at);
             } else if (typeChart) drawings.ctl.commit([{ ...typeChart, ...fields }]);
             focusGrid();

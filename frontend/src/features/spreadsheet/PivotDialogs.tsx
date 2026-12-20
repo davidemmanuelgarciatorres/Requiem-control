@@ -25,6 +25,8 @@ export const NEW_SHEET_PLACE: PivotPlace = { sheet: 'new', r: 2, c: 0 };
  */
 export function PivotPlaceDialog(p: {
   mode: 'create' | 'source' | 'move';
+  /** Insertar → Gráfico dinámico: la tabla dinámica se crea con su gráfico. */
+  chart?: boolean;
   workbookId: string;
   sheets: SheetMeta[];
   current: string;
@@ -43,7 +45,7 @@ export function PivotPlaceDialog(p: {
   const [error, setError] = useState<{ field: 'source' | 'location' | null; text: string } | null>(null);
   const [replace, setReplace] = useState<string | null>(null); // el rango con datos que se reemplazaría
   const [busy, setBusy] = useState(false);
-  const title = p.mode === 'create' ? s.createTitle : p.mode === 'source' ? s.changeSourceTitle : s.moveTitle;
+  const title = p.mode === 'create' ? (p.chart ? s.createChartTitle : s.createTitle) : p.mode === 'source' ? s.changeSourceTitle : s.moveTitle;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

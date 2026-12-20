@@ -335,10 +335,11 @@ describe('workbook page', () => {
     renderApp('/sheets/wb-1');
     await user.click(await screen.findByRole('button', { name: 'Insertar' }));
     const menu = screen.getByRole('menu', { name: 'Insertar' });
-    const chart = within(menu).getByRole('menuitem', { name: 'Gráfico dinámico Próximamente' });
-    expect(chart).toBeDisabled();
-    expect(chart).toHaveTextContent('Próximamente');
+    const soon = within(menu).getByRole('menuitem', { name: 'Ecuación Próximamente' });
+    expect(soon).toBeDisabled();
+    expect(soon).toHaveTextContent('Próximamente');
     expect(within(menu).getByRole('menuitem', { name: 'Nueva hoja' })).toBeEnabled();
+    expect(within(menu).getByRole('menuitem', { name: 'Gráfico dinámico' })).toBeEnabled();
   });
 
   it('Ctrl+F busca en el servidor, recorre las coincidencias y Reemplazar todos es un cambio con deshacer', async () => {

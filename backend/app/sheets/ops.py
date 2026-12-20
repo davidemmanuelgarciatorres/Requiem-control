@@ -373,9 +373,11 @@ class SubtotalsRemove(_SheetOp):
 
 class ObjectsPut(_SheetOp):
     """Objetos de dibujo: agrega los nuevos (encima de todo o en la posición `at`) o reemplaza los que ya existen con
-    ese identificador, en su lugar. La inversa elimina los nuevos y devuelve los anteriores."""
+    ese identificador, en su lugar. La inversa elimina los nuevos y devuelve los anteriores. Con `sheet` «new», van en
+    la hoja que agregó un `sheet_add` anterior del mismo lote (Insertar → Gráfico dinámico en una hoja nueva)."""
 
     type: Literal["objects_put"]
+    sheet: uuid.UUID | Literal["new"]  # type: ignore[assignment]
     objects: list[dict[str, Any]] = Field(min_length=1, max_length=dw.MAX_PER_OP)
     at: int | None = Field(default=None, ge=0, le=dw.MAX_OBJECTS)
 
@@ -2454,7 +2456,7 @@ class Applier:
         return inverse
 
     def _op_objects_put(self, op: ObjectsPut) -> list[dict[str, Any]]:
-        sheet = self.sheet(op.sheet)
+        sheet = self._target(op.sheet, "sheet.object_invalid")
         objs = dw.load(sheet.objects)
         index = {o["id"]: i for i, o in enumerate(objs)}
         try:
@@ -2606,13 +2608,17 @@ class Applier:
         self.refetch.add(sheet.id)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}] if prev else []
 
+    def _target(self, ref: uuid.UUID | str, code: str) -> WorkbookSheet:
+        """La hoja de una operación: la del identificador o, con «new», la que agregó un `sheet_add` anterior del
+        mismo lote."""
+        if isinstance(ref, uuid.UUID):
+            return self.sheet(ref)
+        if self.new_sheet is None:
+            raise _limit(code, "La hoja nueva va antes en el mismo cambio.")
+        return self.sheet(self.new_sheet)
+
     def _op_pivot_put(self, op: PivotPut) -> list[dict[str, Any]]:
-        if isinstance(op.sheet, uuid.UUID):
-            sheet = self.sheet(op.sheet)
-        elif self.new_sheet is not None:
-            sheet = self.sheet(self.new_sheet)
-        else:
-            raise _limit("sheet.pivot_invalid", "La hoja nueva de la tabla dinámica va antes en el mismo cambio.")
+        sheet = self._target(op.sheet, "sheet.pivot_invalid")
         items = pv.load(sheet.pivots)
         try:
             p = pv.validate(op.pivot)

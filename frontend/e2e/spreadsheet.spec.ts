@@ -2321,6 +2321,91 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('pivot charts: create one with a new pivot table, follow its fields, switch row/column, insert from inside a pivot, delete with it and undo', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await expect(cell(page, 'A1')).toBeVisible();
+    const rows = [['Región', 'Producto', 'Ventas'], ['Norte', 'A', '10'], ['Norte', 'B', '20'], ['Sur', 'A', '5'], ['Sur', 'B', '7']];
+    for (const [i, row] of rows.entries()) {
+      for (const [j, v] of row.entries()) await typeIn(page, `${'ABC'[j]}${i + 1}`, v);
+    }
+    const chart = page.locator('.rc-draw__item[data-object="Gráfico 1"]');
+    const bar = (title: string) => chart.locator('title', { hasText: title });
+
+    // Insertar → Gráfico dinámico sobre los datos: una tabla dinámica nueva con su gráfico, vacío hasta tener valores.
+    await goTo(page, 'B3');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Gráfico dinámico', exact: true }).click();
+    const create = page.getByRole('dialog', { name: 'Crear gráfico dinámico' });
+    await expect(create.getByLabel('Seleccione una tabla o rango')).toHaveValue("='Hoja 1'!$A$1:$C$5");
+    await create.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(page.getByRole('tab', { name: 'Hoja 2' })).toHaveAttribute('aria-selected', 'true');
+    await expect(chart).toBeVisible();
+    await expect(chart).toContainText('Agrega un campo a los valores de la tabla dinámica');
+    const pane = page.getByRole('dialog', { name: 'Campos de tabla dinámica' });
+    await expect(pane).toBeVisible();
+
+    // El gráfico dibuja lo que muestra la tabla dinámica y cambia con sus campos (sin subtotales ni totales).
+    await pane.getByRole('checkbox', { name: /Región/ }).click();
+    await expect(pane.getByRole('checkbox', { name: /Región/ })).toBeChecked();
+    await pane.getByRole('checkbox', { name: /Ventas/ }).click();
+    await expect(bar('Suma de Ventas · Norte: 30')).toHaveCount(1);
+    await expect(bar('Suma de Ventas · Sur: 12')).toHaveCount(1);
+    await pane.getByRole('checkbox', { name: /Producto/ }).click();
+    await expect(bar('Suma de Ventas · Norte - B: 20')).toHaveCount(1);
+    await expect(bar('Suma de Ventas · Norte: 30')).toHaveCount(0);
+    await pane.getByRole('button', { name: 'Cerrar' }).click();
+
+    // Cambiar entre filas y columnas cambia los campos de la tabla dinámica (como Excel); Ctrl+Z lo deshace.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    await page.getByRole('menuitem', { name: 'Cambiar entre filas y columnas' }).click();
+    await expect(bar('Norte - B · Total: 20')).toHaveCount(1);
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(bar('Suma de Ventas · Norte - B: 20')).toHaveCount(1);
+    // Seleccionar datos dice dónde se cambian sus datos.
+    await chart.click();
+    await menu(page, 'Diseño de gráfico').click();
+    await page.getByRole('menuitem', { name: 'Seleccionar datos' }).click();
+    await expect(page.getByText('Los datos de un gráfico dinámico vienen de su tabla dinámica (TablaDinámica1)', { exact: false })).toBeVisible();
+
+    // Dentro de la tabla dinámica, «Analizar» → Gráfico dinámico: solo los tipos que admite (sin dispersión).
+    await goTo(page, 'A4');
+    await menu(page, 'Analizar tabla dinámica').click();
+    await page.getByRole('menuitem', { name: 'Gráfico dinámico' }).click();
+    const types = page.getByRole('dialog', { name: 'Insertar gráfico dinámico' });
+    await expect(types.getByRole('button', { name: /Dispersión/ })).toHaveCount(0);
+    await types.getByRole('button', { name: 'Circular' }).first().click();
+    const preview = types.getByRole('figure', { name: 'Vista previa' });
+    await expect(preview).toHaveAttribute('aria-busy', 'false');
+    const r = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await types.getByRole('button', { name: 'Aplicar' }).click();
+    const pie = page.locator('.rc-draw__item[data-object="Gráfico 2"]');
+    await expect(pie.locator('svg[data-chart]')).toHaveAttribute('data-chart', 'pie');
+    await expect(pie.locator('.rc-chart__legend')).toContainText('Sur - A');
+
+    // Se queda al recargar; eliminar la tabla dinámica se lleva sus gráficos y Ctrl+Z los devuelve.
+    await page.reload();
+    await page.getByRole('tab', { name: 'Hoja 2' }).click();
+    await expect(bar('Suma de Ventas · Norte - B: 20')).toHaveCount(1);
+    await goTo(page, 'A4');
+    await menu(page, 'Analizar tabla dinámica').click();
+    await page.getByRole('menuitem', { name: 'Eliminar tabla dinámica' }).click();
+    await page.getByRole('dialog', { name: 'Confirmar' }).getByRole('button', { name: 'Confirmar' }).click();
+    await expect(chart).toHaveCount(0);
+    await expect(pie).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expect(bar('Suma de Ventas · Norte - B: 20')).toHaveCount(1);
+    await expect(pie).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

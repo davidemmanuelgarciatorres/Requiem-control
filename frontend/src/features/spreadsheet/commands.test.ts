@@ -125,7 +125,7 @@ describe('spreadsheet commands', () => {
       .toEqual(['header', 'totals', 'banded_rows', 'first_col', 'last_col', 'banded_cols', 'filter_button']);
     // La segmentación de la tabla todavía no está: se ve como «Próximamente», sin comando.
     expect(h.slicers).toBeUndefined();
-    expect(h.pivotChart).toBeUndefined();
+    expect(h.pivotChart).toBeDefined();
   });
 
   it('tablas dinámicas: Insertar, «Resumir con tabla dinámica» y las pestañas Analizar y Diseño llaman a su comando', () => {
@@ -135,7 +135,7 @@ describe('spreadsheet commands', () => {
     expect((ctx.pivots as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([...PIVOT_COMMANDS]);
     // Cada opción de las dos pestañas contextuales está en el menú y tiene su comando.
     for (const item of [...MENUS.pivotAnalyze, ...MENUS.pivotDesign]) {
-      if ('id' in item && item.id !== 'pivotChart' && item.id !== 'slicers') expect(PIVOT_COMMANDS).toContain(item.id);
+      if ('id' in item && item.id !== 'slicers') expect(PIVOT_COMMANDS).toContain(item.id);
     }
   });
 

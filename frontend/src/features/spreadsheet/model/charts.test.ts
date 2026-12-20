@@ -1,9 +1,11 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
-  CHART_DEFAULTS, chartOf, DEFAULT_SERIES, guessLayout, newChart, niceScale, paletteColor, parseRangeRef, position, rangeRef, recommended,
-  seriesColor, seriesFrom, slices, stacked, variantById, variantOf, withVariant, type ChartSeries,
+  CHART_DEFAULTS, chartOf, DEFAULT_SERIES, guessLayout, newChart, newPivotChart, niceScale, paletteColor, parseRangeRef, PIVOT_FAMILIES, position, rangeRef,
+  recommended, seriesColor, seriesFrom, slices, stacked, variantById, variantOf, withVariant, type ChartSeries,
 } from './charts';
-import { chartTitle } from '../ChartView';
+import { ChartView, chartTitle } from '../ChartView';
 import { normalizeRef } from '../ChartDialog';
 
 const block = { r0: 0, c0: 0, r1: 4, c1: 2 }; // A1:C5: títulos arriba, meses en A, dos series
@@ -174,5 +176,33 @@ describe('colors, types and titles', () => {
     expect(chartTitle(newChart(two, variantById('line')!, null, 'col'), null, 'Título del gráfico')).toBe('Título del gráfico');
     expect(chartTitle({ ...one, title: 'Mío' }, data, 'x')).toBe('Mío');
     expect(chartTitle({ ...one, title: null }, data, 'x')).toBeNull();
+  });
+});
+
+describe('pivot charts', () => {
+  it('offers the types Excel allows and keeps the subtype in each series slot', () => {
+    expect(PIVOT_FAMILIES.map((f) => f.id)).toEqual(['column', 'line', 'pie', 'bar', 'area', 'radar', 'combo']);
+    const empty = newPivotChart('p1', variantById('columnClustered')!, 0);
+    expect([empty.pivot, empty.series, empty.src, empty.chart]).toEqual(['p1', [], null, 'column']);
+    // Las series las arma el servidor: aquí solo van sus lugares con lo que pone el subtipo.
+    const markers = newPivotChart('p1', variantById('lineMarkers')!, 2);
+    expect(markers.series.map((s) => [s.values, s.marker])).toEqual([['=#REF!', true], ['=#REF!', true]]);
+    const combo = newPivotChart('p1', variantById('comboLine2')!, 2);
+    expect(combo.series.map((s) => [s.type, s.axis2])).toEqual([[null, false], ['line', true]]);
+    expect(variantOf(combo)).toBe('comboLine2');
+  });
+
+  it('says why a pivot chart has nothing to draw', () => {
+    const text = { title: 'Título', increase: '', decrease: '', total: '', trend: () => '', pivotEmpty: 'Agrega un valor', pivotMissing: 'Ya no está' };
+    const settings = { locale: 'es-MX', decimal: '.' } as const;
+    const chart = newPivotChart('p1', variantById('columnClustered')!, 0);
+    const draw = (data: Parameters<typeof ChartView>[0]['data']) =>
+      renderToStaticMarkup(createElement(ChartView, { chart, data, width: 480, height: 288, settings, text }));
+    expect(draw({ series: [] })).toContain('Agrega un valor');
+    expect(draw({ series: [], pivot_missing: true })).toContain('Ya no está');
+    expect(draw(null)).not.toContain('Agrega un valor'); // mientras llegan los datos, solo el marco
+    // Un gráfico normal sin datos no dice nada de tablas dinámicas.
+    expect(renderToStaticMarkup(createElement(ChartView, { chart: { ...chart, pivot: null }, data: { series: [] }, width: 480, height: 288, settings, text })))
+      .not.toContain('Agrega un valor');
   });
 });

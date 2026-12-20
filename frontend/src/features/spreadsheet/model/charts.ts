@@ -44,6 +44,8 @@ export type ChartFields = {
   axis_x: ChartAxis; axis_y: ChartAxis; axis_y2: ChartAxis; palette: Palette; fill: string | null; plot_fill: string | null;
   border: string | null; text_color: string; gap: number; overlap: number; hole: number; bins: Bins; totals: number[];
   hidden_data: boolean; blanks: 'gap' | 'zero' | 'span'; src: string | null; by: 'col' | 'row';
+  /** Gráfico dinámico: el identificador de su tabla dinámica (el servidor arma sus series con lo que ella muestra). */
+  pivot?: string | null;
 };
 
 /** Lo que manda el servidor por cada serie (ya leído de las celdas). */
@@ -54,6 +56,9 @@ export type SeriesData = {
 export type ChartData = {
   series: SeriesData[];
   derived?: { cats?: string[]; values?: number[]; cum?: number[]; start?: number[]; end?: number[] };
+  /** De un gráfico dinámico: su tabla dinámica, o que ya no está. */
+  pivot?: { sheet: string; name: string };
+  pivot_missing?: boolean;
 };
 
 export const DEFAULT_AXIS: ChartAxis = { show: true, title: '', min: null, max: null, major: null, log: false, reverse: false, grid: false, fmt: null };
@@ -372,6 +377,8 @@ export const FAMILIES: readonly { id: string; variants: string[] }[] = [
   { id: 'combo', variants: ['comboLine', 'comboLine2'] },
 ];
 export const variantById = (id: string) => VARIANTS.find((v) => v.id === id);
+/** Los tipos de un gráfico dinámico (los que Excel permite: sin dispersión, burbujas ni los de Office 2016). */
+export const PIVOT_FAMILIES = FAMILIES.filter((f) => ['column', 'line', 'pie', 'bar', 'area', 'radar', 'combo'].includes(f.id));
 
 const NO_LEGEND: ReadonlySet<ChartType> = new Set(['histogram', 'funnel']);
 const gapOf = (chart: ChartType, grouping: Grouping) =>
@@ -423,4 +430,12 @@ export function variantOf(c: ChartFields): string {
 /** Un gráfico nuevo con sus series y el subtipo elegido. */
 export function newChart(series: ChartSeries[], v: Variant, src: string | null, by: 'col' | 'row'): ChartFields {
   return withVariant({ ...CHART_DEFAULTS, series, src, by, overlap: -27 }, v);
+}
+
+/** Un gráfico dinámico nuevo de la tabla dinámica `pivot`. Sus series las arma el servidor con lo que muestra la
+ * tabla dinámica (`slots`, cuántas son ahora): aquí solo van sus lugares con lo que pone el subtipo (marcadores, la
+ * línea de la combinación), que el servidor conserva por su lugar. */
+export function newPivotChart(pivot: string, v: Variant, slots: number): ChartFields {
+  const room = Array.from({ length: slots }, (): ChartSeries => ({ ...DEFAULT_SERIES, values: '=#REF!' }));
+  return { ...withVariant({ ...CHART_DEFAULTS, series: room, src: null, by: 'col', overlap: -27 }, v), pivot };
 }

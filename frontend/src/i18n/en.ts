@@ -982,7 +982,7 @@ export const en: Dictionary = {
       },
     },
     charts: {
-      insertTitle: "Insert chart", changeTitle: "Change chart type", recommended: "Recommended charts", all: "All charts",
+      insertTitle: "Insert chart", pivotTitle: "Insert PivotChart", changeTitle: "Change chart type", recommended: "Recommended charts", all: "All charts",
       types: "Chart types",
       families: {
         column: "Column", line: "Line", pie: "Pie", bar: "Bar", area: "Area", scatter: "X Y (Scatter)", radar: "Radar",
@@ -1007,6 +1007,10 @@ export const en: Dictionary = {
       trendOf: "{kind} ({series})",
       truncated: "The chart uses more cells than are read at once: the first ones are shown.",
       noSource: "This chart has no single data range: change its series from “Select data”.",
+      pivotData: "A PivotChart's data comes from its PivotTable ({name}): change its fields in the field list.",
+      pivotEmpty: "Add a field to the PivotTable's values to see the chart.",
+      pivotMissing: "This chart's PivotTable is no longer in the workbook.",
+      pivotSwitched: "Rows and columns of {name} were switched.",
       saved: "Downloaded the image “{name}”.", imageError: "Couldn't create the chart image.",
       data: {
         title: "Select data source", range: "Chart data range", rangeHint: "For example, A1:C7 or 'Sheet 1'!A1:C7.",
@@ -1044,7 +1048,7 @@ export const en: Dictionary = {
     },
     pivots: {
       defaultName: "PivotTable",
-      createTitle: "Create PivotTable",
+      createTitle: "Create PivotTable", createChartTitle: "Create PivotChart",
       source: "Select a table or range",
       sourceHint: "A range with titles in its first row (such as =Data!$A$1:$D$200) or the name of a table.",
       where: "Choose where you want the PivotTable report to be placed",
@@ -1055,6 +1059,7 @@ export const en: Dictionary = {
       needSource: "Type the range of the data or the name of a table.",
       ok: "OK",
       created: "{name} was created: choose its fields in the field list.",
+      createdChart: "{name} and its PivotChart were created: choose its fields in the field list.",
       replaceConfirm: "There is already data where the PivotTable goes ({range}). Do you want to replace the contents of the destination cells?",
       replace: "Replace",
       fieldList: "PivotTable fields",
@@ -1956,6 +1961,7 @@ export const en: Dictionary = {
       "sheet.image_space": "The pictures in the workbook already use all the allowed space.",
       "sheet.image_missing": "The picture is no longer in the workbook.",
       "sheet.object_invalid": "The object is not valid.",
+      "sheet.chart_pivot": "The chart's PivotTable is no longer in the workbook.",
       "sheet.chart_invalid": "The chart is not valid: check the ranges of its series.",
       "sheet.object_limit": "The sheet reached the maximum number of objects.",
       "sheet.object_missing": "The object is no longer on the sheet.",

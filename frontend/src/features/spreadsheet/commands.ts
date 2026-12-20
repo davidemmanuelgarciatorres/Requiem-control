@@ -12,7 +12,7 @@ export const PIVOT_COMMANDS = [
   'pivotTable', 'summarizePivot', 'pivotRename', 'pivotOptions', 'pivotFieldSettings', 'pivotExpandField', 'pivotCollapseField', 'pivotRefresh',
   'pivotRefreshAll', 'pivotChangeSource', 'pivotClear', 'pivotMove', 'pivotDelete', 'pivotFieldList', 'pivotHeaders', 'pivotSubtotalsOff',
   'pivotSubtotalsBottom', 'pivotSubtotalsTop', 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols', 'pivotCompact', 'pivotOutline',
-  'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone',
+  'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone', 'pivotChart',
 ] as const;
 export type PivotCommand = (typeof PIVOT_COMMANDS)[number];
 export type ChartAction = 'insert' | 'changeType' | 'selectData' | 'switchRowCol' | 'elements' | 'colors' | 'saveImage';

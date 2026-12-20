@@ -929,7 +929,7 @@ export const es = {
       },
     },
     charts: {
-      insertTitle: "Insertar gráfico", changeTitle: "Cambiar tipo de gráfico", recommended: "Gráficos recomendados", all: "Todos los gráficos",
+      insertTitle: "Insertar gráfico", pivotTitle: "Insertar gráfico dinámico", changeTitle: "Cambiar tipo de gráfico", recommended: "Gráficos recomendados", all: "Todos los gráficos",
       types: "Tipos de gráfico",
       families: {
         column: "Columna", line: "Línea", pie: "Circular", bar: "Barra", area: "Área", scatter: "X Y (Dispersión)", radar: "Radial",
@@ -954,6 +954,10 @@ export const es = {
       trendOf: "{kind} ({series})",
       truncated: "El gráfico usa más celdas de las que se leen de una vez: se muestran las primeras.",
       noSource: "Este gráfico no tiene un solo rango de datos: cambia las series desde «Seleccionar datos».",
+      pivotData: "Los datos de un gráfico dinámico vienen de su tabla dinámica ({name}): cambia sus campos en la lista de campos.",
+      pivotEmpty: "Agrega un campo a los valores de la tabla dinámica para ver el gráfico.",
+      pivotMissing: "La tabla dinámica de este gráfico ya no está en el libro.",
+      pivotSwitched: "Se cambiaron las filas y las columnas de {name}.",
       saved: "Se descargó la imagen «{name}».", imageError: "No se pudo crear la imagen del gráfico.",
       data: {
         title: "Seleccionar origen de datos", range: "Rango de datos del gráfico", rangeHint: "Por ejemplo, A1:C7 o 'Hoja 1'!A1:C7.",
@@ -991,7 +995,7 @@ export const es = {
     },
     pivots: {
       defaultName: "TablaDinámica",
-      createTitle: "Crear tabla dinámica",
+      createTitle: "Crear tabla dinámica", createChartTitle: "Crear gráfico dinámico",
       source: "Seleccione una tabla o rango",
       sourceHint: "Un rango con títulos en la primera fila (como =Datos!$A$1:$D$200) o el nombre de una tabla.",
       where: "Elija dónde desea colocar el informe de tabla dinámica",
@@ -1002,6 +1006,7 @@ export const es = {
       needSource: "Escribe el rango de los datos o el nombre de una tabla.",
       ok: "Aceptar",
       created: "Se creó {name}: elige sus campos en la lista de campos.",
+      createdChart: "Se crearon {name} y su gráfico dinámico: elige sus campos en la lista de campos.",
       replaceConfirm: "Ya hay datos donde va la tabla dinámica ({range}). ¿Desea reemplazar el contenido de las celdas de destino?",
       replace: "Reemplazar",
       fieldList: "Campos de tabla dinámica",
@@ -1962,6 +1967,7 @@ export const es = {
       "sheet.image_space": "Las imágenes del libro ya ocupan todo el espacio permitido.",
       "sheet.image_missing": "La imagen ya no está en el libro.",
       "sheet.object_invalid": "El objeto no es válido.",
+      "sheet.chart_pivot": "La tabla dinámica del gráfico ya no está en el libro.",
       "sheet.chart_invalid": "El gráfico no es válido: revisa los rangos de sus series.",
       "sheet.object_limit": "La hoja llegó al máximo de objetos.",
       "sheet.object_missing": "El objeto ya no está en la hoja.",

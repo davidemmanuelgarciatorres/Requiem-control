@@ -8,7 +8,7 @@ import { CartesianPlot, FunnelPlot, PiePlot, RadarPlot, cartesianLegendKinds, ty
 import { ACCENTS, CARTESIAN, drawnSeries, paletteColor, seriesColor, type ChartData, type ChartFields } from './model/charts';
 import type { WorkbookSettings } from './model/types';
 
-export type ChartText = PlotText & { title: string; legendTitle?: string };
+export type ChartText = PlotText & { title: string; legendTitle?: string; pivotEmpty?: string; pivotMissing?: string };
 type Entry = { label: string; color: string; kind: 'box' | 'line' | 'dash' };
 
 const TITLE = 18.6; // 14 pt, como Excel
@@ -124,7 +124,13 @@ export function ChartView({ chart, data, width, height, settings, text, classNam
       }
     }
   }
-  if (data && area.w > 20 && area.h > 20) {
+  // Un gráfico dinámico sin nada que dibujar (su tabla dinámica no tiene valores, o ya no está): lo dice en el centro.
+  const note = chart.pivot && data && !data.series.length ? (data.pivot_missing ? text.pivotMissing : text.pivotEmpty) : undefined;
+  if (note) {
+    out.push(
+      <text key="note" x={width / 2} y={area.y + area.h / 2} fontSize={FONT} fill={color} textAnchor="middle" className="rc-chart__note">{note}</text>,
+    );
+  } else if (data && area.w > 20 && area.h > 20) {
     const props = { chart, data, area, settings, font: FONT, color };
     if (CARTESIAN.has(chart.chart)) out.push(<CartesianPlot key="plot" {...props} text={text} />);
     else if (chart.chart === 'pie' || chart.chart === 'doughnut') out.push(<PiePlot key="plot" {...props} />);

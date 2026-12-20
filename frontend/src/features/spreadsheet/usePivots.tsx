@@ -19,7 +19,7 @@ import { usePreferences } from '../../app/preferences';
 
 type Ref = { sheet: string; id: string };
 type PivotDialog =
-  | { kind: 'place'; mode: 'create' | 'source' | 'move'; ref: Ref | null; source: string; location: string }
+  | { kind: 'place'; mode: 'create' | 'source' | 'move'; ref: Ref | null; source: string; location: string; chart?: boolean }
   | ({ kind: 'value'; index: number } & Ref)
   | ({ kind: 'field'; level: string } & Ref)
   | ({ kind: 'options' | 'rename' | 'delete' } & Ref)
@@ -50,6 +50,10 @@ export function usePivots(o: {
   describeError: (e: unknown) => string;
   focusGrid: () => void;
   goTo: (sheet: string, range: [number, number, number, number]) => void;
+  /** Insertar → Gráfico dinámico con la celda activa en una tabla dinámica: el cuadro de tipos de gráfico. */
+  onPivotChart: (p: Pivot) => void;
+  /** El gráfico dinámico vacío que se crea junto con una tabla dinámica nueva (en `sheet`, o «new»). */
+  pivotChartOp: (sheet: string, pivotId: string, r: number, c: number) => Op;
 }) {
   const { t } = usePreferences();
   const s = t.sheets.pivots;
@@ -79,11 +83,11 @@ export function usePivots(o: {
 
   // ---- crear, cambiar el origen y mover
 
-  const openCreate = async (fromTable: boolean) => {
+  const openCreate = async (fromTable: boolean, chart = false) => {
     if (!sheet || readOnly) return;
     const location = selectionRef(sheet.name, { r0: target.r, c0: target.c, r1: target.r, c1: target.c }).slice(1);
     const table = fromTable || o.activeTable ? o.activeTable : undefined;
-    if (table) return setDialog({ kind: 'place', mode: 'create', ref: null, source: table.name, location });
+    if (table) return setDialog({ kind: 'place', mode: 'create', ref: null, source: table.name, location, chart });
     // Como Excel: con una sola celda, la región de datos que la rodea; con un rango, ese rango.
     const one = o.rect.r0 === o.rect.r1 && o.rect.c0 === o.rect.c1;
     let source = '';
@@ -96,18 +100,19 @@ export function usePivots(o: {
     } catch {
       source = '';
     }
-    setDialog({ kind: 'place', mode: 'create', ref: null, source, location });
+    setDialog({ kind: 'place', mode: 'create', ref: null, source, location, chart });
   };
   const savePlace = async (d: Extract<PivotDialog, { kind: 'place' }>, q: { source: string; place: PivotPlace | null }, overwrite: boolean) => {
     if (d.mode === 'create' && q.place) {
       const name = nextPivotName(sheets, s.defaultName);
       const p = newPivot(q.source, q.place.r, q.place.c, name);
       const ops: Op[] = q.place.sheet === 'new' ? [{ type: 'sheet_add' }, putOp('new', p, overwrite)] : [putOp(q.place.sheet, p, overwrite)];
+      if (d.chart) ops.push(o.pivotChartOp(q.place.sheet, p.id, q.place.r, q.place.c)); // con su gráfico, en el mismo cambio
       const res = await send(ops);
       const where = q.place.sheet === 'new' ? res.new_sheet : q.place.sheet;
       if (where) o.goTo(where, [q.place.r, q.place.c, q.place.r, q.place.c]);
       setPaneOn(true);
-      notify(interpolate(s.created, { name }));
+      notify(interpolate(d.chart ? s.createdChart : s.created, { name }));
       return;
     }
     const p = d.ref ? find(d.ref) : undefined;
@@ -150,6 +155,12 @@ export function usePivots(o: {
 
   const command = (id: PivotCommand) => {
     if (id === 'pivotTable' || id === 'summarizePivot') return void openCreate(id === 'summarizePivot');
+    if (id === 'pivotChart') {
+      // Como Excel: dentro de una tabla dinámica, su gráfico; sobre datos, una tabla dinámica nueva con su gráfico.
+      if (readOnly) return;
+      if (active) return o.onPivotChart(active);
+      return void openCreate(false, true);
+    }
     if (id === 'pivotFieldList') return setPaneOn((on) => !on);
     if (id === 'pivotRefreshAll') {
       if (readOnly) return;
@@ -291,7 +302,7 @@ export function usePivots(o: {
   const dp = d && d.kind !== 'place' ? find(d) : undefined;
   if (d?.kind === 'place') {
     ui = (
-      <PivotPlaceDialog mode={d.mode} workbookId={workbookId} sheets={sheets} current={sheet?.id ?? ''} initialSource={d.source} initialLocation={d.location}
+      <PivotPlaceDialog mode={d.mode} chart={d.chart} workbookId={workbookId} sheets={sheets} current={sheet?.id ?? ''} initialSource={d.source} initialLocation={d.location}
         describeError={describeError} save={(q, overwrite) => savePlace(d, q, overwrite)} onClose={close} />
     );
   } else if (d && dp) {

@@ -86,5 +86,7 @@ describe('tablas dinámicas (modelo)', () => {
     expect(op).toMatchObject({ type: 'pivot_put', sheet: 'new', overwrite: true });
     expect(Object.keys(op.pivot as object)).not.toContain('marks');
     expect(Object.keys(op.pivot as object)).not.toContain('range');
+    // Lo que dibuja su gráfico dinámico también lo calcula el servidor.
+    expect(Object.keys(putOp('s1', { ...p, chart: { cats: [[1, ['Norte']]], series: [[1, 'Suma']], col: 0 } }).pivot as object)).not.toContain('chart');
   });
 });
