@@ -43,6 +43,7 @@ from app.sheets import pivot_charts as pc
 from app.sheets import pivot_engine as pve
 from app.sheets import pivot_source as pvs
 from app.sheets import pivots as pv
+from app.sheets import slicers as slc
 from app.sheets import subtotals as sbt
 from app.sheets import tables as tbl
 from app.sheets import watches as wt
@@ -392,6 +393,20 @@ class ObjectsOrder(_SheetOp):
 
     type: Literal["objects_order"]
     ids: list[str] = Field(max_length=dw.MAX_OBJECTS)
+
+
+class SlicerSelect(_SheetOp):
+    """Elegir en una segmentación de datos (`id`, en la hoja `sheet`): los elementos que se ven (`keys`, las claves de
+    su lista de botones; None = «Borrar filtro»: todos). Se guarda como el filtro de su campo en la tabla dinámica (que
+    se vuelve a calcular) o como el criterio de su columna en el filtro de la tabla. Si la tabla dinámica crece encima
+    de otros datos, se pide confirmación primero (`overwrite`), como al cambiar sus campos."""
+
+    type: Literal["slicer_select"]
+    id: str = Field(pattern=dw.ID)
+    keys: list[Annotated[str, Field(max_length=filtering.MAX_ITEM_CHARS)]] | None = Field(
+        default=None, max_length=filtering.MAX_ITEMS
+    )
+    overwrite: bool = False
 
 
 class WatchesSet(_SheetOp):
@@ -820,11 +835,14 @@ class RecalcOp(BaseModel):
     scope: Literal["all", "volatile"] = "all"
 
 
+PIVOT_OBJECTS = ("chart", "slicer")  # los objetos que pueden ser de una tabla dinámica (su campo `pivot`)
+
 Op = Annotated[
     SetCells
     | ObjectsPut
     | ObjectsDelete
     | ObjectsOrder
+    | SlicerSelect
     | RestoreCells
     | Clear
     | StyleRanges
@@ -2481,6 +2499,7 @@ class Applier:
         if len(objs) + len(fresh) > dw.MAX_OBJECTS:
             raise _limit("sheet.object_limit", f"Cada hoja puede tener hasta {dw.MAX_OBJECTS} objetos.")
         before = [objs[index[o["id"]]] for o in incoming if o["id"] in index]
+        sliced = self._sliced_before([*incoming, *before])
         for o in incoming:
             if o["id"] in index:
                 objs[index[o["id"]]] = o
@@ -2492,7 +2511,7 @@ class Applier:
             inverse.append({"type": "objects_delete", "sheet": str(sheet.id), "ids": [o["id"] for o in fresh]})
         if before:
             inverse.append({"type": "objects_put", "sheet": str(sheet.id), "objects": before})
-        return inverse
+        return [*inverse, *self._resync_sliced(sliced)]
 
     def _op_objects_delete(self, op: ObjectsDelete) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2501,9 +2520,11 @@ class Applier:
         removed = [(i, o) for i, o in enumerate(objs) if o["id"] in gone]
         if not removed:
             raise _limit("sheet.object_missing", "El objeto ya no está en la hoja.")
+        sliced = self._sliced_before([o for _, o in removed])
         sheet.objects = dw.dump([o for o in objs if o["id"] not in gone])
         # Deshacer los vuelve a poner en su lugar: de abajo hacia arriba, cada uno en la posición que tenía.
-        return [{"type": "objects_put", "sheet": str(sheet.id), "objects": [o], "at": i} for i, o in removed]
+        back = [{"type": "objects_put", "sheet": str(sheet.id), "objects": [o], "at": i} for i, o in removed]
+        return [*back, *self._resync_sliced(sliced)]
 
     def _op_objects_order(self, op: ObjectsOrder) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2513,6 +2534,168 @@ class Applier:
             raise _limit("sheet.object_missing", "Los objetos de la hoja cambiaron; vuelve a intentarlo.")
         sheet.objects = dw.dump([by_id[i] for i in op.ids])
         return [{"type": "objects_order", "sheet": str(sheet.id), "ids": [o["id"] for o in objs]}]
+
+    # ---- segmentaciones de datos
+
+    def _op_slicer_select(self, op: SlicerSelect) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        obj = next((o for o in slc.of_sheet(sheet) if o["id"] == op.id), None)
+        if obj is None:
+            raise _limit("sheet.slicer_missing", "La segmentación ya no está en la hoja.")
+        if op.keys is not None and not op.keys:
+            raise _limit("sheet.slicer_empty", "Elige al menos un elemento.")
+        return self._slice_pivot(obj, op) if obj.get("pivot") else self._slice_table(obj, op)
+
+    def _slice_pivot(self, obj: dict[str, Any], op: SlicerSelect) -> list[dict[str, Any]]:
+        """Lo elegido son los elementos que no se ocultan del campo en la tabla dinámica (su filtro)."""
+        found = pc.find(self.live(), obj["pivot"])
+        if found is None:
+            raise _limit("sheet.slicer_target", "La tabla dinámica de la segmentación ya no está en el libro.")
+        home, p = found
+        try:
+            got = slc.pivot_items(self.db, self.live(), self.settings, p, obj["field"], "asc")
+        except pv.PivotError as e:
+            if e.code == "sheet.pivot_field":
+                raise _limit("sheet.slicer_field", "El campo de la segmentación ya no está en el origen.") from e
+            raise _limit(e.code, str(e), **e.extra) from e
+        every = [it["key"] for it in got["items"]]
+        hidden: list[str] = []
+        if op.keys is not None:
+            chosen = set(op.keys) & set(every)
+            if not chosen:
+                raise _limit("sheet.slicer_empty", "Elige al menos un elemento.")
+            hidden = [k for k in every if k not in chosen]
+        fields = dict(p.get("fields") or {})
+        if list((fields.get(got["level"]) or {}).get("hidden") or []) == hidden:
+            return []
+        fields[got["level"]] = {**(fields.get(got["level"]) or {}), "hidden": hidden}
+        put = PivotPut(type="pivot_put", sheet=home.id, pivot={**p, "fields": fields}, overwrite=op.overwrite)
+        return self._op_pivot_put(put)
+
+    def _slice_table(self, obj: dict[str, Any], op: SlicerSelect) -> list[dict[str, Any]]:
+        """Lo elegido es el criterio de la columna en el filtro de la tabla («Filtrar por valores»)."""
+        located = slc.find_table(self.live(), obj["table"] or "")
+        if located is None:
+            raise _limit("sheet.slicer_target", "La tabla de la segmentación ya no está en el libro.")
+        home, table = located
+        col = slc.column_of(table, obj["field"])
+        if col is None:
+            raise _limit("sheet.slicer_field", "La columna de la segmentación ya no está en la tabla.")
+        self._filtered_table(home, table.id)
+        criteria: filtering.ValuesFilter | None = None
+        if op.keys is not None:
+            try:
+                got = slc.table_items(self.db, home, table, col, self.settings)
+            except slc.SlicerError as e:
+                raise _limit(e.code, str(e)) from e
+            every = {it["key"].casefold(): it["key"] for it in got["items"]}
+            chosen = {k.casefold() for k in op.keys} & set(every)
+            if not chosen:
+                raise _limit("sheet.slicer_empty", "Elige al menos un elemento.")
+            if len(chosen) < len(every):  # todos elegidos = sin criterio (como «Borrar filtro»)
+                texts = [shown for folded, shown in every.items() if folded in chosen and folded != ""]
+                criteria = filtering.ValuesFilter(kind="values", items=texts, blanks="" in chosen)
+        current = table.autofilter.columns.get(str(col))
+        if (current is None and criteria is None) or (current is not None and current == criteria):
+            return []
+        put = FilterColumn(type="filter_column", sheet=home.id, col=col, criteria=criteria, table=table.id)
+        return self._op_filter_column(put)
+
+    def _sliced_before(self, objs: list[dict[str, Any]]) -> dict[str, set[str]]:
+        """Antes de agregar, cambiar o quitar segmentaciones (`objs`): por cada tabla dinámica de ellas, los campos sin
+        área que ahora la filtran (ver `_resync_sliced`)."""
+        out: dict[str, set[str]] = {}
+        live = self.live()
+        for o in objs:
+            pid = o.get("pivot") if o["kind"] == "slicer" else None
+            if pid and pid not in out and (found := pc.find(live, pid)) is not None:
+                out[pid] = slc.sliced(found[1], slc.pivot_fields(live, pid))
+        return out
+
+    def _resync_sliced(self, before: dict[str, set[str]]) -> list[dict[str, Any]]:
+        """Después: un campo sin área que se quedó sin segmentación deja de filtrar (se borra lo que ocultaba); si
+        cambió lo que la filtra, la tabla dinámica se vuelve a calcular. Devuelve cómo deshacerlo (sin tocar los
+        objetos de la hoja, que deshacen las operaciones de objetos)."""
+        inverse: list[dict[str, Any]] = []
+        live = self.live()
+        for pid, was in before.items():
+            found = pc.find(live, pid)
+            if found is None:
+                continue
+            home, p = found
+            fields = slc.pivot_fields(live, pid)
+            now = {f.casefold() for f in fields}
+            opts = dict(p.get("fields") or {})
+            released = [key for key in was if key.casefold() not in now]
+            for key in released:
+                opts[key] = {**opts[key], "hidden": []}
+            if not released and slc.sliced(p, fields) == was:
+                continue
+            put = PivotPut(type="pivot_put", sheet=home.id, pivot={**p, "fields": opts})
+            try:
+                steps = self._op_pivot_put(put)
+            except ApiError as e:
+                if e.code != "sheet.pivot_not_empty":
+                    raise
+                raise _limit(
+                    "sheet.slicer_release",
+                    "La tabla dinámica crecería encima de otros datos. Primero borra el filtro de la segmentación.",
+                ) from e
+            for step in steps:
+                if step["type"] == "sheet_meta":
+                    step["meta"] = {**step["meta"], "objects": None}
+            inverse = [*steps, *inverse]
+        return inverse
+
+    def _edit_slicers(self, change: Callable[[dict[str, Any]], dict[str, Any] | None]) -> list[dict[str, Any]]:
+        """Cambia (o quita, si `change` devuelve None) las segmentaciones del libro: siguen a su tabla (renombrada,
+        convertida en rango) y a sus columnas. Devuelve cómo deshacerlo."""
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            objs = dw.load(sheet.objects)
+            if not any(o["kind"] == "slicer" for o in objs):
+                continue
+            out: list[dict[str, Any]] = []
+            before: list[dict[str, Any]] = []
+            removed: list[tuple[int, dict[str, Any]]] = []
+            for i, o in enumerate(objs):
+                new = change(o) if o["kind"] == "slicer" else o
+                if new is None:
+                    removed.append((i, o))
+                    continue
+                if new != o:
+                    before.append(o)
+                out.append(new)
+            if not before and not removed:
+                continue
+            sheet.objects = dw.dump(out)
+            if before:
+                inverse.append({"type": "objects_put", "sheet": str(sheet.id), "objects": before})
+            inverse += [{"type": "objects_put", "sheet": str(sheet.id), "objects": [o], "at": i} for i, o in removed]
+            self.refetch.add(sheet.id)
+        return inverse
+
+    def _slicers_of_table(self, old: str, new: str | None) -> list[dict[str, Any]]:
+        """La tabla `old` cambia de nombre (`new`) o se convierte en rango (`new` None: sus segmentaciones se van)."""
+        target = old.casefold()
+
+        def change(o: dict[str, Any]) -> dict[str, Any] | None:
+            if (o.get("table") or "").casefold() != target:
+                return o
+            return None if new is None else {**o, "table": new}
+
+        return self._edit_slicers(change)
+
+    def _slicer_columns(self, renamed: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
+        """Columnas de tablas que cambiaron de nombre (por tabla: anterior sin mayúsculas → nuevo)."""
+        by_table = {t.casefold(): names for t, names in renamed.items()}
+
+        def change(o: dict[str, Any]) -> dict[str, Any]:
+            names = by_table.get((o.get("table") or "").casefold())
+            new = names.get(o["field"].casefold()) if names else None
+            return {**o, "field": new} if new else o
+
+        return self._edit_slicers(change)
 
     def _op_watches(self, op: WatchesSet) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -2544,7 +2727,7 @@ class Applier:
         (`old`). Deja en `p` su rango, los campos del origen y sus botones; devuelve cómo deshacer sus celdas."""
         try:
             origin, src = pvs.read(self.db, self.live(), self.settings, p["source"])
-            out = pve.compute(src, p, self.settings, strict=strict)
+            out = pve.compute(src, p, self.settings, strict=strict, slicers=slc.pivot_fields(self.live(), p["id"]))
         except pv.PivotError as e:
             raise _limit(e.code, str(e), **e.extra) from e
         if out.dropped:  # al actualizar, los campos que ya no están en el origen se quitan (como Excel)
@@ -2729,14 +2912,15 @@ class Applier:
         return inverse
 
     def _drop_pivot_charts(self, ids: set[str]) -> list[dict[str, Any]]:
-        """Al eliminar una tabla dinámica se eliminan sus gráficos dinámicos (deshacer los devuelve a su lugar)."""
+        """Al eliminar una tabla dinámica se eliminan sus gráficos dinámicos y sus segmentaciones (deshacer los
+        devuelve a su lugar)."""
         inverse: list[dict[str, Any]] = []
         for sheet in self.live():
             objs = dw.load(sheet.objects)
-            removed = [(i, o) for i, o in enumerate(objs) if o["kind"] == "chart" and o.get("pivot") in ids]
+            removed = [(i, o) for i, o in enumerate(objs) if o["kind"] in PIVOT_OBJECTS and o.get("pivot") in ids]
             if not removed:
                 continue
-            sheet.objects = dw.dump([o for o in objs if not (o["kind"] == "chart" and o.get("pivot") in ids)])
+            sheet.objects = dw.dump([o for o in objs if not (o["kind"] in PIVOT_OBJECTS and o.get("pivot") in ids)])
             inverse += [{"type": "objects_put", "sheet": str(sheet.id), "objects": [o], "at": i} for i, o in removed]
             self.refetch.add(sheet.id)
         return inverse
@@ -2930,7 +3114,9 @@ class Applier:
             {"new": copy.id, "old": source.id},
         )
         self.sheets[copy.id] = copy
+        names = [t.name for t in tbl.load(copy.tables)]
         self._rename_clashing_tables(copy)  # como el nombre de una tabla es único en el libro, la copia lleva otro
+        tables = {a.casefold(): b.name for a, b in zip(names, tbl.load(copy.tables), strict=True) if a != b.name}
         self._follow_copied_tables(source, copy)
         index = live.index(source) + 1
         self._renumber([*live[:index], copy, *live[index:]])
@@ -2946,7 +3132,16 @@ class Applier:
             copy.pivots = pv.dump([{**p, "id": ids[p["id"]]} for p in copied])
             copy.objects = dw.dump(
                 [
-                    {**o, "pivot": ids[o["pivot"]]} if o["kind"] == "chart" and o.get("pivot") in ids else o
+                    {**o, "pivot": ids[o["pivot"]]} if o["kind"] in PIVOT_OBJECTS and o.get("pivot") in ids else o
+                    for o in dw.load(copy.objects)
+                ]
+            )
+        if tables:  # sus segmentaciones de las tablas de la hoja son de las tablas de la copia
+            copy.objects = dw.dump(
+                [
+                    {**o, "table": tables[o["table"].casefold()]}
+                    if o["kind"] == "slicer" and (o.get("table") or "").casefold() in tables
+                    else o
                     for o in dw.load(copy.objects)
                 ]
             )
@@ -4026,10 +4221,11 @@ class Applier:
         items = tbl.load(sheet.tables)
         index = tbl.find(items, op.id)
         inverse = [*self._retarget_pivots(items[index].name, None), *self._unstructure_refs(items[index].name)]
+        slicers = self._slicers_of_table(items[index].name, None)  # como Excel, sus segmentaciones se eliminan
         baked = self._bake_table_look(sheet, items[index])
         del items[index]
-        # Deshacer: primero el formato, luego las fórmulas y al final las tablas (como estaban).
-        return [*baked, *inverse, *self._save_tables(sheet, items)]
+        # Deshacer: primero el formato, luego las fórmulas, después las tablas (como estaban) y sus segmentaciones.
+        return [*baked, *inverse, *self._save_tables(sheet, items), *slicers]
 
     def _bake_table_look(self, sheet: WorkbookSheet, table: tbl.Table) -> list[dict[str, Any]]:
         """Escribe el aspecto de la tabla en sus celdas, como lo dibuja la hoja (las bandas siguen a las filas que se
@@ -4175,6 +4371,7 @@ class Applier:
             *self._restore_ops(prev),
             *self._rewrite_name_defs(lambda f: rw.rename_table(f, decimal, old, new)),
             *self._retarget_pivots(old, new),
+            *self._slicers_of_table(old, new),
         ]
 
     def _rename_column_refs(self, renamed: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
@@ -4196,7 +4393,7 @@ class Applier:
                 formula = rw.rename_columns(formula, decimal, table, names, None)
             return formula
 
-        return [*self._restore_ops(prev), *self._rewrite_name_defs(defs)]
+        return [*self._restore_ops(prev), *self._rewrite_name_defs(defs), *self._slicer_columns(renamed)]
 
     def _unstructure_refs(self, name: str) -> list[dict[str, Any]]:
         """Convertir en rango: las referencias a la tabla se vuelven celdas (`Tabla1[Monto]` → `$C$2:$C$10`, y

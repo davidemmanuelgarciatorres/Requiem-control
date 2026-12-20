@@ -322,6 +322,18 @@ def charts(
     return service.chart_values(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
 
 
+@router.get("/{workbook_id}/sheets/{sheet_id}/slicers")
+def slicers(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Los botones de las segmentaciones de datos de la hoja: los elementos de su campo, cuáles están elegidos y
+    cuáles tienen datos con los demás filtros (el navegador solo los dibuja)."""
+    return service.slicer_values(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
+
+
 class ChartPreviewIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     chart: dict[str, Any]

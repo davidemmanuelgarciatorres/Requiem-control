@@ -1051,7 +1051,7 @@ mientras hay un gráfico seleccionado, como en Excel.
 ✅ En la hoja y en XLSX: el servidor y la interfaz (Insertar → Tabla dinámica, la lista de campos, los botones de la
 hoja y los menús «Analizar tabla dinámica» y «Diseño de tabla dinámica») están listos y probados, y las tablas
 dinámicas viajan en XLSX en los dos sentidos. Los gráficos dinámicos ✅ también (en la hoja y en XLSX). 🔧 Siguen las
-segmentaciones; aparecen como «Próximamente». En ODS todavía se importan solo sus valores (con aviso).
+segmentaciones: el servidor está listo (ver abajo); en la interfaz aparecen como «Próximamente». En ODS todavía se importan solo sus valores (con aviso).
 
 - **Modelo (`app/sheets/pivots.py`, columna `workbook_sheets.pivots`).** Cada tabla dinámica vive en la hoja donde
   está su resultado: nombre («TablaDinámica1»), origen (un rango con su hoja, `=Ventas!$A$1:$D$200`, una columna
@@ -1181,6 +1181,34 @@ segmentaciones; aparecen como «Próximamente». En ODS todavía se importan sol
     vuelve a REQUIEM.
   - **Diferencias con Excel.** No hay botones de campo dentro del gráfico; el formato de una serie se conserva por su
     lugar, no por su elemento; las categorías de varios niveles se unen en un solo eje («Norte - A»).
+- **Segmentaciones de datos (`app/sheets/slicers.py`).** 🔧 El servidor está listo y probado; faltan la interfaz
+  (Insertar → Segmentación de datos sigue como «Próximamente») y viajar en XLSX (al exportar no se escriben; al
+  importar no se leen).
+  - **Modelo.** Un objeto de dibujo (`drawings.SlicerObj`, tipo «slicer») de un campo de una tabla dinámica
+    (`pivot`, su identificador) o de una columna de una tabla (`table`, su nombre: es único en el libro), con título,
+    encabezado, columnas de botones (1 a 20), orden (A→Z o Z→A) y uno de los 12 estilos de Excel
+    («SlicerStyleLight1»…«SlicerStyleDark6»). Puede estar en otra hoja que su destino.
+  - **Lo elegido se guarda donde Excel lo aplica**, no en el objeto: en una tabla dinámica, los elementos ocultos de
+    ese campo (el mismo filtro que su botón; si el campo no está en ninguna área, filtra igual mientras tenga su
+    segmentación, como Excel: `pivot_engine.Pivot(slicers=…)`); en una tabla, el criterio de esa columna en su filtro
+    («Filtrar por valores»; la tabla necesita sus botones de filtro, `sheet.table_no_filter`).
+  - **Botones** (`GET /api/workbooks/{id}/sheets/{hoja}/slicers`): cada elemento del campo (de la A a la Z o al
+    revés; «(en blanco)» al final, con la etiqueta como se escribió primero), si está elegido y si tiene datos con
+    los filtros de los **otros** campos (Excel atenúa los que no tienen); `filtered` si alguno está sin elegir y
+    `missing` («target» o «field») si su destino o su campo ya no están.
+  - **Elegir** (operación `slicer_select`, con deshacer exacto): `keys` son los elementos que se ven (None =
+    «Borrar filtro»); elegir todos quita el criterio; no se puede dejar ninguno (`sheet.slicer_empty`). La tabla
+    dinámica se vuelve a calcular (si crece encima de otros datos pide confirmación, `overwrite`). Errores:
+    `sheet.slicer_missing`, `sheet.slicer_target`, `sheet.slicer_field`.
+  - **Sigue a su destino.** Eliminar la tabla dinámica (o borrar todo su contenido) elimina sus segmentaciones;
+    convertir la tabla en rango también (como Excel); renombrar la tabla o una de sus columnas las actualiza;
+    duplicar la hoja da a la copia segmentaciones de su propia tabla dinámica o tabla. Quitar la segmentación de un
+    campo que no está en ninguna área deja de filtrar (se borra lo oculto; si la tabla dinámica crecería encima de
+    otros datos, se pide borrar antes el filtro: `sheet.slicer_release`); agregar una segmentación a un campo que
+    tenía algo oculto lo vuelve a aplicar.
+  - **Diferencias con Excel.** Una segmentación filtra una sola tabla dinámica o tabla (sin «Conexiones de
+    informe»); un campo agrupado por fechas en la tabla dinámica no tiene segmentación (`sheet.slicer_grouped`); en
+    una tabla, la columna se reconoce por su nombre.
 - **Diferencias con Excel.**
   - Los valores usan el formato de número de su columna de origen, en vez de General.
   - Los campos de Filtros no se agrupan.
@@ -1685,6 +1713,7 @@ el rango de base de datos del ODS (sin la fila de totales); el HTML con los colo
 | pytest | `backend/tests/test_spreadsheet_chart_files.py` (8) | **Gráficos en XLSX:** los 13 tipos de REQUIEM (y un combinado con eje secundario) van a XLSX con sus rangos y vuelven igual (series, colores, marcadores, tendencias, ejes, leyenda, títulos, fondos, intervalos y totales; los calculados por su extensión); los gráficos de Excel hechos con openpyxl (combinado con eje secundario, circular con título automático, dispersión de solo marcadores, 3D que queda en 2D, cotizaciones en el informe) con sus valores leídos de las celdas; los de Office 2016 (cascada con totales, embudo, histograma con intervalos; rectángulos en el informe); **LibreOffice** abre los gráficos y REQUIEM lee los que él guarda en XLSX; los gráficos siguen a una hoja renombrada al importar |
 | pytest | `backend/tests/test_spreadsheet_pivots.py` (15) | **Tablas dinámicas:** el modelo (áreas, «Σ Valores», origen, mover y cortar); el diseño compacto, de esquema y tabular comparado celda por celda con el de Excel (encabezados, subtotales arriba y abajo, total general, «(en blanco)», mayúsculas, ocultos, contraídos, sin subtotales, orden por etiqueta y por valor, área Filtros, solo valores, tabla vacía); las 11 funciones contra cálculos a mano, con textos y errores en el origen; «Mostrar valores como» (% del total, de la columna, de la fila, del total principal, acumulado, % acumulado y clasificación); agrupar fechas (años, trimestres, meses) y números en intervalos; inglés; campos que ya no están. Por la API: crear, actualizar, cambiar campos (las celdas que ya no ocupa se borran), eliminar y deshacer cada paso; celdas protegidas (escribir, borrar una parte, combinar, tabla encima, insertar filas en medio) y formato permitido; borrar toda la tabla dinámica la elimina; destino con datos (preguntar y deshacer devuelve lo que había), encima del origen, campo o hoja que no existe, título vacío; revisar un origen; se mueve con las filas; el origen sigue a las filas, a la hoja renombrada o eliminada y a una tabla (crece, cambia de nombre, se convierte en rango); elementos de un campo para su filtro; en una hoja nueva en el mismo lote (deshacer quita las dos) y «new» sin hoja nueva rechazado |
 | pytest | `backend/tests/test_spreadsheet_pivot_files.py` (4) | **Tablas dinámicas en XLSX:** dos tablas dinámicas (fechas agrupadas en años y meses en columnas con dos campos de valores, tabular, de la Z a la A, un elemento oculto y otro contraído; y otra sobre una tabla con un filtro de un elemento, números en intervalos, «% del total general» con formato, «Total en», orden por un valor, esquema con subtotales abajo, sin totales generales ni encabezados y texto en vacías) van a XLSX (cachés con registros y `refreshOnLoad`, origen por rango y por tabla, «Mostrar valores como», `pageField` con su elemento) y vuelven iguales, con las mismas celdas; openpyxl las reconoce; **LibreOffice** las abre como tablas dinámicas (pilotos de datos en ODS), da los mismos números, y REQUIEM lee la que él guarda; los pilotos de datos de ODS quedan con sus valores y aviso; «Diferencia de», un campo calculado, un filtro de etiqueta y una definición dañada quedan con los valores del archivo y aviso (sin impedir importar el libro); el orden manual (de la Z a la A, u otro con aviso); importar al libro abierto con la hoja renombrada (su origen la sigue) y en la celda seleccionada (solo valores, con aviso) |
+| pytest | `backend/tests/test_spreadsheet_slicers.py` (5) | **Segmentaciones (servidor):** el modelo (un solo destino, estilos); el motor (un campo sin área filtra solo con segmentación; botones elegidos y sin datos con los otros filtros; orden Z→A con la etiqueta como se escribió; campo agrupado o inexistente); en una tabla dinámica elegir filtra y se deshace, elegir lo mismo no cambia nada, «Borrar filtro», ninguno o desconocidos se rechazan, un campo en filas usa su filtro, quitar la segmentación libera lo oculto y deshacer lo devuelve, agregarla lo vuelve a aplicar, eliminar la tabla dinámica se las lleva; duplicar la hoja; campo o tabla dinámica que ya no están; en una tabla, elegir pone «Filtrar por valores» (sin mayúsculas, vacías), con datos según los otros filtros, todos = sin criterio, sigue al renombrar la tabla y la columna, sin botones de filtro no se puede elegir, duplicar la hoja, convertir en rango se las lleva (y deshacer las devuelve); exportar a XLSX y ODS con segmentaciones |
 | pytest | `backend/tests/test_spreadsheet_pivot_charts.py` (7) | **Gráficos dinámicos:** lo que dibuja cada tabla dinámica (categorías sin subtotales ni totales, un elemento contraído como una categoría, una serie por columna de elementos con los nombres unidos, «Total» sin filas, nada sin valores); el modelo (sin series solo si es dinámico, no de dispersión); el gráfico sigue a su tabla dinámica al cambiar filas y columnas, actualizar e insertar filas, conservando el color de cada serie; deshacer exacto; un gráfico de una tabla dinámica que no existe se rechaza; duplicar la hoja; eliminar la tabla dinámica o borrar su contenido se lleva el gráfico (y deshacer lo devuelve); la tabla dinámica y su gráfico en una hoja nueva en un solo cambio; vista previa; **XLSX** con `pivotSource` de ida y vuelta (también vacío y al importar como hoja renombrada), sin su tabla dinámica queda como gráfico normal (aviso); **LibreOffice** lo abre como gráfico normal |
 | e2e | `frontend/e2e/spreadsheet.spec.ts` (pivot charts) | **Gráficos dinámicos** en escritorio y Pixel 7: Insertar → Gráfico dinámico sobre datos crea la tabla dinámica y su gráfico (vacío, con su aviso); el gráfico sigue a los campos (sin subtotales, categorías de dos niveles); «Cambiar entre filas y columnas» cambia los campos y Ctrl+Z lo deshace; «Seleccionar datos» avisa; «Analizar» → Gráfico dinámico sin dispersión, circular con vista previa (axe); recargar; eliminar la tabla dinámica se lleva sus gráficos y Ctrl+Z los devuelve |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
@@ -1960,7 +1989,7 @@ también en XLSX y ODS), ~~evaluar fórmula y ventana de
 inspección~~ (✅, ver 2.21, la inspección también en XLSX), ~~objetos de dibujo: imágenes, formas, íconos y
 cuadros de texto~~ (✅, ver 2.22, también en XLSX; en ODS, las imágenes), gráficos (🔧 ver 2.23: el servidor, la
 hoja y XLSX están listos; ODS queda para después), tablas dinámicas (🔧 ver 2.24: el servidor, la interfaz
-y XLSX están listos, también los gráficos dinámicos; siguen las segmentaciones) y lo que queda (Ir a especial, dividir ventana, vistas, temas, comprobar accesibilidad, casillas,
+y XLSX están listos, también los gráficos dinámicos; las segmentaciones tienen listo el servidor y siguen su interfaz y XLSX) y lo que queda (Ir a especial, dividir ventana, vistas, temas, comprobar accesibilidad, casillas,
 símbolo, ecuación, dibujo, diagrama e imagen en celda). Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).
 

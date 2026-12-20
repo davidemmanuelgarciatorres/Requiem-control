@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
-from app.sheets import chart_data, condformat, pivot_charts, ranged, validation
+from app.sheets import chart_data, condformat, pivot_charts, ranged, slicers, validation
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import pivot_engine as pve
@@ -624,6 +624,13 @@ def chart_preview(db: Session, wb: Workbook, sheet_id: uuid.UUID, raw: dict[str,
             raise ApiError(422, "sheet.chart_pivot", "La tabla dinámica del gráfico ya no está en el libro.")
         chart = dw.validate(pivot_charts.bind(chart, found[1], found[0].name))
     return {"revision": wb.revision, **chart_data.preview(db, sheets, chart, settings)}
+
+
+def slicer_values(db: Session, wb: Workbook, sheet_id: uuid.UUID) -> dict[str, Any]:
+    """Los botones de las segmentaciones de datos de la hoja (elementos, elegidos y con datos), leídos ahora."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
+    return {"revision": wb.revision, **slicers.sheet_slicers(db, live_sheets(db, wb.id), sheet, settings)}
 
 
 def _pivot_error(e: pv.PivotError) -> ApiError:

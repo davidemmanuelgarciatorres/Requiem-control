@@ -16,6 +16,7 @@ Como Excel:
 """
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -249,7 +250,9 @@ def _num_text(n: float, decimal: str) -> str:
 class Pivot:
     """Una tabla dinámica calculada: sus niveles, sus totales y sus líneas."""
 
-    def __init__(self, src: Source, spec: dict[str, Any], settings: dict[str, Any], strict: bool) -> None:
+    def __init__(
+        self, src: Source, spec: dict[str, Any], settings: dict[str, Any], strict: bool, slicers: Iterable[str] = ()
+    ) -> None:
         self.src = src
         self.spec = spec
         self.settings = {"locale": "es-MX", "decimal": ".", **settings}
@@ -268,6 +271,15 @@ class Pivot:
             self.cols_e = [e for e in self.cols_e if e is not VALUES]
         self.rl: list[Level] = [e for e in self.rows_e if isinstance(e, Level)]
         self.cl: list[Level] = [e for e in self.cols_e if isinstance(e, Level)]
+        # Los campos que filtra una segmentación sin estar en ninguna área (como Excel, también filtran).
+        placed = {lv.col for lv in [*self.rl, *self.cl, *self.filters]}
+        self.sliced: list[Level] = []
+        for name in dict.fromkeys(f.casefold() for f in slicers):
+            col = self.index.get(name)
+            if col is not None and col not in placed and self._opts(self.src.heads[col])["hidden"]:
+                head = self.src.heads[col]
+                self.sliced.append(self._level(head, None, head))
+                placed.add(col)
         self.acc: dict[tuple[tuple[str, ...], tuple[str, ...]], list[Acc]] = {}
         self.kids: dict[tuple[str, tuple[str, ...]], set[str]] = {}
         self._aggregate()
@@ -347,12 +359,12 @@ class Pivot:
     # ---- totales
 
     def _aggregate(self) -> None:
-        hidden = {lv.id: set(lv.opts["hidden"]) for lv in [*self.rl, *self.cl, *self.filters]}
+        hidden = {lv.id: set(lv.opts["hidden"]) for lv in [*self.rl, *self.cl, *self.filters, *self.sliced]}
         leaves: dict[tuple[tuple[str, ...], tuple[str, ...]], list[Acc]] = {}
         nv = len(self.values)
+        outside = [*self.filters, *self.sliced]
         for rec in self.src.records:
-            fk = [lv.key(rec[lv.col]) for lv in self.filters]
-            if any(k in hidden[lv.id] for k, lv in zip(fk, self.filters, strict=True)):
+            if any(lv.key(rec[lv.col]) in hidden[lv.id] for lv in outside):
                 continue
             rk = tuple(lv.key(rec[lv.col]) for lv in self.rl)
             if any(k in hidden[lv.id] for k, lv in zip(rk, self.rl, strict=True)):
@@ -797,8 +809,12 @@ def _merge(*styles: dict[str, Any] | None) -> dict[str, Any] | None:
     return out or None
 
 
-def compute(src: Source, spec: dict[str, Any], settings: dict[str, Any], strict: bool = True) -> Render:
-    pv = Pivot(src, spec, settings, strict)
+def compute(
+    src: Source, spec: dict[str, Any], settings: dict[str, Any], strict: bool = True, slicers: Iterable[str] = ()
+) -> Render:
+    """La tabla dinámica `spec` calculada con los registros de `src`. `slicers`: los campos con una segmentación (si
+    no están en ninguna área, sus elementos ocultos también filtran)."""
+    pv = Pivot(src, spec, settings, strict, slicers)
     look = LOOKS.get(spec["style"], LOOKS["none"])
     w = pv.w
     cells: dict[tuple[int, int], tuple[Value | None, dict[str, Any] | None]] = {}
@@ -980,3 +996,45 @@ def items(src: Source, spec: dict[str, Any], level_id: str, settings: dict[str, 
     desc = lv.opts.get("sort") == "desc"
     order = sorted((k for k in keys if k != ""), key=natural, reverse=desc) + ([""] if "" in keys else [])
     return [{"key": k, "label": pv.label(lv, k)[0], "hidden": k in hidden} for k in order[:MAX_ITEMS]]
+
+
+def slicer_items(
+    src: Source,
+    spec: dict[str, Any],
+    field_name: str,
+    settings: dict[str, Any],
+    slicers: Iterable[str],
+    order: str = "asc",
+) -> dict[str, Any]:
+    """Los botones de una segmentación de un campo: todos sus elementos (en el orden de la segmentación), si están
+    elegidos (no ocultos) y si tienen datos con los filtros de los **otros** campos (como Excel, los que no tienen se
+    ven atenuados). `level`: dónde se guarda lo elegido (el nivel del campo en la tabla dinámica, o el campo)."""
+    pv = Pivot(src, {**spec, "values": []}, settings, False, slicers)
+    col = pv.index.get(field_name.casefold())
+    if col is None:
+        raise PivotError("sheet.pivot_field", "El campo ya no está en el origen.", field=field_name[:60])
+    placed = [lv for lv in [*pv.rl, *pv.cl, *pv.filters] if lv.col == col]
+    if placed and all(lv.part not in (None, "num") for lv in placed):
+        raise PivotError(
+            "sheet.slicer_grouped", "El campo está agrupado por fechas en la tabla dinámica.", field=field_name[:60]
+        )
+    lv = next((x for x in [*placed, *pv.sliced] if x.col == col and x.part in (None, "num")), None)
+    if lv is None:  # un campo que no está en ninguna área (lo elegido se guarda con su nombre)
+        lv = pv._level(src.heads[col], None, src.heads[col])
+    others = [x for x in [*pv.rl, *pv.cl, *pv.filters, *pv.sliced] if x.col != col]
+    hidden_of = {x.id: set(x.opts["hidden"]) for x in others}
+    keys: set[str] = set()
+    with_data: set[str] = set()
+    lv.samples = {}  # la etiqueta de cada elemento: su primer valor en el origen (también si está oculto)
+    for rec in src.records:
+        k = lv.key(rec[lv.col])
+        keys.add(k)
+        if k not in with_data and not any(x.key(rec[x.col]) in hidden_of[x.id] for x in others):
+            with_data.add(k)
+    hidden = set(lv.opts["hidden"])
+    ordered = sorted((k for k in keys if k != ""), key=natural, reverse=order == "desc") + ([""] if "" in keys else [])
+    items = [
+        {"key": k, "label": pv.label(lv, k)[0], "selected": k not in hidden, "data": k in with_data}
+        for k in ordered[:MAX_ITEMS]
+    ]
+    return {"level": lv.id, "items": items, "truncated": len(ordered) > MAX_ITEMS}

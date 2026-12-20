@@ -132,6 +132,8 @@ def write_xlsx(
     calculados de cada gráfico (por su id) y `ref`, cómo se escribe un rango de REQUIEM en el archivo."""
     objs = []
     for o in dw.load(getattr(sheet, "objects", None)):
+        if o["kind"] == "slicer":
+            continue  # las segmentaciones de datos no se escriben en el archivo (todavía)
         if o["kind"] == "chart" and ref is None:
             continue  # sin la traducción de los rangos no se puede escribir el gráfico
         if o["kind"] in ("image", "icon") and (not o.get("image") or o["image"] not in images):

@@ -575,3 +575,51 @@ def column_values(
         "truncated": truncated,
         "rows": len(rows),
     }
+
+
+def slicer_values(
+    db: Session,
+    sheet: WorkbookSheet,
+    first: int,
+    last: int,
+    columns: dict[str, Any],
+    col: int,
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Los botones de una segmentación de una columna de una tabla (filas de datos `first`..`last`, criterios de sus
+    columnas `columns`): cada valor distinto de la columna (como se ve, de la A a la Z; las vacías, con la clave «»,
+    al final), si lo deja pasar el criterio de su propia columna (`selected`: lo elegido) y si hay filas con ese valor
+    que dejan pasar los de las **otras** columnas (`data`; como Excel, los que no tienen se ven atenuados)."""
+    rows = range(first, last + 1)
+    own = columns.get(str(col))
+    others = [int(k) for k in columns if int(k) != col]
+    cells = _load(db, sheet, first, last, {col, *others}, settings)
+    today = today_in(settings)
+    keep = set(rows)
+    for k in others:
+        keep &= _passing(columns[str(k)], rows, cells[k], settings, today)
+    chosen = _passing(own, rows, cells[col], settings, today) if own is not None else None
+    spanish = str(settings.get("locale", "es")).startswith("es")
+    items: dict[str, list[Any]] = {}  # sin mayúsculas → [como se ve, elegido, con datos, orden]
+    truncated = False
+    column = cells[col]
+    for r in rows:
+        cell = column.get(r, _EMPTY)
+        shown = "" if cell.blank else cell.text[:MAX_ITEM_CHARS]
+        folded = shown.casefold()
+        entry = items.get(folded)
+        if entry is None:
+            if len(items) >= MAX_ITEMS:
+                truncated = True
+                continue
+            order = None if cell.blank else sorting.value_key(cell.value, spanish=spanish)
+            entry = items[folded] = [shown, False, False, order]
+        if chosen is None or r in chosen:
+            entry[1] = True
+        if r in keep:
+            entry[2] = True
+    ordered = sorted(items.values(), key=lambda x: (x[3] is None, x[3] or (9,)))
+    return {
+        "items": [{"key": t, "selected": s, "data": d} for t, s, d, _ in ordered],
+        "truncated": truncated,
+    }

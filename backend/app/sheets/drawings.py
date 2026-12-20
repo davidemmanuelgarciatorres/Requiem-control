@@ -1,4 +1,5 @@
-"""Objetos de dibujo de una hoja: imágenes, formas, cuadros de texto, íconos y gráficos (`charts.py`).
+"""Objetos de dibujo de una hoja: imágenes, formas, cuadros de texto, íconos, gráficos (`charts.py`) y segmentaciones
+de datos (`slicers.py`).
 
 Cada hoja guarda sus objetos en `workbook_sheets.objects`, de abajo hacia arriba (el último se ve encima de los
 demás), como el orden Z de Excel. Un objeto se ancla a una celda: fila `r`, columna `c` y el desplazamiento `x`, `y`
@@ -12,7 +13,7 @@ Las formas usan los nombres de las formas predefinidas de Office (`prstGeom`), a
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from app.sheets.charts import ChartFields, normalize
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -44,6 +45,10 @@ ICONS = (
     "server", "cloud", "wifi", "laptop", "smartphone", "printer", "camera", "leaf", "sun", "moon", "zap", "arrow-up",
     "arrow-down", "arrow-left", "arrow-right",
 )  # fmt: skip
+
+
+# Estilos de segmentación de Excel: claros y oscuros, uno por color de énfasis del tema.
+SLICER_STYLES = tuple(f"SlicerStyle{tone}{n}" for tone in ("Light", "Dark") for n in range(1, 7))
 
 
 class Font(BaseModel):
@@ -111,7 +116,29 @@ class ChartObj(_Base, ChartFields):
     kind: Literal["chart"]
 
 
-Drawing = Annotated[ImageObj | ShapeObj | IconObj | ChartObj, Field(discriminator="kind")]
+class SlicerObj(_Base):
+    """Una segmentación de datos (Insertar → Segmentación de datos): los elementos de un campo de una tabla dinámica
+    (`pivot`, su identificador) o de una columna de una tabla (`table`, su nombre) como botones; elegirlos filtra.
+    Lo elegido no se guarda aquí: es el filtro de ese campo o de esa columna (ver `slicers.py`)."""
+
+    kind: Literal["slicer"]
+    pivot: str | None = Field(default=None, pattern=ID)
+    table: str | None = Field(default=None, min_length=1, max_length=255)
+    field: str = Field(min_length=1, max_length=255)
+    caption: str = Field(default="", max_length=255)  # el título («» = el nombre del campo)
+    header: bool = True  # mostrar el encabezado (título y botones)
+    cols: int = Field(default=1, ge=1, le=20)  # columnas de botones
+    sort: Literal["asc", "desc"] = "asc"
+    style: Literal[SLICER_STYLES] = "SlicerStyleLight1"  # type: ignore[valid-type]
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "SlicerObj":
+        if (self.pivot is None) == (self.table is None):
+            raise ValueError("una segmentación es de una tabla dinámica o de una tabla")
+        return self
+
+
+Drawing = Annotated[ImageObj | ShapeObj | IconObj | ChartObj | SlicerObj, Field(discriminator="kind")]
 _ONE: TypeAdapter[Any] = TypeAdapter(Drawing)
 
 
