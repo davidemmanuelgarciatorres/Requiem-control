@@ -22,6 +22,7 @@ from app.models import WorkbookSheet
 from app.sheets import charts as ch
 from app.sheets import drawings as dw
 from app.sheets import filtering
+from app.sheets import pivot_charts as pc
 from app.sheets.calc import xl
 from app.sheets.calc.lexer import Ref
 from app.sheets.display import display
@@ -56,6 +57,7 @@ class _Line:
 class _Reader:
     def __init__(self, db: Session, sheets: list[WorkbookSheet], settings: dict[str, Any], budget: _Budget) -> None:
         self.db = db
+        self.sheets = sheets
         self.by_name = {s.name.casefold(): s for s in sheets}
         self.settings = settings
         self.budget = budget
@@ -374,7 +376,11 @@ def trendline(xs: list[float], ys: list[float], spec: dict[str, Any], decimal: s
 # ---- todo junto
 
 
-def _series(rd: _Reader, chart: dict[str, Any], i: int, s: dict[str, Any]) -> dict[str, Any]:
+def _series(
+    rd: _Reader, chart: dict[str, Any], i: int, s: dict[str, Any], view: dict[int, str] | None = None
+) -> dict[str, Any]:
+    if view is not None:
+        return _pivot_series(rd, chart, s, view)
     hidden_data = bool(chart.get("hidden_data"))
     vals = rd.line(s["values"], hidden_data)
     cats = rd.line(s.get("cats"), hidden_data)
@@ -413,9 +419,39 @@ def _series(rd: _Reader, chart: dict[str, Any], i: int, s: dict[str, Any]) -> di
     return out
 
 
+def _pivot_series(rd: _Reader, chart: dict[str, Any], s: dict[str, Any], view: dict[int, str]) -> dict[str, Any]:
+    """Una serie de un gráfico dinámico: los valores de las filas de elementos de la tabla dinámica (sin subtotales;
+    las filas ocultas de la hoja también cuentan, como en Excel) con las etiquetas de todos sus niveles."""
+    vals = rd.line(s["values"], True) or _Line()
+    keep = [k for k, pos in enumerate(vals.positions) if pos in view]
+    cells = [vals.cells[k] for k in keep]
+    values = [_number(x) for x in cells]
+    if chart.get("blanks") == "zero":
+        values = [0.0 if _blank(x) else v for v, x in zip(values, cells, strict=True)]
+    return {
+        "name": s.get("name") or "",
+        "values": values,
+        "fmt": _fmt(cells),
+        "missing": vals.missing,
+        "cats": [view[vals.positions[k]] for k in keep],
+    }
+
+
 def chart_values(chart: dict[str, Any], rd: _Reader, decimal: str) -> dict[str, Any]:
-    series = [_series(rd, chart, i, s) for i, s in enumerate(chart["series"])]
+    view = None
+    pivot = None
+    if chart.get("pivot"):
+        found = pc.find(rd.sheets, str(chart["pivot"]))
+        if found is None:  # su tabla dinámica ya no está: no hay nada que dibujar
+            return {"series": [], "pivot_missing": True}
+        view = pc.labels(found[1])
+        pivot = {"sheet": found[0].name, "name": found[1]["name"]}  # de qué tabla dinámica es (y en qué hoja)
+    series = [_series(rd, chart, i, s, view) for i, s in enumerate(chart["series"])]
     out: dict[str, Any] = {"series": series}
+    if pivot is not None:
+        out["pivot"] = pivot
+    if not series:
+        return out
     kind = chart["chart"]
     first = series[0]
     if kind == "histogram":

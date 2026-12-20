@@ -1842,6 +1842,7 @@ export const es = {
       pivots: "Tablas dinámicas que REQUIEM no pudo reproducir ({n}): usan algo que todavía no tiene (un campo o elemento calculado, otro origen, «Diferencia de»…) o no cabían; quedaron con los valores del archivo, como celdas normales.",
       pivots_ods: "Tablas dinámicas de ODS ({n}): todavía no se importan (las de Excel .xlsx, sí); sus valores quedaron como celdas normales.",
       pivots_order: "Tablas dinámicas con un orden manual de sus elementos ({n}): REQUIEM las ordenó de la A a la Z.",
+      pivot_charts: "Gráficos dinámicos cuya tabla dinámica no se pudo traer ({n}): quedaron como gráficos normales con lo que dibujaban (o no se trajeron, si no dibujaban nada):",
       pivots_here: "Tablas dinámicas ({n}): en la celda seleccionada se traen sus valores como celdas normales (impórtalo como hojas nuevas para conservarlas).",
       table_styles: "Estilos de tabla propios del libro ({n}): REQUIEM todavía no los tiene; esas tablas quedaron sin estilo y sus celdas conservan su formato.",
       tables_invalid: "Tablas que no se pudieron importar ({n}): se encimaban con otra tabla o con celdas combinadas, o estaban dañadas; quedaron como celdas normales y las fórmulas que las usan muestran #REF!.",

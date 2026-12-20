@@ -201,7 +201,13 @@ def build_xlsx(
         xlsx_tables.write(ws, book, tbl.load(s.tables), refs, settings, names)
         cell_watches.write_xlsx(ws, s)
         xlsx_drawings.write_xlsx(
-            ws, s, images or {}, (charts or {}).get(str(s.id)), _chart_ref(decimal, names), chart_title
+            ws,
+            s,
+            images or {},
+            (charts or {}).get(str(s.id)),
+            _chart_ref(decimal, names),
+            chart_title,
+            f"{name}.xlsx",
         )
         if (pivots or {}).get(str(s.id)):
             xlsx_pivots.write_xlsx(ws, book, (pivots or {})[str(s.id)], settings, next_cache)

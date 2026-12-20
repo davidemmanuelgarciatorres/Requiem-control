@@ -16,10 +16,11 @@ from app.config import get_settings
 from app.errors import ApiError
 from app.ingestion.validation import OLE_SIGNATURE, ZIP_SIGNATURE
 from app.models import SheetCell, Workbook, WorkbookSheet
-from app.sheets import chart_data, filtering, table_looks
+from app.sheets import chart_data, filtering, pivot_charts, table_looks
 from app.sheets import charts as ch
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
+from app.sheets import pivots as pv
 from app.sheets import service as books
 from app.sheets import tables as tbl
 from app.sheets import watches as wt
@@ -27,7 +28,7 @@ from app.sheets.calc import rewrite as rw
 from app.sheets.calc import structured as st
 from app.sheets.calc.engine import CALC_VERSION, parse_formula
 from app.sheets.calc.functions import VOLATILE, lookup
-from app.sheets.calc.lexer import Ref, is_formula
+from app.sheets.calc.lexer import Ref, is_formula, quote_sheet, unquote_sheet
 from app.sheets.calc.parser import calls_in
 from app.sheets.display import display
 from app.sheets.files import (
@@ -41,6 +42,7 @@ from app.sheets.files import (
     ods_write,
     validations,
     xls_read,
+    xlsx_drawings,
     xlsx_pivots,
     xlsx_read,
     xlsx_write,
@@ -151,6 +153,19 @@ def _follow_renamed_sheets(book: BookData, renamed: dict[str, str]) -> None:
         condformats.follow_renamed(s, lambda f: rw.rewrite(f, ".", fn))
         s.objects = ch.rewrite(s.objects, lambda f: rw.rewrite(f, ".", fn)) or s.objects
         s.pivots = [{**p, "source": rw.rewrite(p["source"], ".", fn)} if "!" in p["source"] else p for p in s.pivots]
+        for chart_id, source in list(s.pivot_charts.items()):
+            if (at := _pivot_source(source)) and (moved := renamed.get(at[0].casefold())) is not None:
+                s.pivot_charts[chart_id] = f"{quote_sheet(moved)}!{at[1]}"
+
+
+def _pivot_source(text: str) -> tuple[str, str] | None:
+    """La hoja y el nombre de la tabla dinámica de un gráfico dinámico de XLSX («[Libro.xlsx]Hoja 1!TablaDinámica1»;
+    el libro es el mismo archivo)."""
+    text = re.sub(r"^\[[^\]]*\]", "", text.strip())
+    sheet, bang, name = text.rpartition("!")
+    if not bang or not sheet or not name:
+        return None
+    return unquote_sheet(sheet), name
 
 
 def _place_tables(book: BookData, taken: set[str]) -> None:
@@ -340,6 +355,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
     applier.recalc.everything = True
     applier.recalculate()
     _adopt_pivots(applier, list(zip(rows, book.sheets, strict=True)), book)
+    _bind_pivot_charts(list(zip(rows, book.sheets, strict=True)), book)
     for row, s in zip(rows, book.sheets, strict=True):  # con las celdas ya calculadas
         autofilter.place(db, row, s, wb.settings, book.report, [r.id for r in rows])
     applier.check_limits()
@@ -474,6 +490,7 @@ def import_into(
         check["unverified"] = sum(len(s.cached) for s in book.sheets[:1])
     applier.recalculate()
     _adopt_pivots(applier, placed, book)
+    _bind_pivot_charts(placed, book)
     for sheet_row, data in placed:  # con las celdas ya calculadas
         autofilter.place(db, sheet_row, data, settings, book.report, [r.id for r, _ in placed])
     applier.check_limits()
@@ -524,6 +541,38 @@ def _adopt_pivots(applier: Applier, placed: list[tuple[WorkbookSheet, SheetData]
         if data.pivots:
             applier.adopt_pivots(row, data.pivots, book.report)
     applier.recalculate()
+
+
+def _bind_pivot_charts(placed: list[tuple[WorkbookSheet, SheetData]], book: BookData) -> None:
+    """Cada gráfico dinámico del archivo, unido a su tabla dinámica ya calculada (por la hoja y el nombre que guarda el
+    archivo). Si la tabla dinámica no se pudo traer, el gráfico queda como uno normal con lo que dibujaba; si no
+    dibujaba nada, no se trae."""
+    found: dict[tuple[str, str], tuple[WorkbookSheet, dict[str, Any]]] = {}
+    for row, _ in placed:
+        for p in pv.load(row.pivots):
+            found.setdefault((row.name.casefold(), str(p["name"]).casefold()), (row, p))
+    for row, data in placed:
+        objs = dw.load(row.objects)
+        if not any(o["kind"] == "chart" and o.get("pivot") == xlsx_drawings.PENDING_PIVOT for o in objs):
+            continue
+        out: list[dict[str, Any]] = []
+        for o in objs:
+            if o["kind"] != "chart" or o.get("pivot") != xlsx_drawings.PENDING_PIVOT:
+                out.append(o)
+                continue
+            at = _pivot_source(data.pivot_charts.get(o["id"], ""))
+            hit = found.get((at[0].casefold(), at[1].casefold())) if at else None
+            if hit is not None:
+                home, p = hit
+                try:
+                    out.append(dw.validate(pivot_charts.bind(o, p, home.name)))
+                    continue
+                except ValueError:
+                    pass
+            if o["series"]:
+                out.append({**o, "pivot": None})
+            book.report.warn("pivot_charts", row.name, item=(o["name"] or "")[:40] or None)
+        row.objects = dw.dump(out)
 
 
 def _retarget(book: BookData, settings: dict[str, Any]) -> None:

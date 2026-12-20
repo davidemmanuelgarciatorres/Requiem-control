@@ -128,6 +128,7 @@ class Pivot(BaseModel):
     heads: list[str] = Field(default_factory=list, max_length=MAX_COLS)
     kinds: list[str] = Field(default_factory=list, max_length=MAX_COLS)  # «n» números, «d» fechas, «t» texto o mixto
     marks: list[list[Any]] = Field(default_factory=list, max_length=20_000)
+    chart: dict[str, Any] = Field(default_factory=dict)  # lo que dibuja un gráfico dinámico (ver `chart_layout`)
 
     @field_validator("name")
     @classmethod

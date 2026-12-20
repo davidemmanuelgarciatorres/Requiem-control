@@ -126,6 +126,7 @@ def write_xlsx(
     charts: dict[str, Any] | None = None,
     ref: xlsx_charts.Ref | None = None,
     chart_title: str = "Título del gráfico",
+    book: str = "Libro.xlsx",
 ) -> None:
     """Prepara los objetos de la hoja; el escritor del libro los pone en su dibujo al guardar. `charts`: los datos
     calculados de cada gráfico (por su id) y `ref`, cómo se escribe un rango de REQUIEM en el archivo."""
@@ -144,7 +145,7 @@ def write_xlsx(
         plan.images[key] = XImage(io.BytesIO(images[key]))
     for o in objs:
         if o["kind"] == "chart" and ref is not None:
-            plan.charts[o["id"]] = xlsx_charts.build(o, (charts or {}).get(o["id"]), ref, chart_title)
+            plan.charts[o["id"]] = xlsx_charts.build(o, (charts or {}).get(o["id"]), ref, chart_title, book)
     internals: Any = ws
     internals._requiem_drawing = plan
 
@@ -386,6 +387,10 @@ class _Ctx:
     rows: Axis
     cols: Axis
     out: list[dict[str, Any]] = field(default_factory=list)
+    pivot_charts: dict[str, str] = field(default_factory=dict)  # gráfico dinámico → «[Libro]Hoja!TablaDinámica»
+
+
+PENDING_PIVOT = "pendiente"  # el identificador de un gráfico dinámico recién leído, antes de unirlo
 
 
 # (x, y, escala x, escala y, origen x, origen y): px de la hoja = x + (coordenada − origen) × escala
@@ -412,6 +417,8 @@ def read_xlsx(content: bytes, sheets: list[SheetData], report: Report, images: d
                 if len(ctx.out) > dw.MAX_OBJECTS:
                     report.warn("objects", sheet, n=len(ctx.out) - dw.MAX_OBJECTS, item="limit")
                 data.objects = ctx.out[: dw.MAX_OBJECTS]
+                kept = {o["id"] for o in data.objects}
+                data.pivot_charts = {k: v for k, v in ctx.pivot_charts.items() if k in kept}
     except (KeyError, ElementTree.ParseError, zipfile.BadZipFile, ValueError):
         report.warn("objects", item="drawing")  # el libro se importa igual, sin sus objetos
 
@@ -598,6 +605,9 @@ def _read_chart(
             ctx.report.warn("objects", ctx.sheet, item="chart")
         return
     nv = el.find(f"{_X}nvGraphicFramePr/{_X}cNvPr")
+    pivot_source = str(fields.pop("pivot_source", "") or "")
+    if pivot_source:  # hasta unirlo a su tabla dinámica (después de calcularlas), uno provisional
+        fields["pivot"] = PENDING_PIVOT
     obj: dict[str, Any] = {
         **fields,
         "kind": "chart",
@@ -617,6 +627,8 @@ def _read_chart(
     except ValueError:
         ctx.report.warn("objects", ctx.sheet, item="chart")
         return
+    if pivot_source:
+        ctx.pivot_charts[obj["id"]] = pivot_source
     ctx.out.append(obj)
 
 

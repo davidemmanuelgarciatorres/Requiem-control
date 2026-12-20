@@ -45,6 +45,7 @@ from openpyxl.chart.data_source import (
 from openpyxl.chart.label import DataLabelList
 from openpyxl.chart.legend import Legend, LegendEntry
 from openpyxl.chart.marker import DataPoint, Marker
+from openpyxl.chart.pivot import PivotSource
 from openpyxl.chart.plotarea import PlotArea
 from openpyxl.chart.series import Series, SeriesLabel, XYSeries
 from openpyxl.chart.shapes import GraphicalProperties
@@ -54,6 +55,8 @@ from openpyxl.chart.trendline import Trendline
 from openpyxl.drawing.line import LineProperties
 from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties
 from openpyxl.xml.functions import SubElement
+
+from app.sheets.calc.lexer import quote_sheet
 
 C_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 REQUIEM_NS = "https://requiem.mx/2026/spreadsheet/chart"
@@ -147,10 +150,15 @@ Ref = Callable[[str | None], str | None]  # fórmula de REQUIEM → rango como v
 
 
 def build(
-    obj: dict[str, Any], data: dict[str, Any] | None, ref: Ref, fallback: str = "Título del gráfico"
+    obj: dict[str, Any],
+    data: dict[str, Any] | None,
+    ref: Ref,
+    fallback: str = "Título del gráfico",
+    book: str = "Libro.xlsx",
 ) -> ChartPart:
     """El gráfico `obj` (validado) con sus datos calculados (`chart_data.chart_values`; None si no se pudieron leer).
-    `fallback`: el título automático de un gráfico con varias series (el de Excel en el idioma del libro)."""
+    `fallback`: el título automático de un gráfico con varias series (el de Excel en el idioma del libro); `book`: el
+    nombre del archivo, con el que Excel nombra la tabla dinámica de un gráfico dinámico."""
     data = data or {"series": []}
     kind = obj["chart"]
     if kind in DERIVED:
@@ -173,6 +181,12 @@ def build(
         legend.legendEntry = [LegendEntry(idx=i, delete=True) for i in legend_skip]
         container.legend = legend
     space = ChartSpace(chart=container, roundedCorners=False)
+    source = (data or {}).get("pivot") if obj.get("pivot") else None
+    if source:  # un gráfico dinámico: «[Libro.xlsx]Hoja 1!TablaDinámica1», como lo escribe Excel
+        home = ref("=" + quote_sheet(str(source["sheet"])) + "!$A$1") or ""
+        title = home.rsplit("!", 1)[0]
+        title = title[1:-1].replace("''", "'") if title.startswith("'") and title.endswith("'") else title
+        space.pivotSource = PivotSource(name=f"[{book}]{title}!{source['name']}", fmtId=0)
     space.spPr = GraphicalProperties(
         solidFill=_hex(obj["fill"]) if obj.get("fill") else None,
         noFill=True if not obj.get("fill") else None,

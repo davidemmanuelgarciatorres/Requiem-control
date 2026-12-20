@@ -29,6 +29,10 @@ LEGENDS = ("none", "right", "left", "top", "bottom")
 TRENDS = ("linear", "exp", "log", "poly", "power", "movavg")
 # Estilos de color de Excel (Diseño de gráfico → Cambiar colores): las paletas «Multicolor» y «Monocromático».
 PALETTES = ("colorful1", "colorful2", "colorful3", "colorful4", "mono1", "mono2", "mono3", "mono4", "mono5", "mono6")
+# Un gráfico dinámico solo puede ser de estos tipos, como en Excel (no dispersión, burbujas, histograma, Pareto, cascada
+# ni embudo).
+PIVOT_TYPES = ("column", "bar", "line", "area", "pie", "doughnut", "radar")
+PIVOT_ID = r"^[A-Za-z0-9_-]{1,40}$"
 MAX_SERIES = 255  # como Excel
 MAX_POINTS = 4000  # por serie (lo que se dibuja; Excel permite más, pero más puntos no se distinguen)
 COLOR = r"^#[0-9A-Fa-f]{6}$"
@@ -177,7 +181,7 @@ class ChartFields(BaseModel):
 
     chart: Literal[CHART_TYPES] = "column"  # type: ignore[valid-type]
     grouping: Literal[GROUPINGS] = "clustered"  # type: ignore[valid-type]  # columnas, barras, líneas y áreas
-    series: list[Series] = Field(min_length=1, max_length=MAX_SERIES)
+    series: list[Series] = Field(default_factory=list, max_length=MAX_SERIES)  # (vacía solo en un gráfico dinámico)
     title: str | None = Field(default="", max_length=255)  # None = sin título; "" = automático (la serie, si es una)
     legend: Literal[LEGENDS] = "bottom"  # type: ignore[valid-type]
     labels: bool = False  # etiquetas de datos (valor; en circular y anillo, el porcentaje)
@@ -199,6 +203,17 @@ class ChartFields(BaseModel):
     blanks: Literal["gap", "zero", "span"] = "gap"  # celdas vacías: espacio, cero o unir los puntos con una línea
     src: str | None = None  # el rango de datos con el que se armaron las series (Seleccionar datos)
     by: Literal["col", "row"] = "col"  # las series están en columnas o en filas
+    # Gráfico dinámico: el identificador de su tabla dinámica. Sus series las arma el servidor con lo que muestra la
+    # tabla dinámica (`pivot_charts.py`) y cambian con ella.
+    pivot: str | None = Field(default=None, pattern=PIVOT_ID)
+
+    @model_validator(mode="after")
+    def _pivot_or_series(self) -> "ChartFields":
+        if self.pivot is None and not self.series:
+            raise ChartRefError("Cada gráfico necesita al menos una serie.")
+        if self.pivot is not None and self.chart not in PIVOT_TYPES:
+            raise ValueError("Un gráfico dinámico no puede ser de ese tipo.")
+        return self
 
     @field_validator("src")
     @classmethod

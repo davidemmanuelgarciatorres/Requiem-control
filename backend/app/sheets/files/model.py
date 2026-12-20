@@ -52,6 +52,7 @@ class SheetData:
     # Tablas dinámicas (app.sheets.pivots, sin identificador ni resultado): las calcula el servicio al importar
     # (`Applier.adopt_pivots`) con las celdas del libro ya escritas.
     pivots: list[dict[str, Any]] = field(default_factory=list)
+    pivot_charts: dict[str, str] = field(default_factory=dict)  # id del gráfico dinámico → su `pivotSource`
 
 
 @dataclass

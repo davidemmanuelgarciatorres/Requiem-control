@@ -194,7 +194,9 @@ class _Reader:
                 series.append((int(order) if order is not None else len(series), s))
         series.sort(key=lambda t: t[0])
         specs = [s for _, s in series][: ch.MAX_SERIES]
-        if not specs:
+        source = root.find(f"{_C}pivotSource/{_C}name")
+        pivot = ((source.text or "") if source is not None else "").strip()[:400]
+        if not specs and not pivot:  # un gráfico dinámico puede no tener series (su tabla dinámica no tiene valores)
             return None
         n = len(specs)
         for i, s in enumerate(specs):  # el color de la paleta no se fija (así sigue a «Cambiar colores»)
@@ -204,16 +206,21 @@ class _Reader:
             if s.get("trend", {}).get("color", "").upper() == color:
                 s["trend"].pop("color")  # la de la serie, como la pone REQUIEM
         out: dict[str, Any] = {"chart": main, "series": specs}
+        if pivot:
+            out["pivot_source"] = pivot  # «[Libro.xlsx]Hoja!TablaDinámica1»: el servicio lo une a su tabla dinámica
         out.update(self._common(root, chart, plot))
-        out["title"] = self._title(chart, specs, main)
+        out["title"] = self._title(chart, specs or [{}], main)
         for s in specs:
             s.pop("_shown", None)
         out["blanks"] = {"gap": "gap", "zero": "zero", "span": "span"}.get(_val(chart, "dispBlanksAs") or "", "zero")
         out["hidden_data"] = not _bool(chart, "plotVisOnly", True)
         self._group_fields(out, first, main)
-        self._labels(out, first)
+        if specs:
+            self._labels(out, first)
         if main not in ("pie", "doughnut"):
             self._axes(out, first, axes, main, secondary)
+        if not specs:
+            return out
         values = ch.parse_ref(specs[0]["values"]) if specs[0]["values"] != "=#REF!" else None
         out["by"] = "row" if values is not None and values.r0 is not None and values.r0 == values.r1 else "col"
         return out

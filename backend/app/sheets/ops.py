@@ -39,6 +39,7 @@ from app.sheets import charts as ch
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import outline as ol
+from app.sheets import pivot_charts as pc
 from app.sheets import pivot_engine as pve
 from app.sheets import pivot_source as pvs
 from app.sheets import pivots as pv
@@ -2465,6 +2466,12 @@ class Applier:
         for o in incoming:
             if o["r"] >= sheet.row_count or o["c"] >= sheet.col_count:
                 raise _limit("sheet.invalid_range", "El objeto está fuera de la hoja.")
+        for k, o in enumerate(incoming):
+            if o["kind"] == "chart" and o.get("pivot"):  # un gráfico dinámico: sus series vienen de la tabla dinámica
+                found = pc.find(self.live(), o["pivot"])
+                if found is None:
+                    raise _limit("sheet.chart_pivot", "La tabla dinámica del gráfico ya no está en el libro.")
+                incoming[k] = dw.validate(pc.bind(o, found[1], found[0].name))
         wanted = dw.images_of(incoming)
         if wanted - imgs.existing(self.db, self.wb, wanted):
             raise _limit("sheet.image_missing", "La imagen ya no está en el libro.")
@@ -2595,7 +2602,7 @@ class Applier:
             self._pivot_free = free
         if out.widths:
             sheet.col_widths = {**(sheet.col_widths or {}), **{str(c0 + c): w for c, w in out.widths.items()}}
-        p.update(range=box.to_list(), heads=list(src.heads), kinds=list(src.kinds), marks=out.marks)
+        p.update(range=box.to_list(), heads=list(src.heads), kinds=list(src.kinds), marks=out.marks, chart=out.chart)
         self.refetch.add(sheet.id)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}] if prev else []
 
@@ -2624,7 +2631,7 @@ class Applier:
             items[index] = p
         sheet.pivots = pv.dump(items)
         self.info["pivot"] = {"id": p["id"], "name": p["name"], "range": p["range"]}
-        return [*cells, *inverse]
+        return [*self._sync_pivot_charts(sheet, p), *cells, *inverse]
 
     def _op_pivot_refresh(self, op: PivotRefresh) -> list[dict[str, Any]]:
         targets = [self.sheet(op.sheet)] if op.sheet is not None else self.live()
@@ -2641,6 +2648,7 @@ class Applier:
             for p in chosen:
                 inverse[0:0] = self._render_pivot(sheet, p, op.overwrite, False, pv.rect(p))
                 sheet.pivots = pv.dump(items)  # las siguientes ven el lugar nuevo de esta
+                inverse[0:0] = self._sync_pivot_charts(sheet, p)
         if wanted and found < len(wanted):
             raise _limit("sheet.pivot_missing", "La tabla dinámica ya no está en la hoja.")
         self.info["pivots_refreshed"] = found
@@ -2653,7 +2661,7 @@ class Applier:
         gone = [x for x in items if x["id"] in ids]
         if not gone:
             raise _limit("sheet.pivot_missing", "La tabla dinámica ya no está en la hoja.")
-        inverse = [self._meta_inverse(sheet)]
+        inverse = [self._meta_inverse(sheet), *self._drop_pivot_charts(ids)]
         sheet.pivots = pv.dump([x for x in items if x["id"] not in ids])
         prev: list[dict[str, Any]] = []
         states: list[dict[str, Any]] = []
@@ -2690,7 +2698,42 @@ class Applier:
             return []
         sheet.pivots = pv.dump([p for p in items if p["id"] not in inside])
         self.refetch.add(sheet.id)
-        return [{"type": "pivots_restore", "sheet": str(sheet.id), "pivots": pv.dump(items)}]
+        return [
+            {"type": "pivots_restore", "sheet": str(sheet.id), "pivots": pv.dump(items)},
+            *self._drop_pivot_charts(inside),
+        ]
+
+    def _sync_pivot_charts(self, home: WorkbookSheet, p: dict[str, Any]) -> list[dict[str, Any]]:
+        """Los gráficos dinámicos de `p` (en cualquier hoja) vuelven a armar sus series con lo que muestra ahora.
+        Devuelve cómo deshacerlo."""
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            objs = dw.load(sheet.objects)
+            before: list[dict[str, Any]] = []
+            for k, o in enumerate(objs):
+                if o["kind"] == "chart" and o.get("pivot") == p["id"]:
+                    new = dw.validate(pc.bind(o, p, home.name))
+                    if new != o:
+                        before.append(o)
+                        objs[k] = new
+            if before:
+                sheet.objects = dw.dump(objs)
+                inverse.append({"type": "objects_put", "sheet": str(sheet.id), "objects": before})
+                self.refetch.add(sheet.id)
+        return inverse
+
+    def _drop_pivot_charts(self, ids: set[str]) -> list[dict[str, Any]]:
+        """Al eliminar una tabla dinámica se eliminan sus gráficos dinámicos (deshacer los devuelve a su lugar)."""
+        inverse: list[dict[str, Any]] = []
+        for sheet in self.live():
+            objs = dw.load(sheet.objects)
+            removed = [(i, o) for i, o in enumerate(objs) if o["kind"] == "chart" and o.get("pivot") in ids]
+            if not removed:
+                continue
+            sheet.objects = dw.dump([o for o in objs if not (o["kind"] == "chart" and o.get("pivot") in ids)])
+            inverse += [{"type": "objects_put", "sheet": str(sheet.id), "objects": [o], "at": i} for i, o in removed]
+            self.refetch.add(sheet.id)
+        return inverse
 
     def _rewrite_pivots(
         self, adjust: Callable[[WorkbookSheet], rw.Adjust], own: uuid.UUID | None = None
@@ -2891,6 +2934,16 @@ class Applier:
         self._copy_sheet_names(source, copy)
         if any(o["kind"] == "chart" for o in dw.load(copy.objects)):  # sus gráficos muestran los datos de la copia
             copy.objects = dw.dump(ch.retarget(dw.load(copy.objects), source.name, copy.name))
+        copied = pv.load(copy.pivots)
+        if copied:  # sus tablas dinámicas son otras (y sus gráficos dinámicos, de ellas)
+            ids = {p["id"]: tbl.new_id() for p in copied}
+            copy.pivots = pv.dump([{**p, "id": ids[p["id"]]} for p in copied])
+            copy.objects = dw.dump(
+                [
+                    {**o, "pivot": ids[o["pivot"]]} if o["kind"] == "chart" and o.get("pivot") in ids else o
+                    for o in dw.load(copy.objects)
+                ]
+            )
         return [{"type": "sheet_delete", "sheet": str(copy.id)}]
 
     def import_sheet(

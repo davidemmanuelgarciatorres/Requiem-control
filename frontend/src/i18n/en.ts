@@ -1836,6 +1836,7 @@ export const en: Dictionary = {
       pivots: "Pivot tables REQUIEM couldn't reproduce ({n}): they use something it doesn't have yet (a calculated field or item, another source, “Difference from”…) or didn't fit; they kept the file's values as regular cells.",
       pivots_ods: "ODS pivot tables ({n}): not imported yet (Excel .xlsx ones are); their values stayed as regular cells.",
       pivots_order: "Pivot tables with a manual item order ({n}): REQUIEM sorted them A to Z.",
+      pivot_charts: "Pivot charts whose pivot table couldn't be brought in ({n}): they became regular charts with what they showed (or weren't imported, if they showed nothing):",
       pivots_here: "Pivot tables ({n}): into the selected cell only their values come, as regular cells (import as new sheets to keep them).",
       table_styles: "Custom table styles of the workbook ({n}): REQUIEM doesn't have them yet; those tables have no style and their cells keep their formatting.",
       tables_invalid: "Tables that could not be imported ({n}): they overlapped another table or merged cells, or were damaged; they stayed as regular cells and formulas that use them show #REF!.",

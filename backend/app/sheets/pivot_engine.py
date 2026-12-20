@@ -36,6 +36,7 @@ WORDS: dict[str, dict[str, Any]] = {
         "cols": "Etiquetas de columna",
         "grand": "Total general",
         "total": "Total {0}",
+        "chart_total": "Total",  # la categoría o la serie de un gráfico dinámico sin campos en ese eje
         "total_value": "Total {0}",
         "blank": "(en blanco)",
         "all": "(Todas)",
@@ -63,6 +64,7 @@ WORDS: dict[str, dict[str, Any]] = {
         "cols": "Column Labels",
         "grand": "Grand Total",
         "total": "{0} Total",
+        "chart_total": "Total",
         "total_value": "Total {0}",
         "blank": "(blank)",
         "all": "(All)",
@@ -747,6 +749,44 @@ class Render:
     marks: list[list[Any]]
     widths: dict[int, int]
     dropped: list[str]
+    chart: dict[str, Any] = field(default_factory=dict)  # lo que dibuja un gráfico dinámico (ver `chart_layout`)
+
+
+MAX_CHART_CATS = 4000  # como los puntos de una serie de un gráfico
+MAX_CHART_SERIES = 255
+
+
+def chart_layout(pv: Pivot, rows: list[Line], cols: list[Line], y0: int, x0: int, form: str) -> dict[str, Any]:
+    """Lo que dibuja un gráfico dinámico, como Excel: una categoría por cada fila de elementos (sin subtotales ni
+    totales generales; un elemento contraído es una sola categoría) con las etiquetas de sus niveles, y una serie por
+    cada columna de elementos con su nombre. `cats` es [fila, [etiquetas]] y `series` es [columna, nombre], las dos
+    contadas desde la esquina de la tabla dinámica; `col` es la columna de las etiquetas más detalladas."""
+    nv = len(pv.values)
+    if not nv:
+        return {"cats": [], "series": [], "col": 0}
+    values_in_rows = any(e is VALUES for e in pv.rows_e)
+    values_in_cols = any(e is VALUES for e in pv.cols_e)
+    cats: list[list[Any]] = []
+    col = 0
+    for i, line in enumerate(rows):
+        if line.kind != "item" or not line.values or len(cats) >= MAX_CHART_CATS:
+            continue
+        parts = [pv.label(lv, k)[0] for lv, k in zip(pv.rl, line.path, strict=False)]
+        if values_in_rows and line.vi is not None:
+            parts.append(pv.captions[line.vi])
+        cats.append([y0 + i, parts or [pv.w["chart_total"]]])
+        if form != "compact" and line.labels:
+            col = max(col, line.labels[-1].pos)
+    series: list[list[Any]] = []
+    for j, line in enumerate(cols):
+        if line.kind != "item" or len(series) >= MAX_CHART_SERIES:
+            continue
+        parts = [pv.label(lv, k)[0] for lv, k in zip(pv.cl, line.path, strict=False)]
+        if values_in_cols and line.vi is not None:
+            parts.append(pv.captions[line.vi])
+        name = " - ".join(parts) or (pv.captions[0] if nv == 1 else pv.w["chart_total"])
+        series.append([x0 + j, name])
+    return {"cats": cats, "series": series, "col": col}
 
 
 def _merge(*styles: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -886,7 +926,7 @@ def compute(src: Source, spec: dict[str, Any], settings: dict[str, Any], strict:
                 put(y, x, empty, style)
             else:
                 put(y, x, v, _merge(style, {"nf": fmts[vi]} if fmts[vi] else None))
-    return _finish(pv, cells, marks, height, width)
+    return _finish(pv, cells, marks, height, width, chart_layout(pv, rows, cols, y0, label_cols, form))
 
 
 def _ha(lab: Label) -> dict[str, Any] | None:
@@ -914,6 +954,7 @@ def _finish(
     marks: list[list[Any]],
     height: int,
     width: int,
+    chart: dict[str, Any] | None = None,
 ) -> Render:
     widths: dict[int, int] = {}
     if pv.spec["autofit"]:
@@ -923,7 +964,7 @@ def _finish(
             text = display(xl.to_typed(v), (style or {}).get("nf"), pv.settings)
             px = min(360, 16 + 7 * len(text) + 10 * int((style or {}).get("ind") or 0))
             widths[c] = max(widths.get(c, 64), px)
-    return Render(cells, height, width, marks, widths, pv.dropped)
+    return Render(cells, height, width, marks, widths, pv.dropped, chart or {"cats": [], "series": [], "col": 0})
 
 
 def items(src: Source, spec: dict[str, Any], level_id: str, settings: dict[str, Any]) -> list[dict[str, Any]]:

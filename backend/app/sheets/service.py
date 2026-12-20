@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
-from app.sheets import chart_data, condformat, ranged, validation
+from app.sheets import chart_data, condformat, pivot_charts, ranged, validation
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import pivot_engine as pve
@@ -617,7 +617,13 @@ def chart_preview(db: Session, wb: Workbook, sheet_id: uuid.UUID, raw: dict[str,
     except ValueError as e:
         raise ApiError(422, "sheet.chart_invalid", "El gráfico no es válido.", {"detail": str(e)[:500]}) from e
     settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
-    return {"revision": wb.revision, **chart_data.preview(db, live_sheets(db, wb.id), chart, settings)}
+    sheets = live_sheets(db, wb.id)
+    if chart.get("pivot"):  # un gráfico dinámico: sus series, de la tabla dinámica
+        found = pivot_charts.find(sheets, chart["pivot"])
+        if found is None:
+            raise ApiError(422, "sheet.chart_pivot", "La tabla dinámica del gráfico ya no está en el libro.")
+        chart = dw.validate(pivot_charts.bind(chart, found[1], found[0].name))
+    return {"revision": wb.revision, **chart_data.preview(db, sheets, chart, settings)}
 
 
 def _pivot_error(e: pv.PivotError) -> ApiError:
