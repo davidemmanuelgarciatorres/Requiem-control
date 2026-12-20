@@ -30,7 +30,7 @@ from openpyxl.xml.functions import Element as _Element
 from openpyxl.xml.functions import SubElement as _SubElement
 
 from app.sheets import drawings as dw
-from app.sheets.files import xlsx_chart_read, xlsx_charts
+from app.sheets.files import xlsx_chart_read, xlsx_charts, xlsx_slicers
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import _sheet_parts
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -117,6 +117,7 @@ class _Plan:
     cols: Axis
     images: dict[str, XImage] = field(default_factory=dict)
     charts: dict[str, xlsx_charts.ChartPart] = field(default_factory=dict)
+    slicers: dict[str, xlsx_slicers.Frame] = field(default_factory=dict)  # id de la segmentación → su marco
 
 
 def write_xlsx(
@@ -127,13 +128,15 @@ def write_xlsx(
     ref: xlsx_charts.Ref | None = None,
     chart_title: str = "Título del gráfico",
     book: str = "Libro.xlsx",
+    slicers: dict[str, xlsx_slicers.Frame] | None = None,
 ) -> None:
     """Prepara los objetos de la hoja; el escritor del libro los pone en su dibujo al guardar. `charts`: los datos
-    calculados de cada gráfico (por su id) y `ref`, cómo se escribe un rango de REQUIEM en el archivo."""
+    calculados de cada gráfico (por su id) y `ref`, cómo se escribe un rango de REQUIEM en el archivo; `slicers`: el
+    marco de cada segmentación que va en el archivo (ver `xlsx_slicers.plan`)."""
     objs = []
     for o in dw.load(getattr(sheet, "objects", None)):
-        if o["kind"] == "slicer":
-            continue  # las segmentaciones de datos no se escriben en el archivo (todavía)
+        if o["kind"] == "slicer" and o["id"] not in (slicers or {}):
+            continue  # una segmentación que no va en el archivo (ya no está su destino…)
         if o["kind"] == "chart" and ref is None:
             continue  # sin la traducción de los rangos no se puede escribir el gráfico
         if o["kind"] in ("image", "icon") and (not o.get("image") or o["image"] not in images):
@@ -142,7 +145,7 @@ def write_xlsx(
     if not objs:
         return
     rows, cols = axes(sheet)
-    plan = _Plan(objs, rows, cols)
+    plan = _Plan(objs, rows, cols, slicers={k: v for k, v in (slicers or {}).items()})
     for key in dw.images_of(objs):
         plan.images[key] = XImage(io.BytesIO(images[key]))
     for o in objs:
@@ -228,6 +231,9 @@ class _Drawing(SpreadsheetDrawing):
 
     def _object(self, parent: Any, o: dict[str, Any], rel_of: dict[str, str]) -> None:
         box = self._box(o)
+        if o["kind"] == "slicer":
+            self._slicer(parent, o, box)
+            return
         if o["kind"] == "chart":
             frame = SubElement(parent, "graphicFrame", macro="")
             nv = SubElement(frame, "nvGraphicFramePr")
@@ -301,6 +307,40 @@ class _Drawing(SpreadsheetDrawing):
                 SubElement(run, f"{_A}t").text = line
             else:
                 _solid(SubElement(p, f"{_A}endParaRPr", **props), font["color"])
+
+    def _slicer(self, parent: Any, o: dict[str, Any], box: tuple[float, float, float, float]) -> None:
+        """El marco de una segmentación como lo escribe Excel: `sle:slicer` (con su nombre) para quien tiene
+        segmentaciones (Excel 2010; las de tablas, 2013) y un rectángulo con un aviso para los demás."""
+        frame_of = self._plan.slicers[o["id"]]
+        alt = SubElement(parent, f"{_MC}AlternateContent")
+        if frame_of.table:
+            choice = SubElement(alt, f"{_MC}Choice", {"Requires": "sle15", "xmlns:sle15": xlsx_slicers.SLE15})
+        else:
+            choice = SubElement(alt, f"{_MC}Choice", {"Requires": "a14", "xmlns:a14": xlsx_slicers.A14})
+        frame = SubElement(choice, "graphicFrame", macro="")
+        nv = SubElement(frame, "nvGraphicFramePr")
+        self._ids(nv, "cNvPr", {**o, "name": frame_of.name})
+        SubElement(nv, "cNvGraphicFramePr")
+        xfrm = SubElement(frame, "xfrm")
+        SubElement(xfrm, f"{_A}off", x=str(_emu(box[0])), y=str(_emu(box[1])))
+        SubElement(xfrm, f"{_A}ext", cx=str(_emu(box[2])), cy=str(_emu(box[3])))
+        data = SubElement(SubElement(frame, f"{_A}graphic"), f"{_A}graphicData", uri=xlsx_slicers.SLE)
+        SubElement(data, f"{{{xlsx_slicers.SLE}}}slicer", name=frame_of.name)
+        sp = SubElement(SubElement(alt, f"{_MC}Fallback"), "sp", macro="", textlink="")
+        nv = SubElement(sp, "nvSpPr")
+        SubElement(nv, "cNvPr", id="0", name="")
+        SubElement(SubElement(nv, "cNvSpPr"), f"{_A}spLocks", noTextEdit="1")
+        sp_pr = SubElement(sp, "spPr")
+        self._xfrm(sp_pr, {}, box)
+        SubElement(SubElement(sp_pr, f"{_A}prstGeom", prst="rect"), f"{_A}avLst")
+        _solid(sp_pr, "#FFFFFF")
+        _line(sp_pr, "#808080", 0.75)
+        body = SubElement(sp, "txBody")
+        SubElement(body, f"{_A}bodyPr", vertOverflow="clip", horzOverflow="clip")
+        SubElement(body, f"{_A}lstStyle")
+        run = SubElement(SubElement(body, f"{_A}p"), f"{_A}r")
+        SubElement(run, f"{_A}rPr", lang="es-MX", sz="1100")
+        SubElement(run, f"{_A}t").text = frame_of.note
 
     def _group(self, root: Any, members: list[dict[str, Any]], rel_of: dict[str, str]) -> None:
         boxes = [self._box(m) for m in members]
@@ -390,6 +430,7 @@ class _Ctx:
     cols: Axis
     out: list[dict[str, Any]] = field(default_factory=list)
     pivot_charts: dict[str, str] = field(default_factory=dict)  # gráfico dinámico → «[Libro]Hoja!TablaDinámica»
+    slicers: dict[str, str] = field(default_factory=dict)  # segmentación provisional → su nombre en el archivo
 
 
 PENDING_PIVOT = "pendiente"  # el identificador de un gráfico dinámico recién leído, antes de unirlo
@@ -421,6 +462,7 @@ def read_xlsx(content: bytes, sheets: list[SheetData], report: Report, images: d
                 data.objects = ctx.out[: dw.MAX_OBJECTS]
                 kept = {o["id"] for o in data.objects}
                 data.pivot_charts = {k: v for k, v in ctx.pivot_charts.items() if k in kept}
+                data.slicers = {k: v for k, v in ctx.slicers.items() if k in kept}
     except (KeyError, ElementTree.ParseError, zipfile.BadZipFile, ValueError):
         report.warn("objects", item="drawing")  # el libro se importa igual, sin sus objetos
 
@@ -538,6 +580,9 @@ def _element(
             if data is not None and uri in (_CHART_URI, xlsx_chart_read.CHARTEX_URI):
                 _read_chart(ctx, el, data, box, mapping, group)
                 return
+            if data is not None and uri == xlsx_slicers.SLE:
+                _read_slicer(ctx, el, data, box, mapping, group)
+                return
             kind = next((k for k in ("slicer", "timeslicer", "diagram") if k in uri.lower()), "other")
         else:
             kind = "ink" if tag == "contentPart" else tag
@@ -632,6 +677,42 @@ def _read_chart(
     if pivot_source:
         ctx.pivot_charts[obj["id"]] = pivot_source
     ctx.out.append(obj)
+
+
+def _read_slicer(
+    ctx: _Ctx,
+    el: ElementTree.Element,
+    data: ElementTree.Element,
+    box: tuple[float, float, float, float] | None,
+    mapping: _Map | None,
+    group: str | None,
+) -> None:
+    """El marco de una segmentación: un objeto provisional (su lugar, tamaño y nombre) que `xlsx_slicers` completa con
+    su caché, o quita si no puede."""
+    sle = data.find(f"{{{xlsx_slicers.SLE}}}slicer")
+    if box is None:  # dentro de un grupo
+        xfrm = el.find(f"{_X}xfrm")
+        box = _mapped(xfrm, mapping) if xfrm is not None and mapping is not None else None
+    if sle is None or not sle.get("name") or box is None:
+        ctx.report.warn("objects", ctx.sheet, item="slicer")
+        return
+    nv = el.find(f"{_X}nvGraphicFramePr/{_X}cNvPr")
+    obj: dict[str, Any] = {
+        "kind": "slicer",
+        "id": uuid.uuid4().hex[:16],
+        "name": ((nv.get("name") if nv is not None else "") or "")[:100],
+        "alt": (((nv.get("descr") or nv.get("title")) if nv is not None else "") or "")[:2000],
+        "hidden": nv is not None and nv.get("hidden") in ("1", "true"),
+        "w": min(box[2], dw.MAX_PX),
+        "h": min(box[3], dw.MAX_PX),
+        **_place(ctx, box[0], box[1]),
+        "pivot": PENDING_PIVOT,  # hasta completarla con su caché
+        "field": "-",
+    }
+    if group:
+        obj["group"] = group
+    ctx.slicers[obj["id"]] = str(sle.get("name"))
+    ctx.out.append(dw.validate(obj))
 
 
 def _place(ctx: _Ctx, x: float, y: float) -> dict[str, Any]:
@@ -775,7 +856,7 @@ def _text(
             font["color"] = color
     if "color" not in font:
         font["color"] = _style_color(ctx, style, "fontRef") or (
-            "#000000" if text_box else "#FFFFFF" if style else "#000000"
+            "#000000" if text_box else "#FFFFFF" if style is not None else "#000000"
         )
     ppr = body.find(f".//{_A}pPr")
     if ppr is not None and ppr.get("algn") in _ALIGN:

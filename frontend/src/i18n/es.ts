@@ -1846,7 +1846,7 @@ export const es = {
       chart: "gráficos que no se pudieron leer", chart_type: "gráficos de un tipo que REQUIEM no tiene (cotizaciones, superficie, mapas, rectángulos, proyección solar, cajas y bigotes)",
       chart_changed: "gráficos con partes sin equivalente (3D quedó en 2D, circular con subgráfico quedó circular, tipos que no se combinan)",
       chart_literal: "series de gráficos con los valores escritos en el gráfico, sin celdas",
-      slicer: "segmentaciones de datos", timeslicer: "escalas de tiempo",
+      slicer: "segmentaciones de datos cuya tabla dinámica o tabla no se pudo traer, o de un tipo que REQUIEM no tiene (OLAP)", timeslicer: "escalas de tiempo",
       diagram: "SmartArt", ink: "entradas de lápiz", linked_image: "imágenes vinculadas a otro sitio (no se descargan)",
       custom_shape: "formas libres (quedaron como rectángulos)", preset: "formas sin equivalente (quedaron como rectángulos)", shape: "formas y cuadros de texto de ODS", frame: "marcos sin imagen",
       drawing: "el dibujo de una hoja (dañado)", limit: "más objetos que el límite por hoja", other: "otros objetos",

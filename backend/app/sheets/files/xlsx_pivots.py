@@ -39,6 +39,8 @@ from app.models import WorkbookSheet
 from app.sheets import pivot_engine as pve
 from app.sheets import pivot_source as pvs
 from app.sheets import pivots as pv
+from app.sheets import slicers as slc
+from app.sheets import tables as tbl
 from app.sheets.calc import xl
 from app.sheets.calc.lexer import Ref, quote_sheet, ref_text
 from app.sheets.calc.xl import BLANK, Value, XlError
@@ -54,6 +56,7 @@ _PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 _X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
 _M = f"{{{_MAIN}}}"
 _DATA_FIELD_EXT = "{E15A36E0-9728-4e99-A89B-3F7291B0FE68}"  # x14:dataField («Mostrar valores como» de Excel 2010)
+_CACHE_EXT = "{725AE2AE-9491-48be-B2B4-4EB974FC3084}"  # x14:pivotCacheDefinition (su número, para segmentaciones)
 _DATA = -2  # el campo «Σ Valores» en rowFields y colFields
 _DATA_REF = 4294967294  # el mismo, en las referencias de un área (autoSortScope)
 _BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
@@ -105,6 +108,17 @@ class Entry:
     sheet: str | None  # la hoja del origen, como se llama en el archivo (None si el origen es una tabla)
     ref: str | None  # «A1:D200» o «A:D»
     table: str | None
+    slicers: tuple[str, ...] = ()  # los campos con una segmentación (filtran aunque no estén en ninguna área)
+
+
+@dataclass
+class Written:
+    """Lo que necesita una segmentación de una tabla dinámica ya escrita (ver `xlsx_slicers`)."""
+
+    entry: Entry
+    sheet: str  # la hoja de la tabla dinámica, como se llama en el archivo
+    cache_id: int  # su caché (también su `pivotCacheId` de Excel 2010)
+    keys: dict[str, list[str]]  # campo con segmentación (en minúsculas) → la clave de cada elemento de la caché
 
 
 def entries(
@@ -121,8 +135,9 @@ def entries(
                 origin, src = pvs.read(db, sheets, settings, p["source"])
             except pv.PivotError:
                 continue
+            sliced = tuple(slc.pivot_fields(sheets, p["id"]))
             if origin.table is not None:
-                entry = Entry(p, src, None, None, origin.table.name)
+                entry = Entry(p, src, None, None, origin.table.name, sliced)
             else:
                 try:
                     ref = parse_ref(p["source"])
@@ -131,7 +146,7 @@ def entries(
                 if ref is None:
                     continue
                 plain = replace(ref, sheet=None, ar0=False, ac0=False, ar1=False, ac1=False, single=False)
-                entry = Entry(p, src, titles.get(origin.sheet.name, origin.sheet.name), ref_text(plain), None)
+                entry = Entry(p, src, titles.get(origin.sheet.name, origin.sheet.name), ref_text(plain), None, sliced)
             out.setdefault(str(sheet.id), []).append(entry)
     return out
 
@@ -338,7 +353,10 @@ def _layout(pvt: pve.Pivot, words: dict[str, Any]) -> _Layout:
     return _Layout(names, extra, groups, level_field, axis_fields)
 
 
-def _cache_xml(e: Entry, pvt: pve.Pivot, lay: _Layout, shared: dict[int, list[Value]]) -> str:
+def _cache_xml(
+    e: Entry, pvt: pve.Pivot, lay: _Layout, shared: dict[int, list[Value]], slicer_id: int | None = None
+) -> str:
+    """`slicer_id`: con segmentaciones, el número de la caché para ellas (en la extensión de Excel 2010)."""
     src = e.src
     fields = []
     for f, name in enumerate(lay.names):
@@ -376,6 +394,9 @@ def _cache_xml(e: Entry, pvt: pve.Pivot, lay: _Layout, shared: dict[int, list[Va
     }
     body = _tag("cacheSource", {"type": "worksheet"}, source)
     body += _tag("cacheFields", {"count": len(fields)}, "".join(fields))
+    if slicer_id is not None:
+        x14 = _tag("x14:pivotCacheDefinition", {"pivotCacheId": slicer_id})
+        body += _tag("extLst", None, _tag("ext", {"uri": _CACHE_EXT, "xmlns:x14": _X14}, x14))
     return _tag("pivotCacheDefinition", attrs, body)
 
 
@@ -414,7 +435,10 @@ def _table_xml(
     cache_id: int,
     num_fmt: Any,
     words: dict[str, Any],
+    sliced: set[int] | frozenset[int] = frozenset(),
 ) -> str:
+    """`sliced`: los campos del origen con una segmentación (los que no están en ninguna área también llevan sus
+    elementos, con los ocultos marcados: filtran mientras tengan su segmentación)."""
     p = e.pivot
     spec_fields: dict[str, Any] = p.get("fields") or {}
     src = e.src
@@ -491,6 +515,12 @@ def _table_xml(
                 refs = _tag("references", {"count": 1}, ref)
                 area = _tag("pivotArea", {"dataOnly": "0", "outline": "0", "fieldPosition": 0}, refs)
                 body += _tag("autoSortScope", None, area)
+        elif "axis" not in attrs and f in sliced and f in shared_keys:
+            keys = shared_keys[f]
+            hidden = set((spec_fields.get(src.heads[f]) or {}).get("hidden") or [])  # como en `pve.Pivot`
+            items = [_tag("item", {"x": i, "h": "1" if keys[i] in hidden else None}) for i in _order(keys, False)]
+            items.append(_tag("item", {"t": "default"}))
+            body = _tag("items", {"count": len(items)}, "".join(items))
         pfs.append(_tag("pivotField", attrs, body or None))
 
     has_cols = bool(cols)
@@ -659,8 +689,11 @@ def _xml_bytes(xml: str) -> bytes:
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + xml).encode("utf-8")
 
 
-def write_xlsx(ws: Any, book: Any, items: list[Entry], settings: dict[str, Any], next_cache: list[int]) -> None:
-    """Agrega a la hoja `ws` las tablas dinámicas `items` (`next_cache`: el siguiente número de caché del libro)."""
+def write_xlsx(
+    ws: Any, book: Any, items: list[Entry], settings: dict[str, Any], next_cache: list[int]
+) -> list[Written]:
+    """Agrega a la hoja `ws` las tablas dinámicas `items` (`next_cache`: el siguiente número de caché del libro); da
+    lo que necesitan sus segmentaciones."""
     words = pve.words(settings)
 
     def num_fmt(code: str) -> int:
@@ -669,11 +702,14 @@ def write_xlsx(ws: Any, book: Any, items: list[Entry], settings: dict[str, Any],
                 return int(k)
         return BUILTIN_FORMATS_MAX_SIZE + int(book._number_formats.add(code))
 
+    out: list[Written] = []
     for e in items:
-        pvt = pve.Pivot(e.src, e.pivot, settings, strict=False)
+        pvt = pve.Pivot(e.src, e.pivot, settings, strict=False, slicers=e.slicers)
         lay = _layout(pvt, words)
         src = e.src
-        used = {f for f in lay.level_field.values() if f < len(src.heads)}
+        heads = src.index()
+        sliced = {heads[f.casefold()] for f in e.slicers if f.casefold() in heads}
+        used = {f for f in lay.level_field.values() if f < len(src.heads)} | sliced
         shared: dict[int, list[Value]] = {}
         index: dict[int, dict[str, int]] = {}
         shared_keys: dict[int, list[str]] = {}
@@ -690,8 +726,12 @@ def write_xlsx(ws: Any, book: Any, items: list[Entry], settings: dict[str, Any],
             shared[j], index[j], shared_keys[j] = values, seen, list(seen)
         cache_id = next_cache[0]
         next_cache[0] += 1
-        cache = _Cache(_cache_xml(e, pvt, lay, shared), _records_xml(e, shared, index))
-        ws.add_pivot(_Table(cache, cache_id, _table_xml(e, pvt, lay, shared_keys, cache_id, num_fmt, words)))
+        cache = _Cache(_cache_xml(e, pvt, lay, shared, cache_id if sliced else None), _records_xml(e, shared, index))
+        xml = _table_xml(e, pvt, lay, shared_keys, cache_id, num_fmt, words, sliced)
+        ws.add_pivot(_Table(cache, cache_id, xml))
+        keys = {src.heads[j].casefold(): lay.groups[j].keys if j in lay.groups else shared_keys[j] for j in sliced}
+        out.append(Written(e, ws.title, cache_id, keys))
+    return out
 
 
 # --------------------------------------------------------------------------- lectura
@@ -755,7 +795,7 @@ def without_pivots(content: bytes) -> bytes:
 
 def read_xlsx(content: bytes, sheets: list[SheetData], report: Report) -> None:
     """Las tablas dinámicas de cada hoja en `SheetData.pivots` (las que no se pueden leer se informan y quedan con
-    los valores del archivo)."""
+    los valores del archivo), cada una con un identificador nuevo."""
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as zf:
             names = set(zf.namelist())
@@ -776,7 +816,10 @@ def read_xlsx(content: bytes, sheets: list[SheetData], report: Report) -> None:
                         if cache_part is None or cache_part not in names:
                             raise Unsupported("sin caché")
                         notes: list[str] = []
-                        data.pivots.append(_model(table, _xml(zf, cache_part), sheet_name, fmts, notes))
+                        # con su identificador desde ya: lo usan sus segmentaciones (`xlsx_slicers`)
+                        data.pivots.append(
+                            {**_model(table, _xml(zf, cache_part), sheet_name, fmts, notes), "id": tbl.new_id()}
+                        )
                         if "order" in notes:
                             report.warn("pivots_order", sheet_name, item=name)
                     except (ValueError, KeyError, ElementTree.ParseError):

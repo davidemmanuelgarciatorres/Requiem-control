@@ -1840,7 +1840,7 @@ export const en: Dictionary = {
       chart: "charts that couldn't be read", chart_type: "charts of a type REQUIEM doesn't have (stock, surface, map, treemap, sunburst, box and whisker)",
       chart_changed: "charts with parts that have no equivalent (3D became 2D, pie of pie became pie, types that can't be combined)",
       chart_literal: "chart series with their values typed into the chart instead of cells",
-      slicer: "slicers", timeslicer: "timelines",
+      slicer: "slicers whose PivotTable or table could not be imported, or of a kind REQUIEM doesn't have (OLAP)", timeslicer: "timelines",
       diagram: "SmartArt", ink: "ink", linked_image: "images linked to another site (not downloaded)",
       custom_shape: "freeform shapes (kept as rectangles)", preset: "shapes without an equivalent (kept as rectangles)", shape: "ODS shapes and text boxes", frame: "frames without an image",
       drawing: "a sheet's drawing (damaged)", limit: "more objects than the per-sheet limit", other: "other objects",

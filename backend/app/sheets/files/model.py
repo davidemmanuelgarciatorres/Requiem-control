@@ -53,6 +53,9 @@ class SheetData:
     # (`Applier.adopt_pivots`) con las celdas del libro ya escritas.
     pivots: list[dict[str, Any]] = field(default_factory=list)
     pivot_charts: dict[str, str] = field(default_factory=dict)  # id del gráfico dinámico → su `pivotSource`
+    # Segmentaciones de datos (XLSX): id del objeto provisional que dejó el dibujo → el nombre de la segmentación en el
+    # archivo, hasta que `xlsx_slicers` las completa con su caché.
+    slicers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

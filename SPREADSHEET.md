@@ -38,7 +38,7 @@ Cada motor tiene una responsabilidad y se comunica por interfaces internas (oper
 | 1 | Spreadsheet Engine | ✅ Fase 1 | `backend/app/sheets/` (`ops.py`, `service.py`, `refs.py`, `values.py`, `styles.py`), `frontend/src/features/spreadsheet/` |
 | 2 | Calculation Engine | ✅ Fase 2 | `backend/app/sheets/calc/` (lexer, parser, reescritura de referencias, referencias a tablas, evaluador, 191 funciones, recálculo incremental), `frontend/src/features/spreadsheet/` (`FormulaAssist.tsx`, `FormulaDialogs.tsx`, `model/formula.ts`) |
 | 3 | Data Engine | ⏳ Fase 5 | Reutilizará `app/ingestion` |
-| 4 | Visualization Engine | 🔧 Fase 4 (gráficos ✅ en la hoja y en XLSX; tablas dinámicas y gráficos dinámicos ✅ en la hoja y en XLSX; segmentaciones ✅ en la hoja; faltan gráficos y tablas dinámicas en ODS y segmentaciones en XLSX) | `backend/app/sheets/charts.py`, `chart_data.py`, `pivots.py`, `pivot_engine.py`, `pivot_source.py`, `files/xlsx_pivots.py`, `pivot_charts.py`, `slicers.py`; `frontend/src/features/spreadsheet/` (`ChartView.tsx`, `chartPlots.tsx`, `ChartDialog.tsx`, `ChartFormat.tsx`, `model/charts.ts`, `PivotDialogs.tsx`, `PivotPane.tsx`, `usePivots.tsx`, `model/pivots.ts`, `SlicerView.tsx`, `SlicerDialogs.tsx`, `useSlicers.tsx`, `model/slicers.ts`) |
+| 4 | Visualization Engine | 🔧 Fase 4 (gráficos ✅ en la hoja y en XLSX; tablas dinámicas y gráficos dinámicos ✅ en la hoja y en XLSX; segmentaciones ✅ en la hoja y en XLSX; faltan gráficos y tablas dinámicas en ODS) | `backend/app/sheets/charts.py`, `chart_data.py`, `pivots.py`, `pivot_engine.py`, `pivot_source.py`, `files/xlsx_pivots.py`, `pivot_charts.py`, `slicers.py`, `files/xlsx_slicers.py`; `frontend/src/features/spreadsheet/` (`ChartView.tsx`, `chartPlots.tsx`, `ChartDialog.tsx`, `ChartFormat.tsx`, `model/charts.ts`, `PivotDialogs.tsx`, `PivotPane.tsx`, `usePivots.tsx`, `model/pivots.ts`, `SlicerView.tsx`, `SlicerDialogs.tsx`, `useSlicers.tsx`, `model/slicers.ts`) |
 | 5 | AI Engine | ⏳ Fase 6 | Reutilizará `app/ai_gateway.py` (requiere clave del proveedor de IA para uso real) |
 | 6 | Automation Engine | ⏳ Fase 10 | Reutilizará `app/automations.py` y `app/worker.py` |
 | 7 | Database Engine | ⏳ Fase 8 | — |
@@ -581,7 +581,7 @@ menú Formato). Son propiedades del formato de la celda, como en Excel («Format
   HTML: `<sup>`/`<sub>`, el texto girado con `transform` y el vertical con `writing-mode`. Un ODS con texto de cabeza
   (más de 90°, que Excel y REQUIEM no tienen) se avisa y queda horizontal.
 
-### 2.16 Tablas con formato (Fase 4, migración `0026_spreadsheet_tables`) — 🔧 en desarrollo (faltan las segmentaciones en XLSX)
+### 2.16 Tablas con formato (Fase 4, migración `0026_spreadsheet_tables`) — ✅
 
 Las tablas de Excel («Dar formato como tabla» e «Insertar › Tabla») se construyen por partes. **Listas:** el modelo y
 sus operaciones en el servidor, con todo lo que hace que la tabla siga a sus celdas; las referencias estructuradas
@@ -590,8 +590,8 @@ Excel, el dibujo del estilo en la cuadrícula y al imprimir, el menú «Diseño 
 fila de totales y «Convertir en rango» que conserva el aspecto; las tablas dentro de los XLSX, al importar y al
 descargar; en los formatos sin tablas (ODS, XML de Excel 2003, HTML), el aspecto de la tabla en sus celdas; y el
 filtro propio de cada tabla, con sus botones en los encabezados, en el servidor y en los archivos (el filtro
-avanzado está en 2.17); y las segmentaciones de sus columnas (Diseño de tabla → Segmentaciones, ver 2.24). **Sigue:**
-que las segmentaciones viajen en XLSX.
+avanzado está en 2.17); y las segmentaciones de sus columnas (Diseño de tabla → Segmentaciones, ver 2.24), también
+en XLSX. «Quitar duplicados» llega con la Fase 5.
 
 - **Modelo** (`app/sheets/tables.py`, columna `workbook_sheets.tables`). Cada tabla tiene un identificador, su nombre,
   su rango, si muestra la fila de encabezado y la de totales, su estilo (los 60 de Excel: `TableStyleLight1` a `21`,
@@ -978,7 +978,7 @@ la barra mientras hay objetos seleccionados, como en Excel.
 - **En archivos.** XLSX: imágenes, formas con texto, cuadros de texto, líneas y flechas y grupos, en orden, con giro,
   volteo, colores, bordes, texto alternativo y ocultos, como un dibujo de Excel (`xl/drawings`). Al importar se leen
   las tres clases de ancla de Excel, los colores del tema y de estilo y los grupos anidados; lo que no se importa
-  (segmentaciones, imágenes vinculadas a otro sitio, entrada de lápiz, formas libres, formas sin equivalente) queda en
+  (escalas de tiempo, imágenes vinculadas a otro sitio, entrada de lápiz, formas libres, formas sin equivalente) queda en
   el informe. ODS: imágenes y gráficos (como imagen) anclados en su celda, al importar y al descargar; las formas de un
   ODS quedan en el informe. **Comprobado con LibreOffice**: abre el XLSX y el ODS con sus objetos y su ODS vuelve a
   REQUIEM con las imágenes.
@@ -1052,7 +1052,7 @@ mientras hay un gráfico seleccionado, como en Excel.
 ✅ En la hoja y en XLSX: el servidor y la interfaz (Insertar → Tabla dinámica, la lista de campos, los botones de la
 hoja y los menús «Analizar tabla dinámica» y «Diseño de tabla dinámica») están listos y probados, y las tablas
 dinámicas viajan en XLSX en los dos sentidos. Los gráficos dinámicos ✅ también (en la hoja y en XLSX). Las
-segmentaciones ✅ en la hoja (servidor e interfaz); 🔧 falta que viajen en XLSX. En ODS todavía se importan solo sus valores (con aviso).
+segmentaciones ✅ también (en la hoja y en XLSX). En ODS todavía se importan solo sus valores (con aviso).
 
 - **Modelo (`app/sheets/pivots.py`, columna `workbook_sheets.pivots`).** Cada tabla dinámica vive en la hoja donde
   está su resultado: nombre («TablaDinámica1»), origen (un rango con su hoja, `=Ventas!$A$1:$D$200`, una columna
@@ -1183,8 +1183,8 @@ segmentaciones ✅ en la hoja (servidor e interfaz); 🔧 falta que viajen en XL
   - **Diferencias con Excel.** No hay botones de campo dentro del gráfico; el formato de una serie se conserva por su
     lugar, no por su elemento; las categorías de varios niveles se unen en un solo eje («Norte - A»).
 - **Segmentaciones de datos (`app/sheets/slicers.py`; `SlicerView.tsx`, `SlicerDialogs.tsx`, `useSlicers.tsx`,
-  `model/slicers.ts`).** ✅ En la hoja: el servidor y la interfaz están listos y probados. 🔧 Falta viajar en XLSX (al
-  exportar no se escriben; al importar no se leen).
+  `model/slicers.ts`, `files/xlsx_slicers.py`).** ✅ En la hoja y en XLSX: el servidor, la interfaz y los archivos están
+  listos y probados.
   - **Interfaz.** Insertar, Datos, Diseño de tabla y Analizar tabla dinámica → «Segmentaciones» con la celda activa
     en una tabla dinámica o en una tabla (si no, lo dice): el cuadro «Insertar segmentación de datos» con una casilla
     por campo pone una segmentación por campo a la derecha de su destino, en cascada, con el nombre del campo
@@ -1220,9 +1220,26 @@ segmentaciones ✅ en la hoja (servidor e interfaz); 🔧 falta que viajen en XL
     campo que no está en ninguna área deja de filtrar (se borra lo oculto; si la tabla dinámica crecería encima de
     otros datos, se pide borrar antes el filtro: `sheet.slicer_release`); agregar una segmentación a un campo que
     tenía algo oculto lo vuelve a aplicar.
+  - **En XLSX** (`files/xlsx_slicers.py`). Al descargar, cada segmentación va como la guarda Excel: su caché
+    (`xl/slicerCaches`, con el nombre definido `Slicer_…` = #N/A que agrega Excel), la parte `xl/slicers` de su hoja
+    (nombre, título, encabezado, columnas y estilo) y su marco en el dibujo (`sle:slicer` dentro de
+    `mc:AlternateContent`, con un rectángulo de respaldo que explica qué es para los programas sin segmentaciones).
+    La de una tabla dinámica (Excel 2010) lleva los elementos del campo con los elegidos y los que no tienen datos;
+    la tabla dinámica lleva el número de su caché para segmentaciones y los elementos ocultos del campo, también si
+    el campo no está en ninguna área. La de una tabla (Excel 2013) dice la tabla y la columna; lo elegido es el filtro
+    de la tabla, que ya viaja. El nombre de una segmentación es único en el libro (como en Excel): si se repite, se
+    numera («Región 1»). openpyxl no tiene segmentaciones: sus partes se agregan al paquete ya escrito. Al importar,
+    el marco del dibujo se completa con su parte y su caché; la tabla dinámica (que conserva su identificador desde
+    el archivo) se calcula ya con sus segmentaciones, y lo elegido en un campo sin área se toma de la caché si la
+    tabla dinámica no lo trae. No se importan (y se informa) las de una tabla dinámica o tabla que no se pudo traer,
+    las OLAP y las escalas de tiempo; los nombres `Slicer_…` no se importan como nombres de la persona; al importar
+    hojas a un libro abierto, la segmentación sigue a su tabla renombrada. **Comprobado:** ida y vuelta en REQUIEM
+    con todo lo anterior, openpyxl abre el archivo y LibreOffice lo abre (muestra los rectángulos de respaldo y
+    conserva la tabla dinámica). **No comprobado en Excel** (no está disponible aquí): el formato sigue la
+    especificación de Excel 2010 y 2013 (MS-XLSX). ODS no tiene segmentaciones: no se escriben.
   - **Diferencias con Excel.** Una segmentación filtra una sola tabla dinámica o tabla (sin «Conexiones de
-    informe»); un campo agrupado por fechas en la tabla dinámica no tiene segmentación (`sheet.slicer_grouped`); en
-    una tabla, la columna se reconoce por su nombre.
+    informe»); un campo agrupado por fechas en la tabla dinámica no tiene segmentación (`sheet.slicer_grouped`) y la
+    de un campo agrupado en intervalos no se escribe en XLSX; en una tabla, la columna se reconoce por su nombre.
 - **Diferencias con Excel.**
   - Los valores usan el formato de número de su columna de origen, en vez de General.
   - Los campos de Filtros no se agrupan.
@@ -1257,8 +1274,8 @@ segmentaciones ✅ en la hoja (servidor e interfaz); 🔧 falta que viajen en XL
 | Ordenar | ✅ en el servidor, con el orden de Excel: de A a Z / de Z a A, varios niveles, por valores, color de celda o de fuente y listas personalizadas, con encabezados y deshacer exacto |
 | Insertar y eliminar celdas | ✅ desplazando hacia abajo, arriba, la derecha o la izquierda, o filas y columnas completas; las fórmulas, los nombres, las combinaciones, el filtro, la validación y el formato condicional siguen a las celdas, como Excel; deshacer exacto |
 | Formato condicional | ✅ los tipos de regla de Excel (valor, texto, fechas, vacías y errores, duplicados, superiores e inferiores, promedio, fórmula, escalas, barras e iconos), prioridad y «Detener si es verdad», calculado en el servidor, con deshacer exacto; viaja en XLSX (con la extensión de Excel 2010+) y ODS |
-| Tablas con formato | 🔧 crear desde «Insertar › Tabla» o la galería con los 60 estilos de Excel (dibujados en la cuadrícula y al imprimir), nombres de tabla y de columna como Excel, menú «Diseño de tabla» (nombre, cambiar tamaño, opciones de estilo, convertir en rango conservando el aspecto), fila de totales con su lista de funciones; siguen a sus celdas al insertar, eliminar, cortar y duplicar; referencias estructuradas (`Tabla1[Monto]`, `[@Monto]`) que siguen a la tabla y SUBTOTALES, con deshacer exacto; viajan en XLSX (al importar y al descargar) y salen con su aspecto en ODS, XML de Excel 2003 y HTML; cada tabla tiene su propio filtro con botones en sus encabezados, en el servidor y en XLSX (ver 2.16), y segmentaciones de sus columnas (ver 2.24). Falta: segmentaciones en XLSX |
-| Filtrar | ✅ filtro automático en el servidor: por valores, por condición (texto, número, fecha, 10 mejores, promedio, periodos respecto a hoy), por color; varias columnas, conteo de registros, borrar y eliminar solo lo visible, deshacer exacto; viaja en XLSX y ODS; ✅ filtro avanzado (criterios con «y»/«o», calculados, en el lugar o copiando a otro lugar, solo registros únicos; también en XLSX y ODS; segmentaciones ✅ en la hoja, ver 2.24 (XLSX 🔧); vistas de filtro, personales mientras otros trabajan en la hoja: ⏳ Fase 11) |
+| Tablas con formato | ✅ crear desde «Insertar › Tabla» o la galería con los 60 estilos de Excel (dibujados en la cuadrícula y al imprimir), nombres de tabla y de columna como Excel, menú «Diseño de tabla» (nombre, cambiar tamaño, opciones de estilo, convertir en rango conservando el aspecto), fila de totales con su lista de funciones; siguen a sus celdas al insertar, eliminar, cortar y duplicar; referencias estructuradas (`Tabla1[Monto]`, `[@Monto]`) que siguen a la tabla y SUBTOTALES, con deshacer exacto; viajan en XLSX (al importar y al descargar) y salen con su aspecto en ODS, XML de Excel 2003 y HTML; cada tabla tiene su propio filtro con botones en sus encabezados, en el servidor y en XLSX (ver 2.16), y segmentaciones de sus columnas, también en XLSX (ver 2.24) |
+| Filtrar | ✅ filtro automático en el servidor: por valores, por condición (texto, número, fecha, 10 mejores, promedio, periodos respecto a hoy), por color; varias columnas, conteo de registros, borrar y eliminar solo lo visible, deshacer exacto; viaja en XLSX y ODS; ✅ filtro avanzado (criterios con «y»/«o», calculados, en el lugar o copiando a otro lugar, solo registros únicos; también en XLSX y ODS; segmentaciones ✅ en la hoja y en XLSX, ver 2.24; vistas de filtro, personales mientras otros trabajan en la hoja: ⏳ Fase 11) |
 
 ## 4. Registro de funciones (menús)
 
@@ -1743,7 +1760,8 @@ el rango de base de datos del ODS (sin la fila de totales); el HTML con los colo
 | pytest | `backend/tests/test_spreadsheet_chart_files.py` (8) | **Gráficos en XLSX:** los 13 tipos de REQUIEM (y un combinado con eje secundario) van a XLSX con sus rangos y vuelven igual (series, colores, marcadores, tendencias, ejes, leyenda, títulos, fondos, intervalos y totales; los calculados por su extensión); los gráficos de Excel hechos con openpyxl (combinado con eje secundario, circular con título automático, dispersión de solo marcadores, 3D que queda en 2D, cotizaciones en el informe) con sus valores leídos de las celdas; los de Office 2016 (cascada con totales, embudo, histograma con intervalos; rectángulos en el informe); **LibreOffice** abre los gráficos y REQUIEM lee los que él guarda en XLSX; los gráficos siguen a una hoja renombrada al importar |
 | pytest | `backend/tests/test_spreadsheet_pivots.py` (15) | **Tablas dinámicas:** el modelo (áreas, «Σ Valores», origen, mover y cortar); el diseño compacto, de esquema y tabular comparado celda por celda con el de Excel (encabezados, subtotales arriba y abajo, total general, «(en blanco)», mayúsculas, ocultos, contraídos, sin subtotales, orden por etiqueta y por valor, área Filtros, solo valores, tabla vacía); las 11 funciones contra cálculos a mano, con textos y errores en el origen; «Mostrar valores como» (% del total, de la columna, de la fila, del total principal, acumulado, % acumulado y clasificación); agrupar fechas (años, trimestres, meses) y números en intervalos; inglés; campos que ya no están. Por la API: crear, actualizar, cambiar campos (las celdas que ya no ocupa se borran), eliminar y deshacer cada paso; celdas protegidas (escribir, borrar una parte, combinar, tabla encima, insertar filas en medio) y formato permitido; borrar toda la tabla dinámica la elimina; destino con datos (preguntar y deshacer devuelve lo que había), encima del origen, campo o hoja que no existe, título vacío; revisar un origen; se mueve con las filas; el origen sigue a las filas, a la hoja renombrada o eliminada y a una tabla (crece, cambia de nombre, se convierte en rango); elementos de un campo para su filtro; en una hoja nueva en el mismo lote (deshacer quita las dos) y «new» sin hoja nueva rechazado |
 | pytest | `backend/tests/test_spreadsheet_pivot_files.py` (4) | **Tablas dinámicas en XLSX:** dos tablas dinámicas (fechas agrupadas en años y meses en columnas con dos campos de valores, tabular, de la Z a la A, un elemento oculto y otro contraído; y otra sobre una tabla con un filtro de un elemento, números en intervalos, «% del total general» con formato, «Total en», orden por un valor, esquema con subtotales abajo, sin totales generales ni encabezados y texto en vacías) van a XLSX (cachés con registros y `refreshOnLoad`, origen por rango y por tabla, «Mostrar valores como», `pageField` con su elemento) y vuelven iguales, con las mismas celdas; openpyxl las reconoce; **LibreOffice** las abre como tablas dinámicas (pilotos de datos en ODS), da los mismos números, y REQUIEM lee la que él guarda; los pilotos de datos de ODS quedan con sus valores y aviso; «Diferencia de», un campo calculado, un filtro de etiqueta y una definición dañada quedan con los valores del archivo y aviso (sin impedir importar el libro); el orden manual (de la Z a la A, u otro con aviso); importar al libro abierto con la hoja renombrada (su origen la sigue) y en la celda seleccionada (solo valores, con aviso) |
-| pytest | `backend/tests/test_spreadsheet_slicers.py` (5) | **Segmentaciones (servidor):** el modelo (un solo destino, estilos); el motor (un campo sin área filtra solo con segmentación; botones elegidos y sin datos con los otros filtros; orden Z→A con la etiqueta como se escribió; campo agrupado o inexistente); en una tabla dinámica elegir filtra y se deshace, elegir lo mismo no cambia nada, «Borrar filtro», ninguno o desconocidos se rechazan, un campo en filas usa su filtro, quitar la segmentación libera lo oculto y deshacer lo devuelve, agregarla lo vuelve a aplicar, eliminar la tabla dinámica se las lleva; duplicar la hoja; campo o tabla dinámica que ya no están; en una tabla, elegir pone «Filtrar por valores» (sin mayúsculas, vacías), con datos según los otros filtros, todos = sin criterio, sigue al renombrar la tabla y la columna, sin botones de filtro no se puede elegir, duplicar la hoja, convertir en rango se las lleva (y deshacer las devuelve); exportar a XLSX y ODS con segmentaciones |
+| pytest | `backend/tests/test_spreadsheet_slicers.py` (5) | **Segmentaciones (servidor):** el modelo (un solo destino, estilos); el motor (un campo sin área filtra solo con segmentación; botones elegidos y sin datos con los otros filtros; orden Z→A con la etiqueta como se escribió; campo agrupado o inexistente); en una tabla dinámica elegir filtra y se deshace, elegir lo mismo no cambia nada, «Borrar filtro», ninguno o desconocidos se rechazan, un campo en filas usa su filtro, quitar la segmentación libera lo oculto y deshacer lo devuelve, agregarla lo vuelve a aplicar, eliminar la tabla dinámica se las lleva; duplicar la hoja; campo o tabla dinámica que ya no están; en una tabla, elegir pone «Filtrar por valores» (sin mayúsculas, vacías), con datos según los otros filtros, todos = sin criterio, sigue al renombrar la tabla y la columna, sin botones de filtro no se puede elegir, duplicar la hoja, convertir en rango se las lleva (y deshacer las devuelve); ODS no las escribe |
+| pytest | `backend/tests/test_spreadsheet_slicer_files.py` (4) | **Segmentaciones en XLSX:** las partes como las guarda Excel (cachés con sus nombres definidos `Slicer_…`, partes `slicers` en sus hojas, listas del libro y de las hojas, tipos de contenido, marcos del dibujo con su respaldo; en la caché de la tabla dinámica, cada elemento con su lugar, elegido o sin datos, y en la tabla dinámica el número de su caché y el filtro de un campo sin área; en la de una tabla, su número y columna); openpyxl lo abre; ida y vuelta en REQUIEM (sin avisos, sin los nombres de las cachés, mismos títulos, columnas, estilos, orden, encabezado, lugar, lo elegido y las mismas celdas de la tabla dinámica); LibreOffice lo abre (los rectángulos de respaldo y la tabla dinámica) y su XLSX se importa; sin su tabla dinámica o sin su caché no se importa y se informa; la de un campo agrupado en intervalos no se escribe; al importar hojas a un libro abierto sigue a su tabla renombrada y a su tabla dinámica |
 | pytest | `backend/tests/test_spreadsheet_pivot_charts.py` (7) | **Gráficos dinámicos:** lo que dibuja cada tabla dinámica (categorías sin subtotales ni totales, un elemento contraído como una categoría, una serie por columna de elementos con los nombres unidos, «Total» sin filas, nada sin valores); el modelo (sin series solo si es dinámico, no de dispersión); el gráfico sigue a su tabla dinámica al cambiar filas y columnas, actualizar e insertar filas, conservando el color de cada serie; deshacer exacto; un gráfico de una tabla dinámica que no existe se rechaza; duplicar la hoja; eliminar la tabla dinámica o borrar su contenido se lleva el gráfico (y deshacer lo devuelve); la tabla dinámica y su gráfico en una hoja nueva en un solo cambio; vista previa; **XLSX** con `pivotSource` de ida y vuelta (también vacío y al importar como hoja renombrada), sin su tabla dinámica queda como gráfico normal (aviso); **LibreOffice** lo abre como gráfico normal |
 | e2e | `frontend/e2e/spreadsheet.spec.ts` (pivot charts) | **Gráficos dinámicos** en escritorio y Pixel 7: Insertar → Gráfico dinámico sobre datos crea la tabla dinámica y su gráfico (vacío, con su aviso); el gráfico sigue a los campos (sin subtotales, categorías de dos niveles); «Cambiar entre filas y columnas» cambia los campos y Ctrl+Z lo deshace; «Seleccionar datos» avisa; «Analizar» → Gráfico dinámico sin dispersión, circular con vista previa (axe); recargar; eliminar la tabla dinámica se lleva sus gráficos y Ctrl+Z los devuelve |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
@@ -1832,8 +1850,7 @@ Tablas con formato (en desarrollo, ver 2.16):
   su aspecto (con el formato propio de sus celdas).
 - LibreOffice no dibuja los estilos de tabla de un XLSX (los descarta al abrirlo): ahí la tabla se ve sin estilo,
   aunque conserva la tabla, sus totales y sus referencias.
-- Las segmentaciones de las columnas de una tabla filtran en la hoja (ver 2.24) pero todavía no viajan en XLSX;
-  «Quitar duplicados» llega con la Fase 5.
+- «Quitar duplicados» llega con la Fase 5.
 - LibreOffice cuenta las filas que oculta el filtro de una tabla como ocultas a mano: abre bien el filtro, pero
   `SUBTOTALES(9,…)` (códigos 1 a 11) sobre esas filas da otro resultado que en Excel y en REQUIEM (que no las cuentan);
   con 101 a 111 los tres coinciden. ODS, XML de Excel 2003 y HTML no guardan el filtro de una tabla: sus filas salen
@@ -1924,7 +1941,7 @@ Filtrar:
   ocultaba siguen ocultas a mano. Un filtro por color «sin relleno» o «automático» no se escribe en XLSX (Excel no
   tiene cómo guardarlo) y LibreOffice no tiene filtros por promedio ni por periodos, así que no se escriben en ODS; en
   ambos casos sus filas sí quedan ocultas. LibreOffice 24.2, al volver a guardar un ODS (también los suyos), cambia
-  «10 mejores / inferiores» por «mayor / menor o igual que» sin el valor. Las segmentaciones ya filtran en la hoja (ver 2.24; en XLSX todavía no viajan); las vistas de filtro, que son personales mientras otras
+  «10 mejores / inferiores» por «mayor / menor o igual que» sin el valor. Las segmentaciones filtran en la hoja y viajan en XLSX (ver 2.24); las vistas de filtro, que son personales mientras otras
   personas trabajan en la misma hoja, llegan con la colaboración (Fase 11).
 - Por condición no filtra por ícono ni por color del formato condicional (Excel sí).
 
@@ -2010,16 +2027,16 @@ La Fase 3 (Compatibilidad) está terminada. La Fase 4 avanza en este orden: ~~bu
 ~~ordenar~~ (✅, ver 2.10), ~~filtrar~~ (✅, ver 2.11, también en XLSX y ODS), ~~validación de datos y listas
 desplegables~~ (✅, ver 2.12, también en XLSX y ODS), ~~formato condicional~~ (✅, ver 2.13, también en XLSX y ODS),
 ~~insertar/eliminar celdas desplazando~~ (✅, ver 2.14), ~~subíndice, superíndice, orientación del texto y reducir
-hasta ajustar~~ (✅, ver 2.15), tablas con formato (🔧 ver 2.16: el servidor, las referencias estructuradas con
-SUBTOTALES, la interfaz, los archivos —XLSX con las tablas, el tema de Office y las referencias como las guarda
-Excel; ODS, XML de Excel 2003 y HTML con el aspecto— y el filtro de cada tabla con sus botones están listos; siguen el
-segmentaciones), ~~filtro avanzado~~ (✅, ver 2.17, también en XLSX y ODS), ~~estilos de celda~~ (✅, ver 2.18, también en
+hasta ajustar~~ (✅, ver 2.15), ~~tablas con formato~~ (✅, ver 2.16: el servidor, las referencias estructuradas
+con SUBTOTALES, la interfaz, los archivos —XLSX con las tablas, el tema de Office y las referencias como las guarda
+Excel; ODS, XML de Excel 2003 y HTML con el aspecto—, el filtro de cada tabla con sus botones y sus segmentaciones,
+también en XLSX), ~~filtro avanzado~~ (✅, ver 2.17, también en XLSX y ODS), ~~estilos de celda~~ (✅, ver 2.18, también en
 XLSX y ODS), ~~hipervínculos~~ (✅, ver 2.19, también en XLSX, ODS, XML de Excel 2003 y HTML), ~~agrupar y subtotales~~ (✅, ver 2.20,
 también en XLSX y ODS), ~~evaluar fórmula y ventana de
 inspección~~ (✅, ver 2.21, la inspección también en XLSX), ~~objetos de dibujo: imágenes, formas, íconos y
 cuadros de texto~~ (✅, ver 2.22, también en XLSX; en ODS, las imágenes), gráficos (🔧 ver 2.23: el servidor, la
 hoja y XLSX están listos; ODS queda para después), tablas dinámicas (🔧 ver 2.24: el servidor, la interfaz
-y XLSX están listos, también los gráficos dinámicos y las segmentaciones en la hoja; sigue llevar las segmentaciones a XLSX) y lo que queda (Ir a especial, dividir ventana, vistas, temas, comprobar accesibilidad, casillas,
+y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) y lo que queda (Ir a especial, dividir ventana, vistas, temas, comprobar accesibilidad, casillas,
 símbolo, ecuación, dibujo, diagrama e imagen en celda). Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).
 

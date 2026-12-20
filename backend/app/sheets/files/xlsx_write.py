@@ -31,7 +31,16 @@ from app.sheets import cell_styles, filtering, page
 from app.sheets import outline as ol
 from app.sheets import tables as tbl
 from app.sheets.calc.lexer import is_formula
-from app.sheets.files import autofilter, cell_watches, condformats, validations, xlsx_drawings, xlsx_pivots, xlsx_tables
+from app.sheets.files import (
+    autofilter,
+    cell_watches,
+    condformats,
+    validations,
+    xlsx_drawings,
+    xlsx_pivots,
+    xlsx_slicers,
+    xlsx_tables,
+)
 from app.sheets.files.formulas import excel_sheet_names, to_excel
 from app.sheets.styles import excel_rotation
 from app.sheets.theme import OFFICE_THEME
@@ -140,7 +149,8 @@ def build_xlsx(
 ) -> bytes:
     """`images`: los bytes de las imágenes que usan los objetos de dibujo (identificador → archivo); `charts`: los
     datos calculados de los gráficos de cada hoja (id de la hoja → id del gráfico → datos, ver `chart_data`);
-    `pivots`: las tablas dinámicas de cada hoja con su origen leído (`xlsx_pivots.entries`)."""
+    `pivots`: las tablas dinámicas de cada hoja con su origen leído (`xlsx_pivots.entries`). Las segmentaciones de
+    datos van con `xlsx_slicers`."""
     book = XWorkbook()
     book.remove(book.worksheets[0])
     book.loaded_theme = OFFICE_THEME_XML
@@ -151,6 +161,10 @@ def build_xlsx(
     refs = xlsx_tables.FileRefs(rows.sheet for rows in sheets)
     next_cache = [1]  # el número de la siguiente caché de tabla dinámica del libro
     titles = {str(rows.sheet.id): names[rows.sheet.name] for rows in sheets}  # (criterios de un filtro avanzado)
+    pivots = {k: v for k, v in (pivots or {}).items() if k in titles}
+    slicers = xlsx_slicers.plan(
+        [rows.sheet for rows in sheets], pivots, titles, [str(d["name"]) for d in defined or []], settings
+    )
     for rows in sheets:
         s = rows.sheet
         ws = book.create_sheet(title=names[s.name])
@@ -208,10 +222,13 @@ def build_xlsx(
             _chart_ref(decimal, names),
             chart_title,
             f"{name}.xlsx",
+            slicers.frames.get(str(s.id)),
         )
-        if (pivots or {}).get(str(s.id)):
-            xlsx_pivots.write_xlsx(ws, book, (pivots or {})[str(s.id)], settings, next_cache)
+        if pivots.get(str(s.id)):
+            for written in xlsx_pivots.write_xlsx(ws, book, pivots[str(s.id)], settings, next_cache):
+                slicers.pivots[written.entry.pivot["id"]] = written
     _defined_names(book, sheets, names, decimal, defined or [], refs)
+    xlsx_slicers.add_names(book, slicers)
     if not book.worksheets:
         book.create_sheet(title="Hoja 1")
     if all(ws.sheet_state != "visible" for ws in book.worksheets):
@@ -222,7 +239,7 @@ def build_xlsx(
     book.properties.title = name
     buf = io.BytesIO()
     book.save(buf)
-    return buf.getvalue()
+    return xlsx_slicers.inject(buf.getvalue(), slicers)
 
 
 def _outline(ws: Any, o: ol.Outline) -> None:

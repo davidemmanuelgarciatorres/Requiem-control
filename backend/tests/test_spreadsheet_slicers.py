@@ -250,10 +250,12 @@ def test_table_slicer(client):
     assert select(client, wb, s1, "s3", None, status=422)["error"]["code"] == "sheet.slicer_target"
 
 
-def test_slicers_skipped_in_files(client):
+def test_slicers_in_files(client):
+    """En XLSX viajan (ver test_spreadsheet_slicer_files.py); ODS no tiene segmentaciones: no se escriben."""
     client.register("ana@example.com")
     wb, s1, _data = table_book(client)
     apply(client, wb, {"type": "objects_put", "sheet": s1, "objects": [slicer(table="Ventas")]})
     for fmt in ("xlsx", "ods"):
         r = client.get(f"/api/workbooks/{wb['id']}/export?format={fmt}")
         assert r.status_code == 200, r.text
+        assert (b"slicerCache" in r.content) == (fmt == "xlsx")

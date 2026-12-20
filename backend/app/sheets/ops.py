@@ -3932,6 +3932,9 @@ class Applier:
             self._mark_table_changes()
         return skipped
 
+    def _pivot_ids(self) -> set[str]:
+        return {str(p["id"]) for s in self.live() for p in pv.load(s.pivots)}
+
     def adopt_pivots(self, sheet: WorkbookSheet, items: list[dict[str, Any]], report: Any) -> None:
         """Tablas dinámicas leídas de un archivo (`files.model.SheetData.pivots`), con las celdas del libro ya escritas
         y calculadas: cada una se vuelve a calcular con los datos de su origen, en el lugar donde estaba (sus celdas
@@ -3947,7 +3950,9 @@ class Applier:
                 if len(existing) >= pv.MAX_PIVOTS:
                     raise _limit("sheet.pivot_limit", f"Cada hoja puede tener hasta {pv.MAX_PIVOTS} tablas dinámicas.")
                 final = name if name and name.casefold() not in taken else pv.next_name(taken, spanish)
-                p = pv.validate({**raw, "id": tbl.new_id(), "name": final})
+                # el identificador que trae del archivo (el de sus segmentaciones) o uno nuevo
+                pid = raw.get("id") if isinstance(raw.get("id"), str) and raw["id"] not in self._pivot_ids() else None
+                p = pv.validate({**raw, "id": pid or tbl.new_id(), "name": final})
                 self._render_pivot(sheet, p, True, True, None)
             except (ApiError, ValueError):
                 report.warn("pivots", sheet.name, item=name[:40] or None)

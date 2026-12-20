@@ -43,6 +43,7 @@ from app.sheets.files import (
     xlsx_cell_styles,
     xlsx_drawings,
     xlsx_pivots,
+    xlsx_slicers,
     xlsx_tables,
 )
 from app.sheets.files.formulas import from_excel
@@ -153,8 +154,10 @@ def read_xlsx(content: bytes, *, max_uncompressed: int) -> BookData:
     images: dict[str, bytes] = {}
     xlsx_drawings.read_xlsx(content, sheets, report, images)
     xlsx_pivots.read_xlsx(content, sheets, report)
+    slicer_caches = xlsx_slicers.read_xlsx(content, sheets, report)
     _attach_cached(content, sheets, reader.from_cache)
-    return BookData(sheets, report, names=reader.names(), images=images)
+    names = [n for n in reader.names() if n.name.casefold() not in slicer_caches]  # los de las segmentaciones
+    return BookData(sheets, report, names=names, images=images)
 
 
 class _Reader:

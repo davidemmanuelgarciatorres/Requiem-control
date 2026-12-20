@@ -199,8 +199,14 @@ def _place_tables(book: BookData, taken: set[str]) -> None:
     for n in book.names:
         n.formula = rename(n.formula)
     renames = {"=" + old.casefold(): "=" + new for old, new in follow}
-    for s in book.sheets:  # el origen de una tabla dinámica que es una tabla renombrada
+    for s in book.sheets:  # el origen de una tabla dinámica que es una tabla renombrada (y sus segmentaciones)
         s.pivots = [{**p, "source": renames.get(str(p["source"]).casefold(), p["source"])} for p in s.pivots]
+        s.objects = [
+            {**o, "table": renames.get("=" + str(o["table"]).casefold(), "=" + str(o["table"]))[1:]}
+            if o.get("kind") == "slicer" and o.get("table")
+            else o
+            for o in s.objects
+        ]
 
 
 def _cells_without_tables(source: SheetData, decimal: str) -> None:
@@ -356,6 +362,7 @@ def import_file(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, filename: st
     applier.recalculate()
     _adopt_pivots(applier, list(zip(rows, book.sheets, strict=True)), book)
     _bind_pivot_charts(list(zip(rows, book.sheets, strict=True)), book)
+    _drop_lost_slicers(list(zip(rows, book.sheets, strict=True)), book)
     for row, s in zip(rows, book.sheets, strict=True):  # con las celdas ya calculadas
         autofilter.place(db, row, s, wb.settings, book.report, [r.id for r in rows])
     applier.check_limits()
@@ -491,6 +498,7 @@ def import_into(
     applier.recalculate()
     _adopt_pivots(applier, placed, book)
     _bind_pivot_charts(placed, book)
+    _drop_lost_slicers(placed, book)
     for sheet_row, data in placed:  # con las celdas ya calculadas
         autofilter.place(db, sheet_row, data, settings, book.report, [r.id for r, _ in placed])
     applier.check_limits()
@@ -573,6 +581,26 @@ def _bind_pivot_charts(placed: list[tuple[WorkbookSheet, SheetData]], book: Book
                 out.append({**o, "pivot": None})
             book.report.warn("pivot_charts", row.name, item=(o["name"] or "")[:40] or None)
         row.objects = dw.dump(out)
+
+
+def _drop_lost_slicers(placed: list[tuple[WorkbookSheet, SheetData]], book: BookData) -> None:
+    """Las segmentaciones del archivo cuya tabla dinámica no se pudo traer (o cuya tabla no se pudo crear) no se
+    importan: se informan. Las demás ya filtran (su tabla dinámica se calculó con ellas)."""
+    pivots = {str(p["id"]) for row, _ in placed for p in pv.load(row.pivots)}
+    tables = {t.name.casefold() for row, _ in placed for t in tbl.load(row.tables)}
+    for row, _ in placed:
+        objs = dw.load(row.objects)
+        keep = []
+        for o in objs:
+            lost = o["kind"] == "slicer" and (
+                o["pivot"] not in pivots if o.get("pivot") else str(o.get("table") or "").casefold() not in tables
+            )
+            if lost:
+                book.report.warn("objects", row.name, item="slicer")
+            else:
+                keep.append(o)
+        if len(keep) != len(objs):
+            row.objects = dw.dump(keep)
 
 
 def _retarget(book: BookData, settings: dict[str, Any]) -> None:
