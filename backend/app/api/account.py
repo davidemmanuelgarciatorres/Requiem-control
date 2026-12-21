@@ -97,6 +97,8 @@ def forgot(
     email = str(body.email).lower()
     if not forgot_ip_limiter.hit(f"forgot-ip:{ip}"):
         raise ApiError(429, "auth.rate_limited", "Demasiados intentos. Espera un momento.")
+    if not mailer.configured():  # no se finge que se envió (la respuesta es la misma para todas las cuentas)
+        raise ApiError(503, "email.not_configured", "El envío de correos no está configurado.")
     user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
     if user is not None and user.is_active and forgot_email_limiter.hit(f"forgot:{email}"):
         raw = accounts.issue(db, user, "password_reset")
@@ -182,6 +184,8 @@ def resend(
         return {"accepted": False}
     if not resend_limiter.hit(f"resend:{ctx.user.id}"):
         raise ApiError(429, "auth.rate_limited", "Ya te enviamos varios correos. Espera un rato.")
+    if not mailer.configured():
+        raise ApiError(503, "email.not_configured", "El envío de correos no está configurado.")
     send_verification(db, ctx.user, background)
     return {"accepted": True}
 

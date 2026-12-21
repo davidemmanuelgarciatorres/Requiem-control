@@ -46,9 +46,13 @@ def legal_info() -> dict[str, Any]:
 
 @public_router.get("/capabilities")
 def capabilities() -> dict[str, bool]:
-    """Público: qué servicios externos funcionan en este servidor, para que la página de inicio solo prometa lo que
-    funciona (p. ej. Google y Gmail solo si están configurados). No dice qué falta ni cómo está configurado."""
-    return {"google": not google.missing_configuration(), "ai": not provider_status().simulated}
+    """Público: qué servicios externos funcionan en este servidor, para que las páginas solo prometan lo que funciona
+    (Google y Gmail, la IA real, el envío de correos). No dice qué falta ni cómo está configurado."""
+    return {
+        "google": not google.missing_configuration(),
+        "ai": not provider_status().simulated,
+        "email": mailer.configured(),
+    }
 
 
 def _ai_costs(db: Session, org_id: Any) -> dict[str, Any]:

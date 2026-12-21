@@ -4,12 +4,10 @@ import { usePreferences } from '../../app/preferences';
 import type { Plan } from '../../lib/api';
 import { formatCurrency, formatNumber, formatUsdApprox, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
+import { useCapabilities } from '../../lib/capabilities';
 import { Badge } from '../../components/ui/Badge';
 import { ContactForm } from './ContactForm';
 import { PublicLayout } from './PublicLayout';
-
-/** Qué servicios externos tiene conectados el servidor (público): la página solo promete lo que funciona. */
-type Capabilities = { google: boolean; ai: boolean };
 
 const FEATURES = [
   { key: 'data', Icon: BarChart3, google: false },
@@ -51,9 +49,9 @@ export function LandingPage() {
   const l = t.landing;
   const plans = useApiResource<Plan[]>('/plans');
   // Mientras no se sabe (o si falla), no se promete lo que depende de servicios externos.
-  const caps = useApiResource<Capabilities>('/public/capabilities');
-  const google = caps.data?.google === true;
-  const ai = caps.data?.ai === true;
+  const caps = useCapabilities();
+  const google = caps?.google === true;
+  const ai = caps?.ai === true;
 
   return (
     <PublicLayout>

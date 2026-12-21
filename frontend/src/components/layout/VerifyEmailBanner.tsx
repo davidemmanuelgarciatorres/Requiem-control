@@ -4,6 +4,7 @@ import { useAuth } from '../../app/auth';
 import { usePreferences } from '../../app/preferences';
 import { errorMessage } from '../../features/auth/errors';
 import { api } from '../../lib/api';
+import { useCapabilities } from '../../lib/capabilities';
 import { interpolate } from '../../lib/format';
 import { Button } from '../ui/Button';
 
@@ -13,7 +14,10 @@ export function VerifyEmailBanner() {
   const { session } = useAuth();
   const [state, setState] = useState<'idle' | 'busy' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
-  if (!session || session.user.email_verified !== false) return null;
+  const unverified = session?.user.email_verified === false;
+  const caps = useCapabilities(unverified);
+  // Si el servidor no envía correos, no se pide algo que no se puede completar.
+  if (!session || !unverified || caps?.email === false) return null;
   const resend = async () => {
     setState('busy');
     setError(null);

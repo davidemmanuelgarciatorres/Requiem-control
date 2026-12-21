@@ -20,6 +20,21 @@ describe('account recovery and invitations', () => {
     expect(bodyOf(fetchMock, '/api/auth/password/forgot')).toEqual({ email: 'ana@example.com' });
   });
 
+  it('password recovery says so when the server cannot send email, instead of pretending', async () => {
+    const user = userEvent.setup();
+    mockApi({
+      ...anonymous,
+      'GET /api/public/capabilities': json(200, { google: false, ai: false, email: false }),
+      'POST /api/auth/password/forgot': json(503, { error: { code: 'email.not_configured', message: 'x' } }),
+    });
+    renderApp('/forgot-password');
+    expect(await screen.findByRole('note')).toHaveTextContent('El envío de correos no está disponible en este momento.');
+    expect(screen.getByRole('button', { name: 'Enviar enlace' })).toBeDisabled();
+    expect(screen.queryByText(/recibirás un correo/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Correo electrónico'), 'ana@example.com');
+    expect(screen.getByRole('button', { name: 'Enviar enlace' })).toBeDisabled();
+  });
+
   it('reset checks confirmation, sends the token and handles a used link', async () => {
     const user = userEvent.setup();
     let calls = 0;

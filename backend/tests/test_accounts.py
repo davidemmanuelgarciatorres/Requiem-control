@@ -59,6 +59,20 @@ def test_forgot_password_does_not_reveal_accounts_and_reset_flow(client, make_cl
     assert "cambió" in mailer.outbox[-1].subject
 
 
+def test_without_email_the_app_says_so_instead_of_pretending(client, make_client, monkeypatch):
+    from app.config import get_settings
+
+    client.register("ana@example.com")
+    monkeypatch.setattr(get_settings(), "email_provider", "smtp")  # sin servidor SMTP configurado
+    mailer.outbox.clear()
+    for email in ("ana@example.com", "nadie@example.com"):  # misma respuesta: no revela qué cuentas existen
+        r = make_client().http.post("/api/auth/password/forgot", json={"email": email})
+        assert r.status_code == 503 and r.json()["error"]["code"] == "email.not_configured"
+    r = client.send("POST", "/api/auth/email/resend")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "email.not_configured"
+    assert mailer.outbox == []
+
+
 def test_reset_token_expires_and_new_request_invalidates_old(client, owner_engine):
     client.register("ana@example.com")
     client.http.post("/api/auth/password/forgot", json={"email": "ana@example.com"})

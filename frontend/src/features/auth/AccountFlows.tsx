@@ -6,6 +6,7 @@ import { usePreferences } from '../../app/preferences';
 import { Button } from '../../components/ui/Button';
 import { Skeleton } from '../../components/ui/States';
 import { api } from '../../lib/api';
+import { useCapabilities } from '../../lib/capabilities';
 import { interpolate } from '../../lib/format';
 import { AuthLayout } from './AuthLayout';
 import { errorMessage, PASSWORD_MIN_LENGTH } from './errors';
@@ -24,6 +25,7 @@ export function ForgotPasswordPage() {
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const noEmail = useCapabilities()?.email === false;
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -46,9 +48,10 @@ export function ForgotPasswordPage() {
         <p className="rc-notice" role="status"><MailCheck size={16} aria-hidden="true" /><span>{interpolate(r.forgotSent, { email: sent })}</span></p>
       ) : (
         <form className="rc-form" onSubmit={(e) => void onSubmit(e)}>
+          {noEmail && <p className="rc-notice rc-notice--warning" role="note">{r.errors.emailNotConfigured}</p>}
           <Field label={t.auth.email} name="email" type="email" autoComplete="email" required maxLength={254} />
           {error && <p className="rc-form__error" role="alert">{error}</p>}
-          <Button type="submit" variant="primary" size="lg" loading={busy}>{r.forgotSubmit}</Button>
+          <Button type="submit" variant="primary" size="lg" loading={busy} disabled={noEmail}>{r.forgotSubmit}</Button>
         </form>
       )}
     </AuthLayout>
