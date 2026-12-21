@@ -24,6 +24,30 @@ revisó y cambió en la misión de lanzamiento.
 | «Olvidé mi contraseña» y «reenviar verificación» responden 503 `email.not_configured` cuando el servidor no envía correos | Antes decía que había enviado un enlace. La respuesta es la misma para cualquier correo, así que no revela qué cuentas existen | `test_without_email_the_app_says_so_instead_of_pretending` |
 | La creación de la organización reintenta si el identificador aleatorio choca | Con RLS no se ven las demás organizaciones; un choque daba 500 al registrarse (visto en e2e) | `test_register_retries_when_the_random_org_id_collides` |
 | Texto público corregido: las contraseñas se guardan con **hash** (Argon2id), no «cifradas» | Exactitud de lo que se promete | Vitest de la página pública |
+| El script que aplica el tema antes de pintar pasó de estar en línea en `index.html` a un archivo propio (`/theme-init.js`) | La CSP de producción (`script-src 'self'`) lo bloqueaba: error en consola y destello oscuro con el tema claro. No se relajó la CSP (nada de `'unsafe-inline'`). Las pruebas e2e no lo veían porque `vite preview` no envía CSP; se encontró al probar el despliegue completo | `src/test/contentSecurity.test.ts`: falla si `index.html` vuelve a tener un script en línea o un manejador `on…=`, y si alguna CSP de nginx deja de ser `script-src 'self'` |
+
+## 2.1 Verificación con el despliegue de producción (local, 2026-12-21)
+
+Se levantó `docker-compose.prod.yml` completo (perfil `https`: Caddy con certificado interno para `localhost`, nginx,
+API, worker, migraciones y PostgreSQL) con `ENVIRONMENT=production` y valores desechables, y se revisó con `curl` y
+con Chromium (escritorio y Pixel 7):
+
+| Control | Observado |
+|---|---|
+| Encabezados de la página | `Content-Security-Policy` (sin `unsafe-inline` en scripts, `frame-ancestors 'none'`), `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy` sin cámara/micrófono/ubicación/pago; nginx sin versión |
+| HTTP → HTTPS | `308` a `https://` |
+| Cookie de sesión | `rc_session`: `Secure`, `HttpOnly`, `SameSite=Lax`; la sesión sobrevive a recargar |
+| Origen ajeno | `POST /api/auth/login` con `Origin: https://evil.example` → `403 request.origin_forbidden` |
+| Sin correo configurado | `POST /api/auth/password/forgot` → `503 email.not_configured`; la pantalla lo dice y desactiva el botón |
+| Capacidades públicas | `{"google":false,"ai":false,"email":false,"contact":false,"payments":false}`: solo sí/no |
+| Roles de la base | `requiem_owner` y `requiem_app` sin superusuario y sin `BYPASSRLS`; 48 políticas RLS |
+| Contenedor de la API | usuario `requiem` (uid 10001), no root |
+| Puertos publicados | solo 80/443 (Caddy) y `127.0.0.1:8080` (nginx); la base y la API no salen del host |
+| Consola del navegador | sin errores tras la corrección del script del tema (el único 401 es la consulta anónima de sesión en la página pública) |
+| Respaldo y restauración | `deploy/backup.sh` (verificado con `pg_restore --list`) y `deploy/restore.sh` en una base **nueva**: mismos conteos y las 48 políticas |
+
+Al terminar se eliminaron los contenedores, los volúmenes de prueba y el archivo `.env.production` temporal; nunca se
+versionó ni se imprimió.
 
 ## 3. Estado de las áreas que pide la misión
 

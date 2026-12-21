@@ -11,6 +11,10 @@ export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   reporter: [['list']],
+  // Cada comprobación espera hasta 10 s (no 5): con dos procesos en paralelo, varias pestañas dibujan el planeta con
+  // WebGL por software y se reparten la CPU del contenedor; tras recargar, Configuración llegó a tardar 4.8 s aunque
+  // cada petición respondía en milisegundos. Las pruebas revisan el estado, no la velocidad.
+  expect: { timeout: 10_000 },
   use: {
     baseURL: 'http://localhost:4173',
     trace: 'off',

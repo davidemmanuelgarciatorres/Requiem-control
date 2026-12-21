@@ -36,6 +36,7 @@ import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPan
 import { FilterMenu } from './FilterMenu';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { EvaluateDialog } from './EvaluateDialog';
+import { useToast } from './useToast';
 import { WatchPanel } from './WatchPanel';
 import { NameManagerDialog } from './NameDialogs';
 import { OrientationDialog } from './OrientationDialog';
@@ -192,7 +193,7 @@ function WorkbookPage({ id }: { id: string }) {
   const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' | 'object' } | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const { toast, notify, dismiss: dismissToast } = useToast();
   // Buscar y reemplazar: panel abierto (y `key` cambia al volver a pedirlo) y lo último que se buscó.
   const [find, setFind] = useState<{ mode: FindMode; key: number } | null>(null);
   const [lastFind, setLastFind] = useState<FindMemory>(EMPTY_FIND);
@@ -202,7 +203,6 @@ function WorkbookPage({ id }: { id: string }) {
   const appRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
-  const notify = useCallback((m: string) => setToast(m), []);
   const errorText = (e: unknown) => (e instanceof ApiError ? ((s.errors as Record<string, string>)[e.code] ?? errorMessage(t, e)) : errorMessage(t, e));
   // Libros de antes del motor de cálculo o con funciones volátiles (HOY, AHORA…): se recalculan al abrirlos.
   const recalcScope = !readOnly ? wb?.needs_recalc : null;
@@ -210,11 +210,6 @@ function WorkbookPage({ id }: { id: string }) {
   useEffect(() => {
     if (wbId && recalcScope) void send([{ type: 'recalc', scope: recalcScope }]);
   }, [wbId, recalcScope, send]);
-  useEffect(() => {
-    if (!toast) return;
-    const h = setTimeout(() => setToast(null), 6000);
-    return () => clearTimeout(h);
-  }, [toast]);
 
   const visible = useMemo(() => sheets.filter((x) => !x.hidden), [sheets]);
   // Si la hoja activa desaparece (se eliminó, se ocultó o se deshizo su creación), se muestra otra visible.
@@ -1906,7 +1901,7 @@ function WorkbookPage({ id }: { id: string }) {
       {toast && (
         <div className="rc-sheet-toast" role="status">
           <span>{toast}</span>
-          <button type="button" className="rc-sheet-tool" aria-label={s.dismiss} onClick={() => setToast(null)}><X size={14} /></button>
+          <button type="button" className="rc-sheet-tool" aria-label={s.dismiss} onClick={dismissToast}><X size={14} /></button>
         </div>
       )}
       {menu && (

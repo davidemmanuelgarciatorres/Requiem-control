@@ -30,10 +30,10 @@ y no finge.
 | Miembros, rangos y permisos validados en el servidor | ✅ Listo (invitar por correo depende de SMTP; sin él responde «no disponible») | pytest (barrido de rutas y de aislamiento) + e2e |
 | Aislamiento entre organizaciones (RLS en PostgreSQL + permisos en cada ruta) | ✅ Listo | pytest (`test_isolation_sweep.py`, `test_route_sweep.py`, SQL directo) |
 | Límites del plan aplicados en el servidor | ✅ Listo | pytest |
-| Panel inicial con datos reales y primeros pasos | ✅ Listo | Vitest + e2e |
+| Panel inicial con datos reales y primeros pasos | ✅ Listo. **Corregido**: tras importar ya no dice «todavía no hay datos»; cifras en dos columnas en el teléfono; «Confirma tu correo» solo aparece si el servidor envía correos | Vitest (`dashboard.test.tsx`, `gettingStarted.test.tsx`, `accountFlows.test.tsx`) + e2e |
 | Importar CSV/XLSX con validación por contenido, mapeo, hallazgos explicables | ✅ Listo | pytest + Vitest + e2e |
 | Análisis y reportes (instantánea, comparación, CSV protegido contra inyección, imprimir/PDF) | ✅ Listo | pytest + e2e |
-| Configuración: perfil, idioma, apariencia, contraseña, organización | ✅ Listo | pytest + Vitest + e2e |
+| Configuración: perfil, idioma, apariencia, contraseña, organización | ✅ Listo. **Corregido**: el tema claro se aplicaba antes de pintar con un script que la CSP de producción bloqueaba; ahora es un archivo propio | pytest + Vitest (`contentSecurity.test.ts`) + e2e + prueba en el despliegue de producción |
 | Ayuda: primeros pasos y preguntas frecuentes | ✅ Listo | e2e con axe |
 | Errores: mensajes claros; una página que falla ya no deja la aplicación en blanco (nuevo `PageBoundary`); tras publicar una versión nueva pide recargar | ✅ Listo | Vitest (`pageBoundary.test.tsx`) |
 | Teléfono (Pixel 7, 360 px) y escritorio | ✅ Listo | e2e en ambos proyectos + revisión manual |
@@ -42,8 +42,8 @@ y no finge.
 
 | Función | Estado final | Pruebas |
 |---|---|---|
-| REQUIEM Spreadsheet (hojas de cálculo): fórmulas en el servidor (191 funciones), formato, tablas, filtros, ordenar, validación, formato condicional, gráficos, tablas dinámicas, segmentaciones, dibujos, nombres, impresión, XLSX/ODS/CSV y más | ✅ Se publica. Ahora se descarga solo al abrir la sección | pytest (más de 1,000 casos de hojas) + Vitest + e2e escritorio y Pixel 7 con LibreOffice como verificador |
-| Inteligencia financiera con la fórmula visible de cada indicador | ✅ | pytest (cifras exactas) + e2e |
+| REQUIEM Spreadsheet (hojas de cálculo): fórmulas en el servidor (191 funciones), formato, tablas, filtros, ordenar, validación, formato condicional, gráficos, tablas dinámicas, segmentaciones, dibujos, nombres, impresión, XLSX/ODS/CSV y más | ✅ Se publica. Ahora se descarga solo al abrir la sección. **Corregido**: un aviso podía desaparecer al instante si llegaba justo cuando vencía el anterior, y un cuadro podía quedarse «ocupado» si el libro cambiaba en otra ventana | pytest (941 casos de hojas y fórmulas) + Vitest (`useToast.test.ts`, `useWorkbook.test.ts` y más) + e2e escritorio y Pixel 7 con LibreOffice como verificador |
+| Inteligencia financiera con la fórmula visible de cada indicador | ✅ **Corregido**: un archivo sin gastos mostraba «−$0» | pytest (cifras exactas, `test_income_only_file_reports_zero_expenses_not_negative_zero`) + Vitest (`format.test.ts`) + e2e |
 | Realidad del negocio, simulaciones (determinista, escenarios, sensibilidad, Monte Carlo solo con ≥ 6 meses) y planes de decisión con aprobación | ✅ Los supuestos y la procedencia de cada dato están a la vista; pide datos faltantes en vez de inventarlos | pytest (cálculos verificados a mano) + e2e |
 | Agentes de IA (analista de datos, financiero, inventario, clientes, correo) con aprobaciones humanas | ✅ Sin clave de IA usan el proveedor **simulado, etiquetado en pantalla**; las cifras las calcula el servidor, nunca la IA | pytest + e2e |
 | Asistente IA (partes etiquetadas: verificado / estimación / sugerencia) | ✅ Igual que arriba | pytest + e2e |

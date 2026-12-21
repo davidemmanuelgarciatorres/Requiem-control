@@ -286,7 +286,10 @@ export function useWorkbook(id: string) {
         if (e instanceof ApiError && (e.code === 'workbook.conflict' || e.code === 'sheet.not_found')) {
           for (const j of queue.current) {
             markPending(j.optimistic, -1);
-            j.resolve(null);
+            // Quien espera la respuesta (un diálogo con `sendChecked`) se entera de que no se guardó; si no, esperaría
+            // para siempre con el botón ocupado.
+            if (j.fail) j.fail(e);
+            else j.resolve(null);
           }
           queue.current = [];
           setShifting(0);

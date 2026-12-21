@@ -21,6 +21,8 @@ hoy salvo que se diga.
 
 - Botón para **eliminar la cuenta personal** (hoy se hace por solicitud escrita; la organización sí se elimina desde
   Configuración).
+- Pedir el código de la sección al mismo tiempo que la sesión al abrir un enlace directo (hoy va después: sesión →
+  código de la sección → datos), y bajar el trabajo del planeta animado cuando la pestaña compite por la CPU.
 - Cargar solo el idioma activo de la interfaz (hoy los dos diccionarios viajan en la carga inicial, dentro de un fragmento de ~116 KB comprimidos).
 - Google: verificación de la app ante Google para ofrecer Gmail a clientes externos.
 - Stripe en modo de prueba de punta a punta y después en modo real.

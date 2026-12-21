@@ -23,6 +23,15 @@ como listo sin haberlo comprobado.
 - [x] Ningún secreto en el repositorio ni en el paquete del navegador.
 - [x] 0 vulnerabilidades conocidas en dependencias (pip-audit, npm audit).
 - [x] Primera carga más ligera: las secciones se descargan al abrirlas.
+- [x] **Despliegue de producción probado completo en local** (Caddy HTTPS, nginx, API, worker, migraciones,
+      PostgreSQL) con `ENVIRONMENT=production`: encabezados de seguridad, cookie `Secure`/`HttpOnly`, rechazo de
+      orígenes ajenos, roles sin `BYPASSRLS`, contenedor no root, recorrido de cuenta nueva en escritorio y Pixel 7
+      sin errores de consola (reporte D §3).
+- [x] Respaldo y restauración ensayados con los scripts del repositorio (restauración en una base nueva, mismos
+      datos y las 48 políticas RLS).
+- [x] Recorrido de una cuenta nueva con datos ficticios revisado pantalla por pantalla; se corrigieron los textos
+      que no correspondían a lo que pasaba (panel «sin datos» tras importar, «−$0», etiquetas encimadas en el
+      teléfono, «gráficos próximamente» cuando ya funcionan, pedir confirmar un correo que no se puede enviar).
 
 ## 🟡 Listo con limitaciones (se publica; la app lo dice en pantalla)
 
@@ -56,5 +65,6 @@ como listo sin haberlo comprobado.
 - [ ] **Datos legales** `LEGAL_ENTITY_NAME`, `LEGAL_ADDRESS`, `LEGAL_CONTACT_EMAIL`, `LEGAL_UPDATED_ON`: mientras falten,
       el aviso de privacidad muestra marcadores como `[RAZÓN SOCIAL]`, y la ley exige identificar al responsable.
 - [ ] **Correo del operador** en `PLATFORM_ADMIN_EMAILS`, registrado, verificado y con 2FA.
-- [ ] **Respaldos nocturnos** copiados fuera del servidor y una restauración ensayada en el servidor real.
+- [ ] **Respaldos nocturnos** copiados fuera del servidor y una restauración ensayada en el servidor real (los
+      scripts ya se ensayaron en local; falta hacerlo donde vivirán los datos).
 - [ ] **Monitor** externo de `/api/health`.

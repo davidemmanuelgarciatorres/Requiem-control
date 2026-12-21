@@ -14,12 +14,23 @@ function totp(secret: string, offset = 0): string {
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
 
+/**
+ * El servidor acepta el paso de 30 s anterior, el actual y el siguiente. Un código «de hace un paso» escrito en el
+ * último segundo de un paso llega cuando ya es de hace dos y se rechaza (con razón): se espera al paso siguiente si
+ * quedan menos de 8 s, para que la prueba compruebe la tolerancia y no la suerte del reloj.
+ */
+async function awayFromStepEdge(): Promise<void> {
+  const left = 30_000 - (Date.now() % 30_000);
+  if (left < 8_000) await new Promise((r) => setTimeout(r, left + 250));
+}
+
 test('two-step verification: turn on, sign in with a code, see open sessions', async ({ page, anonPage }) => {
   const me = await (await page.request.get('/api/auth/me')).json();
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Activar', exact: true }).click();
   const secret = (await page.locator('code.rc-secret').innerText()).replace(/\s/g, '');
   await expect(page.getByRole('link', { name: 'Abrir en la app autenticadora' })).toHaveAttribute('href', /^otpauth:\/\/totp\//);
+  await awayFromStepEdge();
   await page.getByLabel('2. Escribe el código de 6 dígitos que muestra la app:').fill(totp(secret, -1));
   await page.getByRole('button', { name: 'Confirmar' }).click();
   await expect(page.getByText('Guarda estos códigos de recuperación')).toBeVisible();

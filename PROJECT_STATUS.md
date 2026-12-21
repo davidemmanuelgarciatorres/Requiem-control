@@ -1,6 +1,24 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-12-18 · Estado: **código listo para lanzamiento; REQUIEM Spreadsheet en construcción (Fases 1, 2 y 3 de 11 terminadas: núcleo, cálculo y compatibilidad; Fase 4, análisis, en curso); falta contratar hosting, correo SMTP, Facturapi/Stripe (opcionales) y revisión legal**
+Última actualización: 2026-12-21 · Estado: **candidata a lanzamiento público** (misión de lanzamiento de cuatro días terminada; reportes en `release/` A–F). **No está publicada:** falta contratar servidor y dominio, correo SMTP y la revisión legal. REQUIEM Spreadsheet: Fases 1, 2 y 3 de 11 terminadas; Fase 4 (análisis) casi terminada (falta 4m)
+
+## 🚀 Misión de lanzamiento público (2026-12-21)
+Auditoría, recorrido principal, seguridad y candidata a lanzamiento. Todo lo hecho, lo probado y lo que falta está en:
+
+| Documento | Contenido |
+|---|---|
+| `release/A-REPORTE-DE-LANZAMIENTO.md` | Qué se hizo, pruebas ejecutadas con sus resultados reales, correcciones encontradas |
+| `release/B-INVENTARIO-DE-FUNCIONES.md` | Cada función con su clase (A crítica · B importante · C preservada como «Próximamente» · D insegura) y su estado real |
+| `release/C-REPORTE-DE-SEGURIDAD.md` | Controles, hallazgos corregidos y verificación con el despliegue de producción |
+| `release/D-REPORTE-DE-DESPLIEGUE.md` | Arquitectura, verificación del despliegue de producción en local, pasos para publicar (sin secretos) |
+| `release/E-HOJA-DE-RUTA.md` | Lo que sigue después del lanzamiento |
+| `release/F-LISTA-DE-LANZAMIENTO.md` | Verificado y listo · listo con limitaciones · requiere revisión humana · debe corregirse antes de abrir al público |
+
+Correcciones de la misión: un 500 poco frecuente al registrarse; XML de archivos con `defusedxml`; capacidades públicas solo
+sí/no; el script del tema estaba bloqueado por la CSP de producción (ahora es un archivo, con una prueba que lo exige);
+el aviso y la guía ya no piden confirmar el correo si el servidor no puede enviarlo; el panel ya no muestra «−$0» ni un texto
+que no corresponde después de importar; las cifras del panel caben en un teléfono; en las hojas, un aviso ya no se pierde
+si llega justo cuando vence el anterior y un cuadro ya no se queda «ocupado» si el libro cambió en otra ventana.
 
 ## ✅ Implementado y probado
 
@@ -233,6 +251,21 @@ Shell responsivo, búsqueda de módulos, idiomas es/en, panel con onboarding y d
 - Verificación de la app por Google para ofrecer Gmail a usuarios externos.
 - Sincronización con Google Sheets: hecha y probada con Google simulado; falta probarla con tus credenciales reales.
 - Facturas CFDI: abrir cuenta en Facturapi, subir tu CSD, ensayar con la llave de prueba y confirmar con tu contador la clave de producto y el IVA (ver DEPLOYMENT.md §4.a).
+
+## Resultados de la candidata a lanzamiento (2026-12-21, ejecutados en este contenedor)
+```
+backend:  ruff + ruff format + mypy (167 archivos) → sin problemas
+          pytest                → 1,187 aprobadas (PostgreSQL 16 real; correo, Google, Stripe, Facturapi e IA simulados)
+frontend: tsc + eslint (0 avisos) → sin problemas
+          vitest                → 66 archivos, 428 aprobadas
+          npm run build         → correcto
+          playwright (e2e)      → 189 aprobadas, 1 omitida a propósito, 0 fallidas (escritorio y Pixel 7, con axe)
+docker:   docker-compose.prod.yml con Caddy HTTPS y ENVIRONMENT=production probado en local; respaldo y
+          restauración ensayados (detalle en release/D-REPORTE-DE-DESPLIEGUE.md)
+```
+Las dos corridas completas de punta a punta anteriores encontraron un error real de la hoja (un aviso se perdía si
+llegaba justo al vencer el anterior; corregido con prueba) y dos problemas de las pruebas (código de dos pasos en el
+borde de 30 s y comprobaciones de 5 s con la CPU del contenedor saturada); detalle en release/A §3–4.
 
 ## Resultados de la última ejecución (2026-11-30)
 ```

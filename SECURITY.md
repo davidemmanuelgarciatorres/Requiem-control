@@ -57,6 +57,20 @@
 | **Corregido:** bloqueo con ráfagas (encontrado en la prueba de carga) | El limitador usaba el mismo grupo de conexiones que la petición; con más de 15 peticiones simultáneas por proceso se bloqueaban entre sí 30 s y fallaban con 500. Ahora tiene su propio grupo; prueba de regresión incluida. |
 | Prueba de carga (`scripts/load_test.py`, 2 procesos como en producción, 4 núcleos compartidos con el generador) | 25 personas sin pausa: 147 peticiones/s, 0 errores, mediana 11–39 ms. 50 personas sin pausa: 133 peticiones/s, 0 errores, mediana 126–299 ms, p95 ≈ 1 s. 40 inicios de sesión simultáneos: 0 errores, mediana 1.7 s (Argon2 es lento a propósito). Una persona real hace una petición cada varios segundos, así que esto equivale a cientos de personas activas a la vez. Es indicativo: en un servidor de 1–2 núcleos los números serán menores. |
 
+### Revisión de la misión de lanzamiento (21 de diciembre de 2026)
+
+Detalle completo en [`release/C-REPORTE-DE-SEGURIDAD.md`](release/C-REPORTE-DE-SEGURIDAD.md).
+
+| Revisión | Resultado |
+|---|---|
+| bandit `-ll` | 9 avisos medios de confianza baja, todos `B608` (SQL armado con texto), revisados: nombres de eje constantes en `sheets/ops.py` con valores como parámetros, y el `.sql` **descargable** de `sheets/files/data_write.py` (no se ejecuta en nuestra base). Los 26 `B314` de XML subido desaparecieron con `defusedxml`. El conteo creció desde el 29 de noviembre porque REQUIEM Spreadsheet se agregó después. |
+| pip-audit / npm audit | 0 / 0 (se corrigieron 2 avisos en herramientas de desarrollo de la interfaz con `npm audit fix`). |
+| **Corregido:** XML de archivos subidos | XLSX, ODS y XML 2003 se leen con `defusedxml`: sin entidades ni referencias externas. |
+| **Corregido:** script del tema bloqueado por la CSP | Pasó de estar en línea a `/theme-init.js`; la CSP sigue sin `unsafe-inline` y una prueba lo vigila. |
+| **Corregido:** avisos que fingían un envío | Sin correo configurado, recuperar contraseña y reenviar la confirmación responden 503 `email.not_configured` (igual para cualquier correo). |
+| Nuevo endpoint público | `GET /api/public/capabilities`: solo sí/no por servicio, nunca qué falta. |
+| Despliegue de producción en local | Encabezados, cookie `Secure`/`HttpOnly`/`SameSite=Lax`, origen ajeno 403, roles sin `BYPASSRLS`, contenedor no root, solo 80/443 publicados, respaldo y restauración: comprobados. |
+
 ### Riesgos conocidos / pendientes
 - (Resuelto) El limitador de intentos ahora es compartido en PostgreSQL.
 - (Resuelto) IP real detrás de Caddy/nginx. Si pones Cloudflare con proxy delante de Caddy, configura en Caddy `trusted_proxies` con los rangos de Cloudflare para que la IP real llegue.
