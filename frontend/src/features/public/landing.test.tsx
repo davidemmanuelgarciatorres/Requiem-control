@@ -19,7 +19,7 @@ describe('public pages', () => {
   });
 
   it('only promises Google, Gmail and AI when the server has them connected', async () => {
-    mockApi({ ...anonymous, 'GET /api/plans': json(200, [PREMIUM]), 'GET /api/public/capabilities': json(200, { google: false, ai: false }) });
+    mockApi({ ...anonymous, 'GET /api/plans': json(200, [PREMIUM]), 'GET /api/public/capabilities': json(200, { google: false, ai: false, email: true, contact: false, payments: false }) });
     renderApp('/');
     const premium = await screen.findByRole('article', { name: 'Premium' });
     expect(screen.getByText('Inteligencia de negocio')).toBeInTheDocument();
@@ -29,14 +29,19 @@ describe('public pages', () => {
     expect(within(premium).queryByText(/Google/)).not.toBeInTheDocument();
     expect(screen.getByRole('article', { name: 'Hojas de cálculo' })).toBeInTheDocument();
     expect(screen.getByRole('article', { name: 'Simulaciones y planes' })).toBeInTheDocument();
+    expect(screen.getByText(/La contratación de Premium estará disponible próximamente/)).toBeInTheDocument();
+    expect(screen.getByText('El formulario no está disponible por ahora. Intenta más tarde.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: '¿Tienes dudas? Escríbenos' })).not.toBeInTheDocument();
   });
 
   it('shows the Google and AI features when the server has them connected', async () => {
-    mockApi({ ...anonymous, 'GET /api/plans': json(200, [PREMIUM]), 'GET /api/public/capabilities': json(200, { google: true, ai: true }) });
+    mockApi({ ...anonymous, 'GET /api/plans': json(200, [PREMIUM]), 'GET /api/public/capabilities': json(200, { google: true, ai: true, email: true, contact: true, payments: true }) });
     renderApp('/');
     expect(await screen.findByText(/Google Sheets/)).toBeInTheDocument();
     expect(screen.getByText('Inteligencia de negocio con IA')).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Correo' })).queryByText('Próximamente')).not.toBeInTheDocument();
+    expect(screen.queryByText(/estará disponible próximamente/)).not.toBeInTheDocument();
+    expect(screen.getByRole('form', { name: '¿Tienes dudas? Escríbenos' })).toBeInTheDocument();
   });
 
   it('legal pages show visible placeholders until the owner details are configured', async () => {

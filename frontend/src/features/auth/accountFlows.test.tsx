@@ -24,7 +24,7 @@ describe('account recovery and invitations', () => {
     const user = userEvent.setup();
     mockApi({
       ...anonymous,
-      'GET /api/public/capabilities': json(200, { google: false, ai: false, email: false }),
+      'GET /api/public/capabilities': json(200, { google: false, ai: false, email: false, contact: false, payments: false }),
       'POST /api/auth/password/forgot': json(503, { error: { code: 'email.not_configured', message: 'x' } }),
     });
     renderApp('/forgot-password');

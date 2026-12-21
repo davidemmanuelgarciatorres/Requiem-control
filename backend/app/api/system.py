@@ -10,8 +10,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app import ai_gateway, billing, entitlements, invoicing, mailer
+from app import ai_gateway, billing, entitlements, invoicing, mailer, transfers
 from app.agents.providers import provider_configured, provider_status
+from app.api import contact
 from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
@@ -47,11 +48,14 @@ def legal_info() -> dict[str, Any]:
 @public_router.get("/capabilities")
 def capabilities() -> dict[str, bool]:
     """Público: qué servicios externos funcionan en este servidor, para que las páginas solo prometan lo que funciona
-    (Google y Gmail, la IA real, el envío de correos). No dice qué falta ni cómo está configurado."""
+    (Google y Gmail, la IA real, el correo, el contacto, el pago de Premium). No dice qué falta ni cómo está
+    configurado."""
     return {
         "google": not google.missing_configuration(),
         "ai": not provider_status().simulated,
         "email": mailer.configured(),
+        "contact": contact.available(),
+        "payments": not billing.missing_configuration() or transfers.bank_details() is not None,
     }
 
 

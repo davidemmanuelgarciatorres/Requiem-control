@@ -32,6 +32,11 @@ def _recipients() -> list[str]:
     return sorted(set(out))
 
 
+def available() -> bool:
+    """Si el formulario puede entregar mensajes (hay a quién y con qué enviarlos)."""
+    return bool(_recipients()) and mailer.configured()
+
+
 @router.post("", status_code=202)
 def contact(body: ContactIn, request: Request, db: Session = Depends(get_db, scope="function")) -> dict[str, bool]:
     ip = client_ip(request) or "?"
@@ -40,7 +45,7 @@ def contact(body: ContactIn, request: Request, db: Session = Depends(get_db, sco
     if not contact_limiter.hit(f"contact:{ip}"):
         raise ApiError(429, "auth.rate_limited", "Demasiados mensajes. Intenta más tarde.")
     to = _recipients()
-    if not to or not mailer.configured():
+    if not available():
         raise ApiError(503, "contact.not_configured", "El formulario de contacto no está disponible por ahora.")
     name = body.name.replace("\r", " ").replace("\n", " ")  # sin saltos de línea en el asunto
     subject = f"[REQUIEM · {body.topic}] {name[:80]}"

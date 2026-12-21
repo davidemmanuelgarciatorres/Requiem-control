@@ -131,13 +131,17 @@ def test_public_capabilities_say_only_whether_services_work(make_client, monkeyp
     anon = make_client()
     caps = anon.get("/api/public/capabilities").json()
     # Sin claves de Google ni de IA: la página pública no debe prometer esas funciones, ni decir qué falta.
-    assert caps == {"google": False, "ai": False, "email": True}  # en pruebas, los correos van a la consola
+    # En pruebas, los correos van a la consola; no hay a quién mandar el contacto ni cómo cobrar.
+    assert caps == {"google": False, "ai": False, "email": True, "contact": False, "payments": False}
     s = get_settings()
     monkeypatch.setattr(s, "google_oauth_client_id", "id.apps.googleusercontent.com")
     monkeypatch.setattr(s, "google_oauth_client_secret", SecretStr("secreto-de-prueba"))
     monkeypatch.setattr("app.integrations.crypto.available", lambda: True)
-    monkeypatch.setattr(s, "email_provider", "smtp")  # SMTP sin servidor ni clave: no hay correo
-    assert anon.get("/api/public/capabilities").json() == {"google": True, "ai": False, "email": False}
+    monkeypatch.setattr(s, "legal_contact_email", "contacto@example.com")
+    assert anon.get("/api/public/capabilities").json()["contact"] is True
+    monkeypatch.setattr(s, "email_provider", "smtp")  # SMTP sin servidor ni clave: no hay correo ni contacto
+    caps = anon.get("/api/public/capabilities").json()
+    assert caps == {"google": True, "ai": False, "email": False, "contact": False, "payments": False}
 
 
 def test_plans_include_an_approximate_usd_price(make_client, monkeypatch):

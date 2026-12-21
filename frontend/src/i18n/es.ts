@@ -2506,6 +2506,7 @@ export const es = {
     ],
     pricingTitle: 'Precios simples',
     pricingLead: 'Empieza gratis y pasa a Premium cuando tu equipo lo necesite.',
+    paymentsSoon: 'Hoy puedes empezar con el plan gratuito. La contratación de Premium estará disponible próximamente.',
     freeName: 'Gratis',
     premiumName: 'Premium',
     freePrice: '$0',

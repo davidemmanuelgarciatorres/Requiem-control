@@ -2493,6 +2493,7 @@ export const en: Dictionary = {
     ],
     pricingTitle: 'Simple pricing',
     pricingLead: 'Start free and move to Premium when your team needs it.',
+    paymentsSoon: 'You can start on the free plan today. Subscribing to Premium will be available soon.',
     freeName: 'Free',
     premiumName: 'Premium',
     freePrice: '$0',

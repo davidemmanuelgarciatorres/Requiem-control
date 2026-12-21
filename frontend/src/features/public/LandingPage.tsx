@@ -112,6 +112,7 @@ export function LandingPage() {
           </div>
         )}
         {plans.loading && <p className="rc-list__meta" role="status">{t.common.loading}</p>}
+        {caps?.payments === false && <p className="rc-list__meta" role="note">{l.paymentsSoon}</p>}
       </section>
       <section className="rc-public__section" aria-labelledby="contact-title" id="contact">
         <h2 id="contact-title" className="rc-public__h2">{t.contact.title}</h2>

@@ -3,6 +3,7 @@ import { Send } from 'lucide-react';
 import { usePreferences } from '../../app/preferences';
 import { Button } from '../../components/ui/Button';
 import { api, ApiError } from '../../lib/api';
+import { useCapabilities } from '../../lib/capabilities';
 import { errorMessage } from '../auth/errors';
 import { Field } from '../auth/Field';
 
@@ -13,6 +14,7 @@ export function ContactForm() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const caps = useCapabilities();
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.currentTarget).entries());
@@ -28,6 +30,8 @@ export function ContactForm() {
     }
   };
   if (sent) return <p className="rc-form__ok" role="status">{c.sent}</p>;
+  // Si el servidor no puede entregar el mensaje, no se pide escribirlo.
+  if (caps?.contact === false) return <p className="rc-list__meta" role="note">{c.unavailable}</p>;
   return (
     <form className="rc-form rc-contact" onSubmit={(e) => void submit(e)} aria-label={c.title}>
       <Field label={c.name} name="name" autoComplete="name" required maxLength={120} />
