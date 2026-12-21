@@ -9,6 +9,7 @@ import { DailyColumns } from '../../components/charts/DailyColumns';
 import { Card } from '../../components/ui/Card';
 import { ErrorState, Skeleton } from '../../components/ui/States';
 import { api } from '../../lib/api';
+import { useCapabilities } from '../../lib/capabilities';
 import { formatCurrency, formatDate, formatNumber, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
 import { errorMessage } from '../auth/errors';
@@ -53,8 +54,10 @@ export function GettingStarted({ compact = false }: { compact?: boolean }) {
   const { t } = usePreferences();
   const g = t.growth;
   const done = useSteps();
+  const caps = useCapabilities();
   if (!done) return compact ? null : <Skeleton height={120} />;
-  const keys = Object.keys(g.steps) as StepKey[];
+  // «Confirma tu correo» solo cuenta si el servidor envía correos (si no, sería un paso imposible de completar).
+  const keys = (Object.keys(g.steps) as StepKey[]).filter((k) => k !== 'verify' || done.verify || caps?.email === true);
   const finished = keys.filter((k) => done[k]).length;
   if (compact && finished === keys.length) return null;
   return (

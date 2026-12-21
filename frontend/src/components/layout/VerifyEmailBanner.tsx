@@ -16,8 +16,8 @@ export function VerifyEmailBanner() {
   const [error, setError] = useState<string | null>(null);
   const unverified = session?.user.email_verified === false;
   const caps = useCapabilities(unverified);
-  // Si el servidor no envía correos, no se pide algo que no se puede completar.
-  if (!session || !unverified || caps?.email === false) return null;
+  // Solo se pide cuando el servidor confirma que envía correos (en la duda, no se muestra algo imposible de completar).
+  if (!session || !unverified || caps?.email !== true) return null;
   const resend = async () => {
     setState('busy');
     setError(null);

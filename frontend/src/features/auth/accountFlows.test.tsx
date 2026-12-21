@@ -69,12 +69,32 @@ describe('account recovery and invitations', () => {
   it('shows the unverified banner and resends the email', async () => {
     const user = userEvent.setup();
     const s = session();
-    const fetchMock = mockSignedIn({ 'POST /api/auth/email/resend': json(202, { ok: true }) }, { ...s, user: { ...s.user, email_verified: false } });
+    const fetchMock = mockSignedIn({
+      'GET /api/public/capabilities': json(200, { google: false, ai: false, email: true, contact: false, payments: false }),
+      'POST /api/auth/email/resend': json(202, { ok: true }),
+    }, { ...s, user: { ...s.user, email_verified: false } });
     renderApp('/settings');
     expect(await screen.findByText(/Confirma tu correo ana@example.com/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reenviar correo' }));
     expect(await screen.findByText('Correo enviado.')).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([u]) => u === '/api/auth/email/resend')).toBe(true);
+  });
+
+  it('does not ask to confirm the email when the server cannot send it, or before it says so', async () => {
+    const s = session();
+    const unverified = { ...s, user: { ...s.user, email_verified: false } };
+    mockSignedIn({ 'GET /api/public/capabilities': json(200, { google: false, ai: false, email: false, contact: false, payments: false }) }, unverified);
+    const { unmount } = renderApp('/settings');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Configuración' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/Confirma tu correo/)).not.toBeInTheDocument();
+    unmount();
+    // Sin respuesta de capacidades (p. ej. un error de red): en la duda tampoco se muestra.
+    mockSignedIn({}, unverified);
+    renderApp('/settings');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Configuración' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/Confirma tu correo/)).not.toBeInTheDocument();
   });
 
   it('changes the password from settings', async () => {
