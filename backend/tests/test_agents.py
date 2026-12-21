@@ -252,6 +252,25 @@ def test_missing_credentials_fall_back_to_labelled_mock(owner, monkeypatch):
     assert isinstance(providers.get_provider(), providers.MockProvider)
 
 
+def test_provider_configuration_note_is_only_for_admins(make_client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "ai_provider", "anthropic")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    owner, member = make_client(), make_client()
+    owner.register("o@example.com", org="Main")
+    member.register("m@example.com", org="Own")
+    owner.send("POST", "/api/organizations/current/members", json={"email": "m@example.com", "role": "member"})
+    member.send(
+        "POST", "/api/auth/switch-organization", json={"organization_id": owner.session["active_organization"]["id"]}
+    )
+    assert owner.get("/api/agents/provider").json()["note"]
+    status = member.get("/api/agents/provider").json()
+    # Quien no administra ve que la IA es simulada, pero no los detalles de la configuración del servidor.
+    assert status["simulated"] is True and status["note"] is None
+
+
 def _claude_with(handler):
     import anthropic
 

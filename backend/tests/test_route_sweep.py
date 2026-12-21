@@ -10,6 +10,7 @@ PUBLIC = {
     ("GET", "/api/health"),
     ("GET", "/api/plans"),
     ("GET", "/api/legal"),
+    ("GET", "/api/public/capabilities"),  # solo dice qué servicios externos funcionan (sí/no)
     ("POST", "/api/contact"),
     ("POST", "/api/metrics/visit"),
     ("POST", "/api/auth/register"),

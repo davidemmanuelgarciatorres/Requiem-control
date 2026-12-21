@@ -1,22 +1,28 @@
-import { BarChart3, Boxes, CalendarClock, Check, Landmark, Mail, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { BarChart3, Boxes, CalendarClock, Check, FileSpreadsheet, FlaskConical, Landmark, Mail, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { usePreferences } from '../../app/preferences';
 import type { Plan } from '../../lib/api';
 import { formatCurrency, formatNumber, formatUsdApprox, interpolate } from '../../lib/format';
 import { useApiResource } from '../../lib/useApi';
+import { Badge } from '../../components/ui/Badge';
 import { ContactForm } from './ContactForm';
 import { PublicLayout } from './PublicLayout';
 
+/** Qué servicios externos tiene conectados el servidor (público): la página solo promete lo que funciona. */
+type Capabilities = { google: boolean; ai: boolean };
+
 const FEATURES = [
-  { key: 'data', Icon: BarChart3 },
-  { key: 'finance', Icon: Landmark },
-  { key: 'inventory', Icon: Boxes },
-  { key: 'customers', Icon: Users },
-  { key: 'email', Icon: Mail },
-  { key: 'automations', Icon: CalendarClock },
+  { key: 'data', Icon: BarChart3, google: false },
+  { key: 'sheets', Icon: FileSpreadsheet, google: false },
+  { key: 'reality', Icon: FlaskConical, google: false },
+  { key: 'finance', Icon: Landmark, google: false },
+  { key: 'inventory', Icon: Boxes, google: false },
+  { key: 'customers', Icon: Users, google: false },
+  { key: 'email', Icon: Mail, google: true },
+  { key: 'automations', Icon: CalendarClock, google: false },
 ] as const;
 
-function PlanCard({ plan, featured }: { plan: Plan; featured: boolean }) {
+function PlanCard({ plan, featured, google }: { plan: Plan; featured: boolean; google: boolean }) {
   const { t, lang } = usePreferences();
   const l = t.landing;
   const name = plan.code === 'premium' ? l.premiumName : plan.code === 'free' ? l.freeName : plan.name;
@@ -33,7 +39,7 @@ function PlanCard({ plan, featured }: { plan: Plan; featured: boolean }) {
         <li><Check size={14} aria-hidden="true" />{interpolate(l.planAgents, { n: plan.max_active_agents })}</li>
         <li><Check size={14} aria-hidden="true" />{interpolate(l.planRuns, { n: formatNumber(plan.max_monthly_executions, lang) })}</li>
         <li><Check size={14} aria-hidden="true" />{interpolate(l.planStorage, { n: formatNumber(plan.max_storage_mb, lang) })}</li>
-        {plan.code !== 'free' && <li><Check size={14} aria-hidden="true" />{l.planIntegrations}</li>}
+        {plan.code !== 'free' && google && <li><Check size={14} aria-hidden="true" />{l.planIntegrations}</li>}
       </ul>
       <Link className={`rc-btn ${featured ? 'rc-btn--primary' : 'rc-btn--glass'} rc-btn--lg`} to="/register">{plan.price_cents ? l.ctaPremium : l.ctaFree}</Link>
     </article>
@@ -44,11 +50,15 @@ export function LandingPage() {
   const { t } = usePreferences();
   const l = t.landing;
   const plans = useApiResource<Plan[]>('/plans');
+  // Mientras no se sabe (o si falla), no se promete lo que depende de servicios externos.
+  const caps = useApiResource<Capabilities>('/public/capabilities');
+  const google = caps.data?.google === true;
+  const ai = caps.data?.ai === true;
 
   return (
     <PublicLayout>
       <section className="rc-lp-hero" aria-labelledby="hero-title">
-        <p className="rc-eyebrow">{l.eyebrow}</p>
+        <p className="rc-eyebrow">{ai ? l.eyebrow : l.eyebrowNoAi}</p>
         <h1 id="hero-title" className="rc-lp-hero__title">{t.auth.heroTitle} <em>{t.auth.heroAccent}</em></h1>
         <p className="rc-lp-hero__lead">{l.lead}</p>
         <div className="rc-row rc-wrap rc-lp-hero__ctas">
@@ -61,13 +71,17 @@ export function LandingPage() {
       <section className="rc-public__section" aria-labelledby="features-title">
         <h2 id="features-title" className="rc-public__h2">{l.featuresTitle}</h2>
         <div className="rc-feature-grid">
-          {FEATURES.map(({ key, Icon }) => (
-            <article key={key} className="rc-feature rc-glass">
-              <Icon size={20} aria-hidden="true" className="rc-feature__icon" />
-              <h3 className="rc-feature__title">{l.features[key].title}</h3>
-              <p className="rc-feature__body">{l.features[key].body}</p>
-            </article>
-          ))}
+          {FEATURES.map(({ key, Icon, google: needsGoogle }) => {
+            const copy = key === 'data' && !google ? l.features.dataFiles : l.features[key];
+            return (
+              <article key={key} className="rc-feature rc-glass" aria-labelledby={`feature-${key}`}>
+                <Icon size={20} aria-hidden="true" className="rc-feature__icon" />
+                <h3 className="rc-feature__title" id={`feature-${key}`}>{copy.title}</h3>
+                <p className="rc-feature__body">{copy.body}</p>
+                {needsGoogle && !google && <Badge tone="outline">{l.soon}</Badge>}
+              </article>
+            );
+          })}
         </div>
       </section>
 
@@ -78,7 +92,7 @@ export function LandingPage() {
             <li key={s.title} className="rc-lp-step rc-glass">
               <span className="rc-lp-step__n" aria-hidden="true">{i + 1}</span>
               <h3 className="rc-feature__title">{s.title}</h3>
-              <p className="rc-feature__body">{s.body}</p>
+              <p className="rc-feature__body">{i === 0 && !google ? l.stepFiles : s.body}</p>
             </li>
           ))}
         </ol>
@@ -96,7 +110,7 @@ export function LandingPage() {
         <p className="rc-page-lead">{l.pricingLead}</p>
         {plans.data && (
           <div className="rc-plans">
-            {[...plans.data].sort((a, b) => a.price_cents - b.price_cents).map((p) => <PlanCard key={p.code} plan={p} featured={p.price_cents > 0} />)}
+            {[...plans.data].sort((a, b) => a.price_cents - b.price_cents).map((p) => <PlanCard key={p.code} plan={p} featured={p.price_cents > 0} google={google} />)}
           </div>
         )}
         {plans.loading && <p className="rc-list__meta" role="status">{t.common.loading}</p>}

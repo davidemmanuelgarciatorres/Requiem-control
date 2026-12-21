@@ -104,14 +104,15 @@ def list_agents(
 
 
 @router.get("/provider", response_model=ProviderOut)
-def get_provider_status(_: AuthContext = Depends(require_permission("org.read"))) -> dict[str, Any]:
+def get_provider_status(ctx: AuthContext = Depends(require_permission("org.read"))) -> dict[str, Any]:
     s = provider_status()
     return {
         "provider": s.provider,
         "model": s.model,
         "simulated": s.simulated,
         "configured": s.configured,
-        "note": s.note,
+        # La nota habla de la configuración del servidor (variables, capa gratuita): solo para quien administra.
+        "note": s.note if "org.update" in ctx.permissions else None,
     }
 
 

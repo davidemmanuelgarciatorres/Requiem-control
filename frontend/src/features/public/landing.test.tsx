@@ -18,6 +18,27 @@ describe('public pages', () => {
     expect(screen.getByRole('link', { name: 'Aviso de privacidad' })).toHaveAttribute('href', '/privacy');
   });
 
+  it('only promises Google, Gmail and AI when the server has them connected', async () => {
+    mockApi({ ...anonymous, 'GET /api/plans': json(200, [PREMIUM]), 'GET /api/public/capabilities': json(200, { google: false, ai: false }) });
+    renderApp('/');
+    const premium = await screen.findByRole('article', { name: 'Premium' });
+    expect(screen.getByText('Inteligencia de negocio')).toBeInTheDocument();
+    expect(screen.queryByText(/Google Sheets/)).not.toBeInTheDocument();
+    expect(screen.getByText('Sube un archivo de Excel o CSV en minutos.')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'Correo' })).getByText('Próximamente')).toBeInTheDocument();
+    expect(within(premium).queryByText(/Google/)).not.toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Hojas de cálculo' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Simulaciones y planes' })).toBeInTheDocument();
+  });
+
+  it('shows the Google and AI features when the server has them connected', async () => {
+    mockApi({ ...anonymous, 'GET /api/plans': json(200, [PREMIUM]), 'GET /api/public/capabilities': json(200, { google: true, ai: true }) });
+    renderApp('/');
+    expect(await screen.findByText(/Google Sheets/)).toBeInTheDocument();
+    expect(screen.getByText('Inteligencia de negocio con IA')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'Correo' })).queryByText('Próximamente')).not.toBeInTheDocument();
+  });
+
   it('legal pages show visible placeholders until the owner details are configured', async () => {
     mockApi({ ...anonymous, 'GET /api/legal': json(200, { entity_name: null, address: null, contact_email: null, updated_on: null, complete: false }) });
     renderApp('/privacy');

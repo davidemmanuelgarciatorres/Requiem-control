@@ -167,6 +167,7 @@ def create_app() -> FastAPI:
     app.include_router(organizations.router)
     app.include_router(organizations.plans_router)
     app.include_router(system.legal_router)
+    app.include_router(system.public_router)
     app.include_router(reality.router)
     app.include_router(platform.router)
     app.include_router(contact.router)

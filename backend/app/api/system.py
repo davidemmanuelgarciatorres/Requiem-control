@@ -20,6 +20,7 @@ from app.models import Plan
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 legal_router = APIRouter(prefix="/api/legal", tags=["legal"])
+public_router = APIRouter(prefix="/api/public", tags=["public"])
 
 LEGAL_FIELDS = ("legal_entity_name", "legal_address", "legal_contact_email", "legal_updated_on")
 
@@ -41,6 +42,13 @@ def legal_info() -> dict[str, Any]:
         "updated_on": s.legal_updated_on,
         "complete": not legal_missing(),
     }
+
+
+@public_router.get("/capabilities")
+def capabilities() -> dict[str, bool]:
+    """Público: qué servicios externos funcionan en este servidor, para que la página de inicio solo prometa lo que
+    funciona (p. ej. Google y Gmail solo si están configurados). No dice qué falta ni cómo está configurado."""
+    return {"google": not google.missing_configuration(), "ai": not provider_status().simulated}
 
 
 def _ai_costs(db: Session, org_id: Any) -> dict[str, Any]:

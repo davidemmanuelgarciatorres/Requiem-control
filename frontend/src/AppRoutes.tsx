@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
+import { lazyPage } from './app/lazyPage';
 import { NAV_ITEMS } from './app/navigation';
 import { AppShell } from './components/layout/AppShell';
 import { ForgotPasswordPage, InvitePage, ResetPasswordPage, VerifyEmailPage } from './features/auth/AccountFlows';
@@ -6,29 +7,36 @@ import { LoginPage } from './features/auth/LoginPage';
 import { LegalPage } from './features/public/LegalPage';
 import { RegisterPage } from './features/auth/RegisterPage';
 import { RedirectIfAuthenticated, RequireAuth } from './features/auth/RequireAuth';
-import { AgentsPage } from './features/agents/AgentsPage';
-import { ExecutionPage } from './features/agents/ExecutionPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
-import { DataPage } from './features/data/DataPage';
-import { DatasetPage } from './features/data/DatasetPage';
-import { ImportReviewPage } from './features/data/ImportReviewPage';
-import { DesignSystemPage } from './features/design-system/DesignSystemPage';
-import { IntegrationsPage } from './features/integrations/IntegrationsPage';
 import { ModulePage } from './features/modules/ModulePage';
 import { NotFoundPage } from './features/modules/NotFoundPage';
-import { ReportPage } from './features/reports/ReportPage';
-import { ReportsPage } from './features/reports/ReportsPage';
-import { AssistantPage } from './features/assistant/AssistantPage';
-import { FinancePage } from './features/finance/FinancePage';
-import { AutomationsPage } from './features/ops/AutomationsPage';
-import { CustomersPage, EmailPage, InventoryPage } from './features/ops/OpsPages';
-import { SettingsPage } from './features/settings/SettingsPage';
-import { HelpPage, PlatformPage } from './features/help/HelpPage';
-import { RealityPage } from './features/reality/RealityPage';
-import { SimulationPage, SimulationsPage } from './features/reality/SimulationPages';
-import { PlanPage, PlansPage } from './features/reality/PlanPages';
-import { WorkbookRoute } from './features/spreadsheet/WorkbookPage';
-import { WorkbooksPage } from './features/spreadsheet/WorkbooksPage';
+
+// Cada sección se descarga al abrirla (el panel y el acceso van en la carga inicial).
+const AgentsPage = lazyPage(() => import('./features/agents/AgentsPage'), 'AgentsPage');
+const ExecutionPage = lazyPage(() => import('./features/agents/ExecutionPage'), 'ExecutionPage');
+const DataPage = lazyPage(() => import('./features/data/DataPage'), 'DataPage');
+const DatasetPage = lazyPage(() => import('./features/data/DatasetPage'), 'DatasetPage');
+const ImportReviewPage = lazyPage(() => import('./features/data/ImportReviewPage'), 'ImportReviewPage');
+const DesignSystemPage = lazyPage(() => import('./features/design-system/DesignSystemPage'), 'DesignSystemPage');
+const IntegrationsPage = lazyPage(() => import('./features/integrations/IntegrationsPage'), 'IntegrationsPage');
+const ReportPage = lazyPage(() => import('./features/reports/ReportPage'), 'ReportPage');
+const ReportsPage = lazyPage(() => import('./features/reports/ReportsPage'), 'ReportsPage');
+const AssistantPage = lazyPage(() => import('./features/assistant/AssistantPage'), 'AssistantPage');
+const FinancePage = lazyPage(() => import('./features/finance/FinancePage'), 'FinancePage');
+const AutomationsPage = lazyPage(() => import('./features/ops/AutomationsPage'), 'AutomationsPage');
+const CustomersPage = lazyPage(() => import('./features/ops/OpsPages'), 'CustomersPage');
+const EmailPage = lazyPage(() => import('./features/ops/OpsPages'), 'EmailPage');
+const InventoryPage = lazyPage(() => import('./features/ops/OpsPages'), 'InventoryPage');
+const SettingsPage = lazyPage(() => import('./features/settings/SettingsPage'), 'SettingsPage');
+const HelpPage = lazyPage(() => import('./features/help/HelpPage'), 'HelpPage');
+const PlatformPage = lazyPage(() => import('./features/help/HelpPage'), 'PlatformPage');
+const RealityPage = lazyPage(() => import('./features/reality/RealityPage'), 'RealityPage');
+const SimulationPage = lazyPage(() => import('./features/reality/SimulationPages'), 'SimulationPage');
+const SimulationsPage = lazyPage(() => import('./features/reality/SimulationPages'), 'SimulationsPage');
+const PlanPage = lazyPage(() => import('./features/reality/PlanPages'), 'PlanPage');
+const PlansPage = lazyPage(() => import('./features/reality/PlanPages'), 'PlansPage');
+const WorkbookRoute = lazyPage(() => import('./features/spreadsheet/WorkbookPage'), 'WorkbookRoute');
+const WorkbooksPage = lazyPage(() => import('./features/spreadsheet/WorkbooksPage'), 'WorkbooksPage');
 
 export function AppRoutes() {
   return (

@@ -22,6 +22,11 @@ export const en: Dictionary = {
     source: 'Source',
     skipToContent: 'Skip to content',
     period: 'Period',
+    pageError: 'This section could not be shown',
+    pageErrorBody: 'Something unexpected went wrong. Your data was not changed. Try again or reload the page.',
+    newVersion: 'A new version of REQUIEM is available',
+    newVersionBody: 'An update was published while you had the page open. Reload to continue; your data is saved.',
+    reload: 'Reload the page',
   },
   nav: {
     label: 'Main navigation',
@@ -2454,6 +2459,7 @@ export const en: Dictionary = {
   landing: {
     navLabel: 'Account',
     eyebrow: 'AI business intelligence',
+    eyebrowNoAi: 'Business intelligence',
     lead: 'Upload your sales, inventory or customers and REQUIEM CONTROL tells you what is happening, what needs attention and what to do next. Agents propose; you approve.',
     ctaStart: 'Create a free account',
     ctaPricing: 'See pricing',
@@ -2461,6 +2467,9 @@ export const en: Dictionary = {
     featuresTitle: 'Everything your business needs to see',
     features: {
       data: { title: 'Data analyst', body: 'Import Excel, CSV or Google Sheets; detect columns, validate errors and get metrics in seconds.' },
+      dataFiles: { title: 'Data analyst', body: 'Import Excel or CSV; detect columns, validate errors and get metrics in seconds.' },
+      sheets: { title: 'Spreadsheets', body: 'An Excel-compatible spreadsheet editor in your browser: formulas, tables, filters, charts and PivotTables; open and download XLSX.' },
+      reality: { title: 'Simulations and plans', body: 'Try a decision before you make it with your own data and visible assumptions, and turn it into a plan your team approves.' },
       finance: { title: 'Financial intelligence', body: 'Revenue, expenses, margin and monthly trends, with alerts when something changes.' },
       inventory: { title: 'Inventory', body: 'Products running out, overstock and a suggested purchase list ready to approve.' },
       customers: { title: 'Customers', body: 'Segment by recency, frequency and value; find who is at risk and who to follow up with.' },
@@ -2474,10 +2483,12 @@ export const en: Dictionary = {
       { title: 'Approve the actions', body: 'Review every proposal and decide. Everything is logged.' },
     ],
     trustTitle: 'Your information, protected',
+    stepFiles: 'Upload an Excel or CSV file in minutes.',
+    soon: 'Coming soon',
     trust: [
       'Each organization is isolated: nobody else can see your data.',
       'No action with real effects runs without a person’s approval.',
-      'Passwords and access to external services stored encrypted.',
+      'Passwords stored with a secure hash (never as text) and access to external services encrypted.',
       'Export or delete your data whenever you want.',
     ],
     pricingTitle: 'Simple pricing',

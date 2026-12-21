@@ -23,6 +23,11 @@ export const es = {
     source: 'Fuente',
     skipToContent: 'Saltar al contenido',
     period: 'Periodo',
+    pageError: 'Esta sección no se pudo mostrar',
+    pageErrorBody: 'Ocurrió un error inesperado. Tus datos no se modificaron. Vuelve a intentarlo o recarga la página.',
+    newVersion: 'Hay una versión nueva de REQUIEM',
+    newVersionBody: 'Se publicó una actualización mientras tenías la página abierta. Recarga para seguir; tus datos están guardados.',
+    reload: 'Recargar la página',
   },
   nav: {
     label: 'Navegación principal',
@@ -2467,6 +2472,7 @@ export const es = {
   landing: {
     navLabel: 'Cuenta',
     eyebrow: 'Inteligencia de negocio con IA',
+    eyebrowNoAi: 'Inteligencia de negocio',
     lead: 'Sube tus ventas, inventario o clientes y REQUIEM CONTROL te dice qué está pasando, qué necesita atención y qué hacer después. Los agentes proponen; tú apruebas.',
     ctaStart: 'Crear cuenta gratis',
     ctaPricing: 'Ver precios',
@@ -2474,6 +2480,9 @@ export const es = {
     featuresTitle: 'Todo lo que tu negocio necesita ver',
     features: {
       data: { title: 'Analista de datos', body: 'Importa Excel, CSV o Google Sheets; detecta columnas, valida errores y obtén métricas en segundos.' },
+      dataFiles: { title: 'Analista de datos', body: 'Importa Excel o CSV; detecta columnas, valida errores y obtén métricas en segundos.' },
+      sheets: { title: 'Hojas de cálculo', body: 'Un editor de hojas compatible con Excel en el navegador: fórmulas, tablas, filtros, gráficos y tablas dinámicas; abre y descarga XLSX.' },
+      reality: { title: 'Simulaciones y planes', body: 'Prueba una decisión antes de tomarla con tus propios datos y supuestos visibles, y conviértela en un plan que tu equipo aprueba.' },
       finance: { title: 'Inteligencia financiera', body: 'Ingresos, gastos, margen y tendencias por mes, con alertas cuando algo cambia.' },
       inventory: { title: 'Inventario', body: 'Productos por agotarse, sobrestock y una lista de compra sugerida lista para aprobar.' },
       customers: { title: 'Clientes', body: 'Segmenta por recencia, frecuencia y monto; identifica quién está en riesgo y a quién dar seguimiento.' },
@@ -2487,10 +2496,12 @@ export const es = {
       { title: 'Aprueba las acciones', body: 'Revisa cada propuesta y decide. Todo queda registrado.' },
     ],
     trustTitle: 'Tu información, protegida',
+    stepFiles: 'Sube un archivo de Excel o CSV en minutos.',
+    soon: 'Próximamente',
     trust: [
       'Cada organización está aislada: nadie más puede ver tus datos.',
       'Ninguna acción con efectos se ejecuta sin la aprobación de una persona.',
-      'Contraseñas y accesos a servicios externos guardados cifrados.',
+      'Contraseñas guardadas con un hash seguro (nunca en texto) y accesos a servicios externos cifrados.',
       'Exporta o elimina tus datos cuando quieras.',
     ],
     pricingTitle: 'Precios simples',

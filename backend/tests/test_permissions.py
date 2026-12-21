@@ -123,6 +123,22 @@ def test_legal_info_is_public_and_reports_missing_fields(client, make_client, mo
     assert client.get("/api/system/status").json()["legal"]["missing"] == []
 
 
+def test_public_capabilities_say_only_whether_services_work(make_client, monkeypatch):
+    from pydantic import SecretStr
+
+    from app.config import get_settings
+
+    anon = make_client()
+    caps = anon.get("/api/public/capabilities").json()
+    # Sin claves de Google ni de IA: la página pública no debe prometer esas funciones, ni decir qué falta.
+    assert caps == {"google": False, "ai": False}
+    s = get_settings()
+    monkeypatch.setattr(s, "google_oauth_client_id", "id.apps.googleusercontent.com")
+    monkeypatch.setattr(s, "google_oauth_client_secret", SecretStr("secreto-de-prueba"))
+    monkeypatch.setattr("app.integrations.crypto.available", lambda: True)
+    assert anon.get("/api/public/capabilities").json() == {"google": True, "ai": False}
+
+
 def test_plans_include_an_approximate_usd_price(make_client, monkeypatch):
     from app.config import get_settings
 
