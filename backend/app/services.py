@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -70,13 +71,23 @@ def create_organization(
     db: Session, owner: User, name: str, *, country: str = "MX", currency: str = "MXN", ip: str | None = None
 ) -> Organization:
     """Crea la organización, la membresía de propietario y la suscripción al plan gratuito (atómico)."""
-    org = Organization(
-        id=uuid.uuid4(), name=name, slug=slugify(name), country=country, currency=currency, created_by=owner.id
-    )
+    org_id = uuid.uuid4()
     # La política RLS de INSERT exige que la organización sea la del contexto actual.
-    set_tenant_context(db, user_id=owner.id, org_id=org.id)
-    db.add(org)
-    db.flush()
+    set_tenant_context(db, user_id=owner.id, org_id=org_id)
+    # El sufijo del identificador es aleatorio y RLS no deja ver las demás organizaciones: si por azar coincide con
+    # otra del mismo nombre, se intenta con otro sufijo (antes era un error 500 al registrarse).
+    for attempt in range(5):
+        org = Organization(
+            id=org_id, name=name, slug=slugify(name), country=country, currency=currency, created_by=owner.id
+        )
+        try:
+            with db.begin_nested():
+                db.add(org)
+                db.flush()
+            break
+        except IntegrityError:
+            if attempt == 4:
+                raise
     db.add(OrganizationMember(organization_id=org.id, user_id=owner.id, role_id=system_role(db, "owner").id))
     free = db.execute(select(Plan).where(Plan.code == "free")).scalar_one()
     db.add(Subscription(organization_id=org.id, plan_id=free.id, status="active"))

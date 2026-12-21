@@ -30,6 +30,20 @@ def test_register_creates_user_org_owner_and_free_plan(client, owner_engine):
     assert plan == "free"
 
 
+def test_register_retries_when_the_random_org_id_collides(make_client, monkeypatch, owner_engine):
+    from app import services
+
+    slugs = iter(["ferreteria-000000", "ferreteria-000000", "ferreteria-000000", "ferreteria-111111"])
+    monkeypatch.setattr(services, "slugify", lambda name: next(slugs))
+    assert make_client().register("a@example.com", org="Ferretería").status_code == 201
+    # El segundo negocio con el mismo nombre choca dos veces con el mismo sufijo; se reintenta en vez de fallar.
+    r = make_client().register("b@example.com", org="Ferretería")
+    assert r.status_code == 201, r.text
+    assert r.json()["active_organization"]["slug"] == "ferreteria-111111"
+    with owner_engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM organizations")).scalar_one() == 2
+
+
 def test_register_validation(client, make_client):
     assert client.register("x@example.com", password="short").json()["error"]["code"] == "auth.password_too_short"
     assert client.register("x@example.com", password="x@example.com").status_code == 422
