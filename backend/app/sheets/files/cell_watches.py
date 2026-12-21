@@ -13,6 +13,7 @@ from openpyxl.worksheet import _writer as sheet_writer
 from openpyxl.worksheet.cell_watch import CellWatch, CellWatches
 
 from app.sheets import watches as wt
+from app.sheets.files import safe_xml
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import _sheet_parts
 from app.sheets.refs import MAX_COLS, MAX_ROWS, col_index, col_letters
@@ -42,7 +43,7 @@ def read_xlsx(content: bytes, sheets: list[SheetData], report: Report) -> None:
                     continue
                 found: list[tuple[int, int]] = []
                 with zf.open(part) as stream:
-                    for _event, el in ElementTree.iterparse(stream, events=("end",)):  # noqa: S314
+                    for _event, el in safe_xml.iterparse(stream, events=("end",)):
                         if el.tag == f"{{{_MAIN}}}row":
                             el.clear()  # las celdas no hacen falta aquí
                         elif el.tag == f"{{{_MAIN}}}cellWatch" and (cell := _cell(el.get("r") or "")) is not None:

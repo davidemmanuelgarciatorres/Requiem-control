@@ -16,6 +16,7 @@ from app.errors import ApiError
 from app.sheets import links, values
 from app.sheets.calc import xl
 from app.sheets.calc.lexer import is_formula, tokenize
+from app.sheets.files import safe_xml
 from app.sheets.files.formulas import excel_sheet_names, from_excel, to_excel
 from app.sheets.files.model import BookData, NameData, Report, SheetData, ranges
 from app.sheets.files.xlsx_read import MAX_ROW_HEIGHTS, input_for
@@ -406,7 +407,7 @@ def is_spreadsheet_xml(content: bytes) -> bool:
 def read_xml(content: bytes) -> BookData:
     report = Report("xml")
     try:
-        root = ElementTree.fromstring(content)  # noqa: S314 - expat ≥ 2.4 (entidades limitadas), sin DTD externas
+        root = safe_xml.fromstring(content)
     except ElementTree.ParseError as e:
         raise ApiError(422, "import.corrupt", "No se pudo leer la hoja de cálculo XML.") from e
     if root.tag != q("ss:Workbook"):

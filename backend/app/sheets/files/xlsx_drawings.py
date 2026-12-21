@@ -30,7 +30,7 @@ from openpyxl.xml.functions import Element as _Element
 from openpyxl.xml.functions import SubElement as _SubElement
 
 from app.sheets import drawings as dw
-from app.sheets.files import xlsx_chart_read, xlsx_charts, xlsx_slicers
+from app.sheets.files import safe_xml, xlsx_chart_read, xlsx_charts, xlsx_slicers
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import _sheet_parts
 from app.sheets.refs import MAX_COLS, MAX_ROWS
@@ -472,7 +472,7 @@ def _rels(zf: zipfile.ZipFile, part: str, names: set[str]) -> dict[str, str]:
     if path not in names:
         return {}
     out = {}
-    for r in ElementTree.fromstring(zf.read(path)).iter(f"{_PKG}Relationship"):  # noqa: S314
+    for r in safe_xml.fromstring(zf.read(path)).iter(f"{_PKG}Relationship"):
         if r.get("TargetMode") == "External":
             out[r.get("Id") or ""] = "external:"
             continue
@@ -488,7 +488,7 @@ def _rels(zf: zipfile.ZipFile, part: str, names: set[str]) -> dict[str, str]:
 def _drawing_of(zf: zipfile.ZipFile, part: str, names: set[str]) -> str | None:
     rid = None
     with zf.open(part) as stream:
-        for _event, el in ElementTree.iterparse(stream, events=("end",)):  # noqa: S314
+        for _event, el in safe_xml.iterparse(stream, events=("end",)):
             if el.tag == f"{_MAIN}row":
                 el.clear()
             elif el.tag == f"{_MAIN}drawing":
@@ -507,7 +507,7 @@ def _theme(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
 
 
 def _read_drawing(ctx: _Ctx) -> None:
-    root = ElementTree.fromstring(ctx.zf.read(ctx.part))  # noqa: S314 - expat ≥ 2.4 limita la expansión de entidades
+    root = safe_xml.fromstring(ctx.zf.read(ctx.part))
     for anchor in _content(root, anchors=True):
         tag = anchor.tag.removeprefix(_X)
         box = _anchor_box(ctx, anchor, tag)
@@ -640,7 +640,7 @@ def _read_chart(
         ctx.report.warn("objects", ctx.sheet, item="chart")
         return
     try:
-        root = ElementTree.fromstring(ctx.zf.read(target))  # noqa: S314 - expat ≥ 2.4 limita la expansión de entidades
+        root = safe_xml.fromstring(ctx.zf.read(target))
     except (KeyError, ElementTree.ParseError):
         ctx.report.warn("objects", ctx.sheet, item="chart")
         return

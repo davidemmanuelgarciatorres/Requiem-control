@@ -39,6 +39,7 @@ from app.sheets.files import (
     autofilter,
     cell_watches,
     condformats,
+    safe_xml,
     validations,
     xlsx_cell_styles,
     xlsx_drawings,
@@ -610,7 +611,7 @@ def _theme_colors(xml: bytes | str | None) -> list[str]:
     if not xml:
         return list(_DEFAULT_THEME)
     try:
-        root = ElementTree.fromstring(xml)  # noqa: S314 - expat ≥ 2.4 limita la expansión de entidades
+        root = safe_xml.fromstring(xml)
     except ElementTree.ParseError:
         return list(_DEFAULT_THEME)
     scheme = root.find(f".//{_A}clrScheme")

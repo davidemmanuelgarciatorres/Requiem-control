@@ -45,6 +45,7 @@ from app.sheets.calc import xl
 from app.sheets.calc.lexer import Ref, quote_sheet, ref_text
 from app.sheets.calc.xl import BLANK, Value, XlError
 from app.sheets.charts import ChartRefError, parse_ref
+from app.sheets.files import safe_xml
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import _sheet_parts
 from app.sheets.refs import col_letters
@@ -738,7 +739,7 @@ def write_xlsx(
 
 
 def _xml(zf: zipfile.ZipFile, part: str) -> ElementTree.Element:
-    return ElementTree.fromstring(zf.read(part))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+    return safe_xml.fromstring(zf.read(part))
 
 
 def _rels(zf: zipfile.ZipFile, part: str, names: set[str]) -> list[tuple[str, str]]:

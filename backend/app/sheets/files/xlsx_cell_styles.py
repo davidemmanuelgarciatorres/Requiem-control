@@ -20,7 +20,7 @@ from xml.etree import ElementTree
 from openpyxl.styles.numbers import BUILTIN_FORMATS
 
 from app.sheets import cell_styles
-from app.sheets.files import odf_cell_styles
+from app.sheets.files import odf_cell_styles, safe_xml
 
 _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -40,7 +40,7 @@ class StyleNames:
 
 def _target(zf: zipfile.ZipFile, rels: str, kind: str, default: str) -> str:
     try:
-        root = ElementTree.fromstring(zf.read(rels))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+        root = safe_xml.fromstring(zf.read(rels))
     except (KeyError, ElementTree.ParseError):
         return default
     for r in root.iter(f"{{{_PKG}}}Relationship"):
@@ -58,7 +58,7 @@ def read_names(content: bytes) -> StyleNames:
         with zipfile.ZipFile(io.BytesIO(content)) as zf:
             book = _target(zf, "_rels/.rels", "/officeDocument", "xl/workbook.xml")
             rels = posixpath.join(posixpath.dirname(book), "_rels", posixpath.basename(book) + ".rels")
-            styles = ElementTree.fromstring(zf.read(_target(zf, rels, "/styles", "xl/styles.xml")))  # noqa: S314
+            styles = safe_xml.fromstring(zf.read(_target(zf, rels, "/styles", "xl/styles.xml")))
     except (KeyError, ElementTree.ParseError, zipfile.BadZipFile):
         return out
     codes = {int(i): c for i, c in BUILTIN_FORMATS.items()}

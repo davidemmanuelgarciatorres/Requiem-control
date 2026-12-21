@@ -311,6 +311,47 @@ def test_import_xml2003_from_another_system(client):
     assert bad["error"]["code"] == "import.unsupported_format"
 
 
+def _entity_bomb(root_open: str, root_close: str) -> bytes:
+    entities = '<!ENTITY a "aaaaaaaaaa">' + "".join(
+        f'<!ENTITY {n} "{("&" + p + ";") * 10}">' for p, n in zip("abcde", "bcdef", strict=True)
+    )
+    return f"<?xml version='1.0'?><!DOCTYPE x [{entities}]>{root_open}&f;{root_close}".encode()
+
+
+def _zip_with(base: bytes, part: str, xml: bytes) -> bytes:
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(base)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            dst.writestr(item, xml if item.filename == part else src.read(item.filename))
+    return out.getvalue()
+
+
+def test_uploaded_xml_with_entity_declarations_is_refused(client):
+    """Ningún archivo de Excel o LibreOffice declara entidades: se rechazan (expansión exponencial, XXE) como
+    archivo dañado, nunca con un error 500 ni expandiendo el texto."""
+    from openpyxl import Workbook
+
+    client.register("ana@example.com")
+    ss = 'xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"'
+    bomb = _entity_bomb(
+        f"<Workbook {ss}><Worksheet ss:Name='H'><Table><Row><Cell><Data ss:Type='String'>",
+        "</Data></Cell></Row></Table></Worksheet></Workbook>",
+    )
+    assert upload(client, "bomba.xml", bomb, status=422)["error"]["code"] == "import.corrupt"
+    wb = Workbook()
+    wb.active["A1"] = "hola"
+    raw = io.BytesIO()
+    wb.save(raw)
+    sheet = _entity_bomb(
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>',
+        "</t></is></c></row></sheetData></worksheet>",
+    )
+    bad = upload(client, "bomba.xlsx", _zip_with(raw.getvalue(), "xl/worksheets/sheet1.xml", sheet), status=422)
+    assert bad["error"]["code"].startswith("import."), bad
+
+
 WEB_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Estado de cuenta</title>
 <style>td { color: red }</style><script>document.write('<table><tr><td>malo</td></tr></table>')</script></head>
 <body><h1>Banco</h1>

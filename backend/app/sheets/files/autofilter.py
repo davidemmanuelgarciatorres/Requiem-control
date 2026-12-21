@@ -48,6 +48,7 @@ from app.models import WorkbookSheet
 from app.sheets import filtering, values
 from app.sheets import tables as tbl
 from app.sheets.calc import numfmt, xl
+from app.sheets.files import safe_xml
 from app.sheets.files.model import Report, SheetData, ranges
 from app.sheets.refs import MAX_COLS, MAX_ROWS
 
@@ -465,7 +466,7 @@ def read_advanced_xlsx(content: bytes, sheets: list[SheetData], report: Report) 
     (de esa hoja) tiene un filtro avanzado en el lugar. Sus filas ocultas se reparten al guardar (`place`)."""
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as zf:
-            root = ElementTree.fromstring(zf.read("_rels/.rels"))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+            root = safe_xml.fromstring(zf.read("_rels/.rels"))
             part = next(
                 (
                     r.get("Target") or ""
@@ -474,7 +475,7 @@ def read_advanced_xlsx(content: bytes, sheets: list[SheetData], report: Report) 
                 ),
                 "xl/workbook.xml",
             ).lstrip("/")
-            book = ElementTree.fromstring(zf.read(posixpath.normpath(part)))  # noqa: S314
+            book = safe_xml.fromstring(zf.read(posixpath.normpath(part)))
     except (KeyError, ElementTree.ParseError, zipfile.BadZipFile):
         return
     titles = [s.get("name") or "" for s in book.iter(f"{{{_MAIN}}}sheet")]

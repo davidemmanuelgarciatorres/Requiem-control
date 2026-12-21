@@ -39,6 +39,7 @@ from pydantic import ValidationError
 from app.errors import ApiError
 from app.sheets import condformat, ranged, values
 from app.sheets.calc.lexer import is_formula, tokenize
+from app.sheets.files import safe_xml
 from app.sheets.files.formulas import convert_decimal, from_excel, to_excel
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import Unsupported, _a1, _flag, _sheet_parts, formula, number, parse_sqref
@@ -343,7 +344,7 @@ class _XlsxRules:
         self.seen = 0
 
     def read(self, stream: Any) -> list[Neutral]:
-        for _event, el in ElementTree.iterparse(stream, events=("end",)):  # noqa: S314 - expat ≥ 2.4
+        for _event, el in safe_xml.iterparse(stream, events=("end",)):
             tag = el.tag
             if tag == f"{{{_MAIN}}}row":
                 el.clear()  # las celdas no hacen falta aquí
@@ -597,7 +598,7 @@ def _font_flags(dxf: ElementTree.Element | None) -> dict[str, bool]:
 def _dxf_flags(zf: zipfile.ZipFile) -> list[dict[str, bool]]:
     """`_font_flags` de cada formato diferencial de styles.xml (vacío si no se puede leer)."""
     try:
-        root = ElementTree.fromstring(zf.read(_styles_part(zf)))  # noqa: S314 - expat ≥ 2.4
+        root = safe_xml.fromstring(zf.read(_styles_part(zf)))
     except (KeyError, ElementTree.ParseError):
         return []
     dxfs = root.find(f"{{{_MAIN}}}dxfs")
@@ -606,7 +607,7 @@ def _dxf_flags(zf: zipfile.ZipFile) -> list[dict[str, bool]]:
 
 def _styles_part(zf: zipfile.ZipFile) -> str:
     """Dónde está styles.xml (casi siempre xl/styles.xml; se busca en las relaciones del libro)."""
-    rels = ElementTree.fromstring(zf.read("_rels/.rels"))  # noqa: S314
+    rels = safe_xml.fromstring(zf.read("_rels/.rels"))
     book = next(
         (
             r.get("Target") or ""
@@ -616,7 +617,7 @@ def _styles_part(zf: zipfile.ZipFile) -> str:
         "xl/workbook.xml",
     ).lstrip("/")
     folder = posixpath.dirname(book)
-    book_rels = ElementTree.fromstring(zf.read(posixpath.join(folder, "_rels", posixpath.basename(book) + ".rels")))  # noqa: S314
+    book_rels = safe_xml.fromstring(zf.read(posixpath.join(folder, "_rels", posixpath.basename(book) + ".rels")))
     for r in book_rels.iter(f"{{{_PKG}}}Relationship"):
         if (r.get("Type") or "").endswith("/styles"):
             target = r.get("Target") or ""

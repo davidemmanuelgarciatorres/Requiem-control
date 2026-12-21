@@ -25,7 +25,15 @@ from app.sheets.calc import xl
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.functions import lookup
 from app.sheets.calc.parser import calls_in
-from app.sheets.files import odf_cell_styles, odf_condformats, odf_drawings, odf_filter, odf_links, odf_validations
+from app.sheets.files import (
+    odf_cell_styles,
+    odf_condformats,
+    odf_drawings,
+    odf_filter,
+    odf_links,
+    odf_validations,
+    safe_xml,
+)
 from app.sheets.files.condformats import Neutral
 from app.sheets.files.model import BookData, Key, NameData, Report, SheetData
 from app.sheets.files.odf_formulas import from_odf
@@ -141,7 +149,7 @@ def read_ods(content: bytes, *, max_uncompressed: int) -> BookData:
             images: dict[str, bytes] = {}
             reader.pending = odf_drawings.Pending(zf, report, images)
             if styles_xml:
-                reader.load_styles(ElementTree.fromstring(styles_xml))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+                reader.load_styles(safe_xml.fromstring(styles_xml))
             reader.frozen = _frozen_panes(settings_xml)
             with zf.open("content.xml") as stream:
                 reader.read_content(stream)
@@ -162,7 +170,7 @@ def _frozen_panes(xml: bytes | None) -> dict[str, tuple[int, int]]:
     if not xml:
         return {}
     try:
-        root = ElementTree.fromstring(xml)  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+        root = safe_xml.fromstring(xml)
     except ElementTree.ParseError:
         return {}
     out: dict[str, tuple[int, int]] = {}
@@ -434,7 +442,7 @@ class _Reader:
         cols: list[tuple[int, int, str | None]] = []  # (desde, hasta, estilo de celda predeterminado)
         col_starts: list[int] = []
         state: dict[str, Any] = {}
-        for event, el in ElementTree.iterparse(stream, events=("start", "end")):  # noqa: S314 - expat ≥ 2.4
+        for event, el in safe_xml.iterparse(stream, events=("start", "end")):
             tag = el.tag
             if event == "start":
                 if tag == q("table:table"):

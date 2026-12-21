@@ -34,6 +34,7 @@ from app.sheets import drawings as dw
 from app.sheets import pivot_engine as pve
 from app.sheets import pivots as pv
 from app.sheets import slicers as slc
+from app.sheets.files import safe_xml
 from app.sheets.files.model import Report, SheetData
 from app.sheets.files.validations import _sheet_parts
 from app.sheets.files.xlsx_pivots import Entry, Written, _cache_fields, _rels, _tag, _xml, _xml_bytes
@@ -203,7 +204,7 @@ def inject(content: bytes, p: Plan) -> bytes:
     with zipfile.ZipFile(io.BytesIO(content)) as zf:
         infos = zf.infolist()
         files = {i.filename: zf.read(i.filename) for i in infos}
-    book = ElementTree.fromstring(files["xl/workbook.xml"])  # noqa: S314 - el que acaba de escribir openpyxl
+    book = safe_xml.fromstring(files["xl/workbook.xml"])
     book_rels = "xl/_rels/workbook.xml.rels"
     targets = {rid: target for rid, _kind, target in _rel_list(files.get(book_rels))}
     tab_ids: dict[str, str] = {}
@@ -215,7 +216,7 @@ def inject(content: bytes, p: Plan) -> bytes:
     table_ids: dict[str, str] = {}
     for path, data in files.items():
         if path.startswith("xl/tables/") and path.endswith(".xml"):
-            t = ElementTree.fromstring(data)  # noqa: S314
+            t = safe_xml.fromstring(data)
             table_ids[(t.get("displayName") or t.get("name") or "").casefold()] = t.get("id") or ""
 
     new: dict[str, bytes] = {}
@@ -338,7 +339,7 @@ def _rel_list(data: bytes | None) -> list[tuple[str, str, str]]:
     """(Id, Type, Target) de un archivo de relaciones."""
     if not data:
         return []
-    root = ElementTree.fromstring(data)  # noqa: S314
+    root = safe_xml.fromstring(data)
     return [(r.get("Id") or "", r.get("Type") or "", r.get("Target") or "") for r in root]
 
 

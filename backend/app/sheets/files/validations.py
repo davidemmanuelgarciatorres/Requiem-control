@@ -29,6 +29,7 @@ from app.errors import ApiError
 from app.sheets import ranged, validation, values
 from app.sheets.calc.engine import parse_formula
 from app.sheets.calc.lexer import is_formula
+from app.sheets.files import safe_xml
 from app.sheets.files.formulas import convert_decimal, from_excel, to_excel
 from app.sheets.files.model import Report, SheetData
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect, col_index
@@ -269,7 +270,7 @@ def _xlsx_rule(el: ElementTree.Element, f1: str | None, f2: str | None, sqref: s
 
 def _sheet_parts(zf: zipfile.ZipFile) -> dict[str, str]:
     """Nombre de cada hoja → su parte XML dentro del paquete."""
-    root = ElementTree.fromstring(zf.read("_rels/.rels"))  # noqa: S314 - expat ≥ 2.4 (entidades limitadas)
+    root = safe_xml.fromstring(zf.read("_rels/.rels"))
     book = next(
         (
             r.get("Target") or ""
@@ -279,12 +280,10 @@ def _sheet_parts(zf: zipfile.ZipFile) -> dict[str, str]:
         "xl/workbook.xml",
     ).lstrip("/")
     folder = posixpath.dirname(book)
-    rels = ElementTree.fromstring(  # noqa: S314
-        zf.read(posixpath.join(folder, "_rels", posixpath.basename(book) + ".rels"))
-    )
+    rels = safe_xml.fromstring(zf.read(posixpath.join(folder, "_rels", posixpath.basename(book) + ".rels")))
     targets = {r.get("Id"): r.get("Target") or "" for r in rels.iter(f"{{{_PKG}}}Relationship")}
     out: dict[str, str] = {}
-    for s in ElementTree.fromstring(zf.read(book)).iter(f"{{{_MAIN}}}sheet"):  # noqa: S314
+    for s in safe_xml.fromstring(zf.read(book)).iter(f"{{{_MAIN}}}sheet"):
         target = targets.get(s.get(f"{{{_REL}}}id"))
         if target:
             path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
@@ -294,7 +293,7 @@ def _sheet_parts(zf: zipfile.ZipFile) -> dict[str, str]:
 
 def _read_part(stream: Any, name: str, date1904: bool, report: Report) -> list[Neutral]:
     out: list[Neutral] = []
-    for _event, el in ElementTree.iterparse(stream, events=("end",)):  # noqa: S314
+    for _event, el in safe_xml.iterparse(stream, events=("end",)):
         tag = el.tag
         if tag == f"{{{_MAIN}}}row":
             el.clear()  # las celdas no hacen falta aquí
