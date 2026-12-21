@@ -15,7 +15,7 @@ from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError, not_found
-from app.sheets import filtering, search, service, sorting
+from app.sheets import filtering, search, service, sorting, special
 from app.sheets import images as imgs
 from app.sheets import tables as tbl
 from app.sheets.calc.functions.catalog import catalog
@@ -276,6 +276,24 @@ def find(
     wb = service.get(db, ctx.require_org().id, workbook_id)
     settings = {**service.DEFAULT_SETTINGS, **(wb.settings or {})}
     return search.find(db, wb, service.live_sheets(db, wb.id), body, settings)
+
+
+@router.post("/{workbook_id}/sheets/{sheet_id}/special")
+def go_to_special(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    body: special.SpecialIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Ir a especial (Inicio → Buscar y seleccionar): las celdas que cumplen lo elegido, como áreas. Es una lectura;
+    va por POST porque lleva la selección (que puede tener muchas áreas)."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    sheet = next((s for s in service.live_sheets(db, wb.id) if s.id == sheet_id), None)
+    if sheet is None:
+        raise ApiError(404, "sheet.not_found", "La hoja no existe.")
+    settings = {**service.DEFAULT_SETTINGS, **(wb.settings or {})}
+    return special.find(db, wb, sheet, body, settings)
 
 
 @router.get("/{workbook_id}/history")

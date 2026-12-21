@@ -31,6 +31,7 @@ from app.sheets import (
     ranged,
     search,
     sorting,
+    special,
     table_looks,
     validation,
     values,
@@ -179,10 +180,32 @@ class RestoreCells(_SheetOp):
 
 
 class Clear(_SheetOp):
+    """Borrar. `range` es un rango; `ranges`, varias áreas a la vez (una selección múltiple, p. ej. de «Ir a
+    especial»), con un solo deshacer."""
+
     type: Literal["clear"]
-    range: list[int]
+    range: list[int] | None = None
+    ranges: list[list[int]] | None = Field(default=None, min_length=1, max_length=special.MAX_AREAS)
     what: Literal["all", "contents", "formats"] = "all"
     visible: bool = False  # solo lo que se ve: como Excel, las filas que oculta el filtro no se borran
+
+    @model_validator(mode="after")
+    def _one(self) -> "Clear":
+        if (self.range is None) == (self.ranges is None):
+            raise ValueError("Indica «range» o «ranges».")
+        return self
+
+
+class EnterAll(_SheetOp):
+    """Ctrl+Enter: lo escrito va a todas las celdas elegidas (también con varias áreas), como Excel. Una fórmula queda
+    tal cual en la celda activa (`at`) y en las demás se mueve como al copiarla. Las filas que oculta un filtro y las
+    celdas tapadas por una combinación no cambian."""
+
+    type: Literal["enter_all"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=special.MAX_AREAS)
+    at: list[int] = Field(min_length=2, max_length=2)
+    input: str = Field(max_length=values.MAX_INPUT)
+    check: Literal["none", "all", "stop"] = "none"
 
 
 class StyleRanges(_SheetOp):
@@ -845,6 +868,7 @@ Op = Annotated[
     | SlicerSelect
     | RestoreCells
     | Clear
+    | EnterAll
     | StyleRanges
     | CellStyleApply
     | LinkSet
@@ -1310,6 +1334,32 @@ class Applier:
         self._write(sheet, states)
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
+    def _op_enter_all(self, op: EnterAll) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rects = special.union(self._rect(sheet, v) for v in op.ranges)
+        area = sum(x.area for x in rects)
+        if self.touched + area > MAX_BATCH_CELLS:
+            raise _limit("sheet.batch_too_large", "Demasiadas celdas en un solo cambio.", limit=MAX_BATCH_CELLS)
+        skip = filtering.filtered(sheet)
+        covered: set[tuple[int, int]] = set()  # las celdas tapadas por una combinación (solo cuenta la esquina)
+        for m in (Rect.from_list(v) for v in sheet.merges or []):
+            for x in (x for x in rects if x.intersects(m)):
+                part = Rect(max(x.r0, m.r0), max(x.c0, m.c0), min(x.r1, m.r1), min(x.c1, m.c1))
+                covered.update(rc for rc in part.cells() if rc != (m.r0, m.c0))
+        decimal = str(self.settings.get("decimal", "."))
+        formula = fx.is_formula(op.input)
+        raw = fx.normalize(op.input, decimal) if formula else op.input
+        ar, ac = op.at
+        cells = [
+            CellPatch(r=r, c=c, input=rw.rewrite(raw, decimal, rw.shift(r - ar, c - ac)) if formula else raw)
+            for x in rects
+            for r, c in x.cells()
+            if r not in skip and (r, c) not in covered
+        ]
+        if not cells:
+            return []
+        return self._op_set_cells(SetCells(type="set_cells", sheet=op.sheet, cells=cells, check=op.check))
+
     def _typed(
         self, raw: str | None, style: dict[str, Any] | None, at: tuple[WorkbookSheet, int, int] | None = None
     ) -> tuple[str | None, dict[str, Any] | None]:
@@ -1507,6 +1557,12 @@ class Applier:
         return [{"type": "restore_cells", "sheet": str(sheet.id), "cells": prev}]
 
     def _op_clear(self, op: Clear) -> list[dict[str, Any]]:
+        if op.ranges is not None:
+            inverse: list[dict[str, Any]] = []
+            for v in op.ranges:  # cada área deshace antes que la anterior, como si fueran operaciones seguidas
+                inverse[0:0] = self._op_clear(op.model_copy(update={"range": v, "ranges": None}))
+            return inverse
+        assert op.range is not None
         sheet = self.sheet(op.sheet)
         rect = self._rect(sheet, op.range)
         checks = self._clear_validations(sheet, Rect.from_list(op.range), op.visible) if op.what == "all" else []
