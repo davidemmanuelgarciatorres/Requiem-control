@@ -95,6 +95,7 @@ export const es = {
     greetingAfternoon: 'Buenas tardes',
     greetingEvening: 'Buenas noches',
     subtitleEmpty: 'Todavía no hay datos de tu negocio. Empieza aquí.',
+    subtitleImported: 'Ya importaste datos. Ahora analízalos: abre Inteligencia financiera o activa un agente.',
     subtitleLive: 'Este es el estado de tu negocio según tus datos.',
     subtitleDemo: 'Estás viendo una vista de demostración con datos ficticios.',
     showDemo: 'Ver vista de demostración',
@@ -712,7 +713,7 @@ export const es = {
   sheets: {
     nav: "Hojas de cálculo",
     title: "Hojas de cálculo",
-    lead: "Libros con hojas, celdas, formato, fórmulas y guardado automático. Gráficos e IA: próximamente.",
+    lead: "Libros con hojas, fórmulas, formato, tablas, filtros, gráficos y tablas dinámicas, con guardado automático. Abre y descarga XLSX. Asistente de IA en hojas: próximamente.",
     newBook: "Nuevo libro",
     untitled: "Libro sin título",
     empty: "Todavía no tienes libros",

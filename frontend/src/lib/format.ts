@@ -19,12 +19,14 @@ export function interpolate(template: string, vars: Record<string, string | numb
 }
 
 export function formatCurrency(value: number, lang: Language, currency = 'MXN', compact = false): string {
+  // Anything that rounds to zero at the shown precision prints as "$0", never "-$0".
+  const shown = Math.abs(value) < (compact ? 0.05 : 0.5) ? 0 : value;
   return new Intl.NumberFormat(localeFor(lang), {
     style: 'currency',
     currency,
     maximumFractionDigits: compact ? 1 : 0,
     notation: compact ? 'compact' : 'standard',
-  }).format(value);
+  }).format(shown);
 }
 
 export function formatNumber(value: number, lang: Language): string {

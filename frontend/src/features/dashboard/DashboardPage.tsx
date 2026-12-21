@@ -28,7 +28,7 @@ export function DashboardPage({ loader }: { loader?: DashboardLoader }) {
 
   return (
     <>
-      <DashboardHero demo={demo} onToggleDemo={toggleDemo} hasData={hasLive} />
+      <DashboardHero demo={demo} onToggleDemo={toggleDemo} hasData={hasLive} hasImports={(live.data?.datasets ?? 0) > 0} />
       <GettingStarted compact />
       <PlanCard />
 

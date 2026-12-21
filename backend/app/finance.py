@@ -116,7 +116,8 @@ def overview(
     income_rows = data[data["amount"] > 0]
     expense_rows = data[data["amount"] < 0]
     income = float(income_rows["amount"].sum())
-    expenses = float(-expense_rows["amount"].sum())
+    # abs() (not unary minus) so an empty sum is 0.0 rather than -0.0.
+    expenses = abs(float(expense_rows["amount"].sum()))
     net = income - expenses
     if expense_rows.empty:
         limitations.append({"code": "no_expenses", "params": {}})
@@ -156,7 +157,7 @@ def overview(
     period = data["date"].dt.to_period("M")
     for p, chunk in data.groupby(period):
         inc = float(chunk.loc[chunk["amount"] > 0, "amount"].sum())
-        exp = float(-chunk.loc[chunk["amount"] < 0, "amount"].sum())
+        exp = abs(float(chunk.loc[chunk["amount"] < 0, "amount"].sum()))
         cumulative += inc - exp
         monthly_rows.append(
             {

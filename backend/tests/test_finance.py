@@ -85,3 +85,17 @@ def test_integer_amounts_without_unusual_values(client):
     r = client.get("/api/finance/overview")
     assert r.status_code == 200, r.text
     assert r.json()["unusual"] == [] and {m["key"]: m["value"] for m in r.json()["metrics"]}["net"] == 700
+
+
+def test_income_only_file_reports_zero_expenses_not_negative_zero(client):
+    client.register("owner@example.com")
+    rows = ["01/10/2026;Ventas;1000", "05/11/2026;Ventas;1500"]
+    import_dataset(
+        client, content=("Fecha;Concepto;Monto\n" + "\n".join(rows)).encode(), roles={"Concepto": "category"}
+    )
+    r = client.get("/api/finance/overview")
+    assert r.status_code == 200, r.text
+    assert '"value":-0.0' not in r.text.replace(" ", "") and '"expenses":-0.0' not in r.text.replace(" ", "")
+    m = {x["key"]: x for x in r.json()["metrics"]}
+    assert m["expenses"]["value"] == 0 and m["expenses"]["rows"] == 0
+    assert "no_expenses" in {x["code"] for x in r.json()["limitations"]}

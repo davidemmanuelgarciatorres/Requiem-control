@@ -94,6 +94,7 @@ export const en: Dictionary = {
     greetingAfternoon: 'Good afternoon',
     greetingEvening: 'Good evening',
     subtitleEmpty: 'There is no business data yet. Start here.',
+    subtitleImported: 'Your data is imported. Now analyze it: open Financial intelligence or activate an agent.',
     subtitleLive: 'Here is how your business looks according to your data.',
     subtitleDemo: 'You are viewing a demo with fictitious data.',
     showDemo: 'Open demo view',
@@ -711,7 +712,7 @@ export const en: Dictionary = {
   sheets: {
     nav: "Spreadsheets",
     title: "Spreadsheets",
-    lead: "Workbooks with sheets, cells, formatting, formulas and autosave. Charts and AI: coming soon.",
+    lead: "Workbooks with sheets, formulas, formatting, tables, filters, charts and pivot tables, with autosave. Open and download XLSX. AI assistant in sheets: coming soon.",
     newBook: "New workbook",
     untitled: "Untitled workbook",
     empty: "You have no workbooks yet",

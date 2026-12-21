@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../app/auth';
-import { mockSignedIn } from '../../test/mockApi';
+import { json, mockSignedIn, OWNER_PERMS, session } from '../../test/mockApi';
 import { PreferencesProvider } from '../../app/preferences';
 import { renderApp } from '../../test/renderApp';
 import { DashboardPage } from './DashboardPage';
@@ -21,6 +21,19 @@ describe('dashboard', () => {
     expect(document.querySelectorAll('[data-demo-badge]')).toHaveLength(0);
     expect(screen.queryByRole('heading', { name: 'Estado del sistema' })).not.toBeInTheDocument(); // solo en Configuración
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Controla.Analiza.Decide.');
+  });
+
+  it('says the data is imported (not that there is none) once a dataset exists', async () => {
+    mockSignedIn({
+      'GET /api/dashboard/summary': json(200, {
+        generated_at: '2026-12-01T00:00:00Z', datasets: 1, storage_bytes: 10, active_agents: 0, pending_approvals: 0,
+        financial: null, recent_executions: [], recommendations: [], reports: [],
+      }),
+      'GET /api/datasets': json(200, []),
+    }, session({ permissions: [...OWNER_PERMS, 'data.read'] }));
+    renderApp('/');
+    expect(await screen.findByText(/Ya importaste datos/)).toBeInTheDocument();
+    expect(screen.queryByText(/Todavía no hay datos de tu negocio/)).not.toBeInTheDocument();
   });
 
   it('demo view shows a loading state, then data that is clearly labelled as demo', async () => {
