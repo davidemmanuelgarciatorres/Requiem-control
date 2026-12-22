@@ -1370,6 +1370,24 @@ deshace. Diferencias con Google: allá es un objeto propio que crece con los dat
 
 🔧 **Diseño de página → Fondo** (una imagen detrás de las celdas) sigue como «Próximamente».
 
+### 2.30 Comprobar accesibilidad (Fase 4)
+
+✅ **Revisar → Comprobar accesibilidad** (también en Herramientas; `backend/app/sheets/accessibility.py`,
+`GET /api/workbooks/{id}/accessibility`, `AccessibilityDialog.tsx`), como el comprobador de Excel. El servidor revisa
+todas las hojas visibles (no solo lo que se cargó en pantalla) y devuelve, los errores primero:
+
+| Clase | Qué busca |
+|---|---|
+| Error | Imágenes, formas, íconos y gráficos sin texto alternativo; imágenes en celda sin texto alternativo; tablas sin fila de encabezado |
+| Advertencia | Texto difícil de leer (color de fuente con contraste menor de 4.5 a 1 contra su relleno o contra blanco; 3 a 1 en texto grande, como WCAG 2 AA); celdas combinadas; vínculos que muestran la dirección en lugar de decir a dónde llevan |
+| Sugerencia | Hojas con nombre predeterminado («Hoja 1», «Sheet1») |
+
+El cuadro dice cuántos hay de cada clase, los agrupa con por qué importa y cómo arreglarlo, e «Ir» lleva a la celda, al
+rango o a la hoja (y elige el objeto si está en la hoja abierta). «Volver a comprobar» lo calcula otra vez. Solo
+informa: no cambia nada. Funciona también con permiso de solo lectura. Hasta 500 casos (si hay más, lo dice).
+Diferencias con Excel: es un cuadro (no un panel que se queda abierto ni la revisión mientras se trabaja); no revisa
+el orden de lectura de los objetos, las filas vacías en tablas ni los colores de las reglas de formato condicional.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -1616,7 +1634,7 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Revisar | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
 | Revisar | Diccionario | ⏳ Pendiente · Fase 6 (IA) | — |
 | Revisar | Sinónimos | ⏳ Pendiente · Fase 6 (IA) | — |
-| Revisar | Comprobar accesibilidad | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Revisar | Comprobar accesibilidad | ✅ Disponible (ver 2.30): errores, advertencias y sugerencias de todo el libro en el servidor, con por qué y cómo arreglarlo, e «Ir» a cada caso | `test_spreadsheet_accessibility.py`, `commands.test.ts`, e2e «check accessibility…» |
 | Revisar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Respuestas | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Menciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -1710,7 +1728,7 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Herramientas | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
 | Herramientas | Notificaciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Herramientas | Proteger hoja | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Herramientas | Comprobar accesibilidad | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Herramientas | Comprobar accesibilidad | ✅ Disponible (el mismo que Revisar, ver 2.30) | (los mismos) |
 | Herramientas | Configuración regional y de cálculo | ✅ Implementada | pytest (configuración regional, modo de cálculo manual y «Calcular ahora») + unitaria (comando) |
 | Extensiones | Complementos | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Extensiones | Ejecutar macro | ⏳ Pendiente · Fase 10 (Automatización) | — |
@@ -1888,6 +1906,8 @@ el rango de base de datos del ODS (sin la fila de totales); el HTML con los colo
 | pytest | `backend/tests/test_spreadsheet_special.py` (12) | **Ir a especial (servidor):** juntar celdas en áreas (tramos, rectángulos encimados, intersección); celdas en blanco, constantes y fórmulas por tipo (en el rango usado o en lo elegido, también con varias áreas); región actual, última celda y solo celdas visibles (sin filas ni columnas ocultas ni las que oculta el filtro); diferencias entre filas y columnas (fórmulas comparadas como al copiarlas, textos sin distinguir mayúsculas); precedentes y dependientes directos y de todos los niveles en la misma hoja; celdas con formato condicional o validación (todas o las de las reglas de la celda activa); demasiadas áreas se rechazan (no se entrega una parte); datos inválidos, hoja de otro libro y otra organización rechazados; borrar varias áreas con un solo deshacer; Ctrl+Enter en todas las celdas elegidas (fórmulas movidas, sin las celdas tapadas por combinaciones ni las filas filtradas, con el límite del lote); formato y estilo de celda en 45 áreas separadas con un solo deshacer (más de 2,000 áreas se rechazan) |
 | Vitest | `model/banding.test.ts` (2) | **Colores alternos:** reglas por paridad de fila con el color 1 en la primera fila de datos, encabezado y pie encima (en negrita, con texto legible); el separador del libro (`;` con coma decimal); reemplaza solo las reglas de colores alternos del rango; un rango sin filas de datos no se acepta |
 | Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Colores alternos:** con una celda propone la región A1:B5 con encabezado; pie y «Estilo 2» (axe en el cuadro); colores del encabezado, filas y pie; siguen al recargar; «Quitar colores alternos» y Ctrl+Z |
+| pytest | `backend/tests/test_spreadsheet_accessibility.py` (3) | **Comprobar accesibilidad:** un libro limpio solo sugiere cambiar el nombre de la hoja (y nada después de cambiarlo); imagen sin texto alternativo (la forma con texto no cuenta), imagen en celda sin él y tabla sin encabezado como errores, primero; contraste (gris claro sobre blanco sí, negro sobre amarillo no, texto grande con 3 a 1), celdas combinadas y vínculo con la dirección como advertencias; cuántos hay de cada clase; otra organización → 404 |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Comprobar accesibilidad:** celdas combinadas y nombre predeterminado (axe en el cuadro), «Ir» a las combinadas, separarlas y volver a comprobar, cambiar el nombre de la hoja y ya no hay nada |
 | pytest | `backend/tests/test_spreadsheet_checkbox.py` (2) | **Casillas e imagen en celda:** casillas como formato con FALSO en las vacías; marcar con VERDADERO y contarlas con CONTAR.SI; quitarla deja el valor; deshacer quita casillas y valores juntos; valores inválidos rechazados; imagen en celda con su texto alternativo (un identificador que no es imagen se rechaza); en XLSX, la casilla como VERDADERO |
 | Vitest | `SymbolDialog.test.tsx` (2) | **Símbolo:** búsqueda sin acentos, en inglés, por código (también uno que no está en la lista; uno inválido no) y por el símbolo; elegir, insertar (el cuadro sigue abierto), recordar los usados y doble clic en los resultados |
 | Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Símbolo, casillas e imagen en celda:** buscar «euro» y doble clic (axe en el cuadro), «$» con Insertar; casillas en B1:B3, clic y Espacio, CONTAR.SI, Espacio con las tres (todas marcadas y luego desmarcadas) y Ctrl+Z; imagen en D2 con su texto alternativo; todo sigue después de recargar |
@@ -2172,7 +2192,7 @@ también en XLSX y ODS), ~~evaluar fórmula y ventana de
 inspección~~ (✅, ver 2.21, la inspección también en XLSX), ~~objetos de dibujo: imágenes, formas, íconos y
 cuadros de texto~~ (✅, ver 2.22, también en XLSX; en ODS, las imágenes), gráficos (🔧 ver 2.23: el servidor, la
 hoja y XLSX están listos; ODS queda para después), tablas dinámicas (🔧 ver 2.24: el servidor, la interfaz
-y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) ~~Ir a especial y selección de varias áreas~~ (✅, ver 2.25), ~~dividir ventana~~ (✅, ver 2.26), ~~vistas personalizadas~~ (✅, ver 2.27; en XLSX, después), ~~símbolo, casillas e imagen en celda~~ (✅, ver 2.28), ~~colores alternos~~ (✅, ver 2.29) y lo que queda (temas, fondo, comprobar accesibilidad; ecuación, dibujo y diagrama, para después). Pendientes que se arrastran de la Fase 3: configuración de
+y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) ~~Ir a especial y selección de varias áreas~~ (✅, ver 2.25), ~~dividir ventana~~ (✅, ver 2.26), ~~vistas personalizadas~~ (✅, ver 2.27; en XLSX, después), ~~símbolo, casillas e imagen en celda~~ (✅, ver 2.28), ~~colores alternos~~ (✅, ver 2.29), ~~comprobar accesibilidad~~ (✅, ver 2.30) y lo que queda (temas, fondo; ecuación, dibujo y diagrama, para después). Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).
 
 ## 8. Documento maestro completo: secciones 14 a 28

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
+from app.sheets import accessibility as a11y
 from app.sheets import chart_data, condformat, pivot_charts, ranged, slicers, validation
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
@@ -774,6 +775,25 @@ def _table_area(geom: st.TableGeom, sref: st.SRef | None, r: int) -> tuple[int, 
         return st.data_area(geom) if sref is None else st.area(geom, sref, r)
     except xl.XlError:
         return None
+
+
+def accessibility(db: Session, wb: Workbook, limit: int = 50_000) -> dict[str, Any]:
+    """Revisar → Comprobar accesibilidad de todo el libro (ver `accessibility.py`)."""
+    sheets = live_sheets(db, wb.id)
+    cells: a11y.Cells = {}
+    if sheets:
+        rows = db.execute(
+            text(
+                "SELECT sheet_id, row, col, input, style FROM sheet_cells WHERE sheet_id = ANY(:ids) "
+                "AND style IS NOT NULL "
+                "AND (style->'fc' IS NOT NULL OR style->'im' IS NOT NULL OR style->'lk' IS NOT NULL) "
+                "ORDER BY sheet_id, row, col LIMIT :lim"
+            ),
+            {"ids": [s.id for s in sheets], "lim": limit},
+        ).all()
+        for x in rows:
+            cells.setdefault(x.sheet_id, []).append((x.row, x.col, x.input, x.style))
+    return a11y.check(sheets, cells)
 
 
 def cell_errors(db: Session, wb: Workbook, sheet_id: uuid.UUID, limit: int = 500) -> list[dict[str, Any]]:

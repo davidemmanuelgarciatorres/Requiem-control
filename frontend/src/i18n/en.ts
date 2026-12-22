@@ -850,6 +850,19 @@ export const en: Dictionary = {
       barH: "Horizontal split. Drag it or use the arrow keys to move it; double-click or Delete removes it.",
       barV: "Vertical split. Drag it or use the arrow keys to move it; double-click or Delete removes it.",
     },
+    a11y: {
+      title: "Check accessibility", none: "No accessibility issues found. Everyone will be able to read this workbook.",
+      failed: "The workbook couldn't be checked. Try again.", error: "Errors", warning: "Warnings", tip: "Tips",
+      go: "Go", recheck: "Check again", truncated: "There are more issues than shown: fix these and check again.",
+      codes: {
+        alt_text: { title: "Missing alternative text", why: "A screen reader can't describe a picture, shape or chart without alternative text. Select it and describe what it shows with right-click → Alt text." },
+        table_header: { title: "Table without a header row", why: "Headers say what each column holds. Turn on «Header row» in Table Design." },
+        contrast: { title: "Hard-to-read text", why: "The text color is too close to the background (contrast under 4.5 to 1; 3 to 1 for large text). Pick a darker or lighter font color." },
+        merged: { title: "Merged cells", why: "Merged cells confuse screen readers and get in the way of sorting and filtering. Unmerge them (Home → Unmerge cells) and keep the text in the first one." },
+        link_text: { title: "The link shows the address", why: "A long address doesn't say where it goes. Type a text that explains it, such as «2026 prices»." },
+        sheet_name: { title: "Sheet with a default name", why: "A name like «January sales» says what's in the sheet; «Sheet1» doesn't. Rename it with right-click on the tab → Rename." },
+      },
+    },
     banding: {
       title: "Alternating colors", range: "Apply to range", header: "Header", footer: "Footer",
       presets: "Default styles", preset: "Style", custom: "Custom style", head: "Header color", c1: "Color 1",

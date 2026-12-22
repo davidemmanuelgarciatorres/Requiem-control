@@ -85,7 +85,7 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
 
     // Lo que todavía no existe se ve desactivado y lo dice.
     await menu(page, 'Insertar').click();
-    await expect(page.getByRole('menuitem', { name: 'Imagen en celda Próximamente' })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: 'Ecuación Próximamente' })).toBeDisabled();
     await page.keyboard.press('Escape');
 
     // Otra hoja; al volver, los datos siguen ahí.
@@ -2948,6 +2948,51 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     await page.keyboard.press('Control+z');
     await expect(cell(page, 'B3')).toHaveCSS('background-color', C2);
     await expect(cell(page, 'A1')).toHaveCSS('background-color', HEAD);
+    expect(errors).toEqual([]);
+  });
+
+  test('check accessibility: merged cells and the default sheet name, go to each one, fix them and check again', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Reporte de ventas');
+    await goTo(page, 'A1:C1');
+    await menu(page, 'Formato').click();
+    await page.getByRole('menuitem', { name: 'Combinar celdas' }).click();
+
+    await menu(page, 'Revisar').click();
+    await page.getByRole('menuitem', { name: 'Comprobar accesibilidad' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Comprobar accesibilidad' });
+    await expect(dialog.getByRole('status')).toHaveText('Errores: 0 · Advertencias: 1 · Sugerencias: 1');
+    await dialog.getByText('Celdas combinadas (1)').click();
+    await expect(dialog.getByText(/confunden a los lectores de pantalla/)).toBeVisible();
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    // «Ir» lleva a las celdas combinadas; se separan y se vuelve a comprobar.
+    await dialog.getByRole('button', { name: 'Ir: Hoja 1 · A1:C1' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(nameBox(page)).toHaveValue('A1'); // como Excel: unas celdas combinadas se nombran por la primera
+    await menu(page, 'Formato').click();
+    await page.getByRole('menuitem', { name: 'Separar celdas' }).click();
+    await menu(page, 'Revisar').click();
+    await page.getByRole('menuitem', { name: 'Comprobar accesibilidad' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Errores: 0 · Advertencias: 0 · Sugerencias: 1');
+    await dialog.getByText('Hoja con nombre predeterminado (1)').click();
+    await dialog.getByRole('button', { name: 'Cerrar' }).first().click();
+
+    // Con otro nombre para la hoja ya no hay nada que arreglar.
+    await page.getByRole('tab', { name: 'Hoja 1' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Cambiar nombre' }).click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Ventas');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('tab', { name: 'Ventas' })).toBeVisible();
+    await menu(page, 'Revisar').click();
+    await page.getByRole('menuitem', { name: 'Comprobar accesibilidad' }).click();
+    await expect(dialog.getByRole('status')).toHaveText(/No se encontraron problemas de accesibilidad/);
     expect(errors).toEqual([]);
   });
 

@@ -16,7 +16,7 @@ export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'in
   'gridlines', 'headings', 'outlineSymbols', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
   'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'evaluate', 'watchWindow', 'functionList', 'nameManager', 'xmlExport',
   'print', 'printPreview', 'printView', 'normalView', 'pageBreakPreview', 'selectObjects', 'selectionPane', 'objectFormat', 'saveChartImage',
-  'pivotFieldList', 'goToSpecial', 'selectFormulas', 'selectConstants', 'selectCondFormats', 'selectValidation', 'split']);
+  'pivotFieldList', 'goToSpecial', 'selectFormulas', 'selectConstants', 'selectCondFormats', 'selectValidation', 'split', 'accessibility']);
 
 export const PALETTE = ['#F4F7FB', '#B3BCCB', '#8590A3', '#4A5568', '#1F2633', '#030407', '#B8F0CC', '#7DD3FC', '#C4B5FD', '#F9A8D4', '#FCA5A5', '#FCD34D',
   '#22C55E', '#0EA5E9', '#8B5CF6', '#EC4899', '#EF4444', '#F59E0B', '#166534', '#075985', '#5B21B6', '#9D174D', '#991B1B', '#92400E'];

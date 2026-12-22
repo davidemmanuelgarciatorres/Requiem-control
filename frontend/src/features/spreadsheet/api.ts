@@ -12,7 +12,7 @@ import type { SpecialRequest, SpecialResult } from './model/special';
 import type { ListChoice, ValidationRule } from './model/validation';
 import type { WatchItem } from './model/watches';
 import type {
-  Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
+  A11yReport, Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
   WorkbookSummary,
 } from './model/types';
 
@@ -64,6 +64,8 @@ export const sheetsApi = {
     api<{ revision: number; items: PivotItem[]; truncated: boolean }>(
       `${base}/${id}/sheets/${sheet}/pivots/${encodeURIComponent(pivot)}/items?field=${encodeURIComponent(field)}`),
   errors: (id: string, sheet: string) => api<CellError[]>(`${base}/${id}/sheets/${sheet}/errors`),
+  /** Revisar → Comprobar accesibilidad de todo el libro. */
+  accessibility: (id: string) => api<A11yReport>(`${base}/${id}/accessibility`),
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>
     api<SortRegion>(`${base}/${id}/sheets/${sheet}/region?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}&expand=${expand}`),

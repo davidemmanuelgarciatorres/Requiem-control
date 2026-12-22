@@ -547,6 +547,16 @@ def validation_invalid(
     return service.validation_invalid(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
 
 
+@router.get("/{workbook_id}/accessibility")
+def accessibility(
+    workbook_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Revisar → Comprobar accesibilidad: errores, advertencias y sugerencias del libro, con el lugar de cada uno."""
+    return service.accessibility(db, service.get(db, ctx.require_org().id, workbook_id))
+
+
 @router.get("/{workbook_id}/sheets/{sheet_id}/errors")
 def errors(
     workbook_id: UUID,

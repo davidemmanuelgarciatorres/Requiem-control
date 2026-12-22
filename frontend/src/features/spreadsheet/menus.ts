@@ -180,7 +180,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'slicers', 'slicerSettings', 'slicerItems', 'slicerClear',
   'split',
   'customViews',
-  'symbol', 'alternatingColors',
+  'symbol', 'alternatingColors', 'accessibility',
   'checkbox',
   'imageInCell',
 ]);

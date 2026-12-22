@@ -39,6 +39,7 @@ import { EvaluateDialog } from './EvaluateDialog';
 import { GoToSpecialDialog } from './GoToSpecialDialog';
 import { CustomViewsDialog, viewKey } from './CustomViewsDialog';
 import { SymbolDialog } from './SymbolDialog';
+import { AccessibilityDialog } from './AccessibilityDialog';
 import { AlternatingColorsDialog } from './AlternatingColorsDialog';
 import { bandingOps, bandRulesIn, type Banding } from './model/banding';
 import { DEFAULT_SPECIAL, specialRequest, toRects, type SpecialChoice } from './model/special';
@@ -107,6 +108,7 @@ type DialogState =
   | { kind: 'special' }
   | { kind: 'customViews' }
   | { kind: 'symbol' }
+  | { kind: 'accessibility' }
   | { kind: 'banding'; sheet: string; rect: Rect }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
@@ -1889,6 +1891,7 @@ function WorkbookPage({ id }: { id: string }) {
     split: toggleSplit,
     customViews: () => setDialog({ kind: 'customViews' }),
     symbol: () => setDialog({ kind: 'symbol' }),
+    accessibility: () => setDialog({ kind: 'accessibility' }),
     alternatingColors: () => void openBanding(),
     checkbox: () => insertCheckboxes(),
     imageInCell: () => imageInCell(),
@@ -2346,6 +2349,18 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'special' && <GoToSpecialDialog run={runSpecial} onClose={closeDialog} />}
       {dialog?.kind === 'symbol' && <SymbolDialog onInsert={insertSymbol} onClose={closeDialog} />}
+      {dialog?.kind === 'accessibility' && (
+        <AccessibilityDialog workbookId={id} onClose={closeDialog} onGo={(x) => {
+          if (x.r === undefined || x.c === undefined) {
+            setDialog(null);
+            if (x.sheet !== sheet.id) switchSheet(x.sheet);
+            else focusGrid();
+            return;
+          }
+          goToRange(x.sheet, [x.r, x.c, x.r1 ?? x.r, x.c1 ?? x.c]);
+          if (x.object && x.sheet === sheet.id) drawings.ctl.select([x.object]);
+        }} />
+      )}
       {dialog?.kind === 'banding' && dialog.sheet === sheet.id && (
         <AlternatingColorsDialog rect={dialog.rect} rows={rows} cols={cols} has={bandRulesIn(sheet.cond_formats, dialog.rect).length > 0}
           apply={applyBanding} remove={removeBanding} onClose={closeDialog} />

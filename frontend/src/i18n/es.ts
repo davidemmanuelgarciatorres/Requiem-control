@@ -792,6 +792,19 @@ export const es = {
       barH: "División horizontal. Arrástrala o usa las flechas para moverla; doble clic o Suprimir la quita.",
       barV: "División vertical. Arrástrala o usa las flechas para moverla; doble clic o Suprimir la quita.",
     },
+    a11y: {
+      title: "Comprobar accesibilidad", none: "No se encontraron problemas de accesibilidad. Todos podrán leer este libro sin dificultad.",
+      failed: "No se pudo comprobar el libro. Inténtalo de nuevo.", error: "Errores", warning: "Advertencias", tip: "Sugerencias",
+      go: "Ir", recheck: "Volver a comprobar", truncated: "Hay más casos de los que se muestran: arregla estos y vuelve a comprobar.",
+      codes: {
+        alt_text: { title: "Falta texto alternativo", why: "Un lector de pantalla no puede describir una imagen, forma o gráfico sin texto alternativo. Selecciónalo y describe qué muestra con clic derecho → Texto alternativo." },
+        table_header: { title: "Tabla sin fila de encabezado", why: "Los encabezados dicen qué hay en cada columna. Activa «Fila de encabezado» en Diseño de tabla." },
+        contrast: { title: "Texto difícil de leer", why: "El color del texto se parece demasiado al del fondo (contraste menor de 4.5 a 1; 3 a 1 en texto grande). Elige un color de fuente más oscuro o más claro." },
+        merged: { title: "Celdas combinadas", why: "Las celdas combinadas confunden a los lectores de pantalla y al ordenar o filtrar. Sepáralas (Inicio → Separar celdas) y deja el texto en la primera." },
+        link_text: { title: "El vínculo muestra la dirección", why: "Una dirección larga no dice a dónde lleva. Escribe un texto que lo explique, como «Precios 2026»." },
+        sheet_name: { title: "Hoja con nombre predeterminado", why: "Un nombre como «Ventas de enero» dice qué hay en la hoja; «Hoja1», no. Cámbialo con clic derecho en la pestaña → Cambiar nombre." },
+      },
+    },
     banding: {
       title: "Colores alternos", range: "Aplicar al rango", header: "Encabezado", footer: "Pie de página",
       presets: "Estilos predeterminados", preset: "Estilo", custom: "Estilo personalizado", head: "Color del encabezado", c1: "Color 1",

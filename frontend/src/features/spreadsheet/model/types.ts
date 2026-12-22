@@ -122,6 +122,13 @@ export type TraceResult = {
 };
 
 export type CellError = { r: number; c: number; i: string | null; error: string };
+/** Revisar → Comprobar accesibilidad (lo calcula el servidor; ver backend/app/sheets/accessibility.py). */
+export type A11yCode = 'alt_text' | 'table_header' | 'contrast' | 'merged' | 'link_text' | 'sheet_name';
+export type A11yIssue = {
+  code: A11yCode; severity: 'error' | 'warning' | 'tip'; sheet: string; sheet_name: string;
+  r?: number; c?: number; r1?: number; c1?: number; object?: string; name?: string;
+};
+export type A11yReport = { issues: A11yIssue[]; counts: { error: number; warning: number; tip: number }; truncated: boolean };
 
 export type ExportFormat = 'xlsx' | 'ods' | 'xml' | 'csv' | 'tsv' | 'txt' | 'json' | 'html' | 'sql';
 /** Formatos que llevan el libro completo (los demás, solo la hoja actual). */
