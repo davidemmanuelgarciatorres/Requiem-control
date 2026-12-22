@@ -10,6 +10,8 @@ export type Clip = { id: string; sheet: string; rect: Rect; cut: boolean; text: 
 
 export type ClipboardMessages = {
   copyTooLarge: string; loadingSelection: string; clipboardWriteBlocked: string; clipboardBlocked: string; pasteNeedsCopy: string;
+  /** Con varias áreas elegidas no se copia, corta ni pega (no se hace en una sola). */
+  multiSelection: string;
   tooMany: string; cutSpecial: string;
 };
 
@@ -17,6 +19,8 @@ type Deps = {
   workbookId: string;
   sheet: SheetMeta | undefined;
   rect: Rect;
+  /** Hay varias áreas elegidas (Ctrl+clic o «Ir a especial»). */
+  multi: boolean;
   settings: WorkbookSettings | undefined;
   readOnly: boolean;
   isLoaded: (sheet: string, r: Rect) => boolean;
@@ -67,6 +71,7 @@ export function useClipboard(d: Deps) {
   const copy = async (cut: boolean) => {
     const { sheet, rect } = d;
     if (!sheet || (cut && d.readOnly)) return;
+    if (d.multi) return d.notify(d.msg.multiSelection);
     if (area(rect) > MAX_COPY) return d.notify(d.msg.copyTooLarge);
     let data = captureLoaded(sheet.id, rect);
     if (!data) {
@@ -88,6 +93,7 @@ export function useClipboard(d: Deps) {
     if (isTextField(e.target) || !d.sheet) return;
     e.preventDefault();
     if (cut && d.readOnly) return;
+    if (d.multi) return d.notify(d.msg.multiSelection);
     if (area(d.rect) > MAX_COPY) return d.notify(d.msg.copyTooLarge);
     const data = captureLoaded(d.sheet.id, d.rect);
     if (!data) return void copy(cut); // falta cargar parte de la selección: se copia al llegar
@@ -137,6 +143,7 @@ export function useClipboard(d: Deps) {
     const mode = nextMode.current;
     nextMode.current = 'all';
     if (d.readOnly || !d.sheet) return;
+    if (d.multi) return d.notify(d.msg.multiSelection);
     const html = e.clipboardData.getData('text/html');
     const text = e.clipboardData.getData('text/plain');
     if (clip && (html.includes(`data-clip="${clip.id}"`) || (!html && text === clip.text))) pasteInternal(clip, mode);
@@ -146,6 +153,7 @@ export function useClipboard(d: Deps) {
   /** Pegar desde un menú: hay que pedir permiso para leer el portapapeles (el navegador lo pregunta). */
   const paste = async (mode: PasteMode) => {
     if (d.readOnly || !d.sheet) return;
+    if (d.multi) return d.notify(d.msg.multiSelection);
     const text = navigator.clipboard?.readText ? await navigator.clipboard.readText().catch(() => null) : null;
     if (clip && (text === null || text === clip.text)) return pasteInternal(clip, mode);
     if (text === null) return d.notify(d.msg.clipboardBlocked);

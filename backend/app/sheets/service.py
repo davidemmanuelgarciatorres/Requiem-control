@@ -17,6 +17,7 @@ from app.sheets import images as imgs
 from app.sheets import pivot_engine as pve
 from app.sheets import pivot_source as pvs
 from app.sheets import pivots as pv
+from app.sheets import views as vw
 from app.sheets import watches as wt
 from app.sheets.calc import steps, xl
 from app.sheets.calc import structured as st
@@ -69,6 +70,7 @@ def workbook_out(db: Session, wb: Workbook) -> dict[str, Any]:
         "deleted_at": wb.deleted_at.isoformat() if wb.deleted_at else None,
         "sheets": [sheet_out(s) for s in live_sheets(db, wb.id)],
         "names": list(wb.names or []),
+        "views": vw.dump(vw.load(wb.views)),
         # Al abrirlo, quien puede editar pide recalcular: libros de antes del motor de cálculo o con HOY(), AHORA()…
         "needs_recalc": "all" if wb.calc_version < CALC_VERSION else "volatile" if _has_volatile(db, wb.id) else None,
     }
@@ -226,6 +228,12 @@ def duplicate(db: Session, wb: Workbook, user_id: uuid.UUID, name: str | None) -
         for n in wb.names or []
         if not n.get("scope") or n["scope"] in scopes
     ]
+    # Las vistas personalizadas, con las hojas de la copia.
+    copy.views = [
+        {**v, "sheet": scopes.get(str(v.get("sheet")), v.get("sheet")),
+         "sheets": [{**x, "sheet": scopes[x["sheet"]]} for x in v.get("sheets", []) if x.get("sheet") in scopes]}
+        for v in wb.views or []
+    ]  # fmt: skip
     # Las fórmulas de la copia apuntan a las hojas de la copia (mismos nombres): se indexan y se recalculan.
     applier = Applier(db, copy)
     applier.recalc.everything = True
@@ -317,6 +325,7 @@ def apply(db: Session, wb: Workbook, user_id: uuid.UUID, body: OpsIn) -> dict[st
             "cells": [],
             "sheets": [sheet_out(s) for s in applier.live()],
             "names": list(wb.names or []),
+            "views": vw.dump(vw.load(wb.views)),
             "info": applier.info,
         }
     return commit(
@@ -377,6 +386,7 @@ def commit(
         ],
         "sheets": sheets,
         "names": list(wb.names or []),
+        "views": vw.dump(vw.load(wb.views)),
         "info": applier.info,
     }
 

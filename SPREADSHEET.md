@@ -1249,6 +1249,89 @@ segmentaciones ✅ también (en la hoja y en XLSX). En ODS todavía se importan 
     de la hoja).
   - Al actualizar, los campos que ya no están en el origen se quitan y se avisa en un mensaje.
 
+### 2.25 Ir a especial y selección de varias áreas (Fase 4)
+
+✅ En la hoja: Inicio → Buscar y seleccionar → **Ir a especial** (el cuadro de Excel) y sus atajos **Seleccionar
+fórmulas**, **Seleccionar constantes**, **Seleccionar celdas con formato condicional** y **Seleccionar celdas con
+validación**. Lo encontrado queda como una **selección de varias áreas**, que también se arma con **Ctrl+clic** y
+Ctrl+arrastrar (en celdas y en los encabezados de filas y columnas).
+
+- **Servidor** (`app/sheets/special.py`, `POST /api/workbooks/{id}/sheets/{sid}/special`, permiso `data.read`): busca
+  constantes y fórmulas por tipo de valor, celdas en blanco, región actual, diferencias entre filas y columnas,
+  precedentes y dependientes (directos o de todos los niveles, en la misma hoja), última celda, solo celdas visibles y
+  celdas con formato condicional o validación (todas o las de las reglas de la celda activa). Con una sola celda
+  elegida busca en la hoja; con un rango o varias áreas, solo dentro. Junta las celdas en rectángulos; con más de
+  2,000 áreas responde que la selección es demasiado grande (no entrega una parte).
+- **Objetos** elige todos los objetos de dibujo visibles de la hoja (en la página, sin el servidor).
+- **El cuadro** (`GoToSpecialDialog.tsx`, `model/special.ts`): dos columnas de opciones (una en el teléfono); los
+  tipos de valor van con Constantes y Fórmulas, los niveles con Precedentes y Dependientes y «Todos / Iguales a la
+  celda activa» con Formatos condicionales y Validación. Sin nada que elegir dice «No se encontraron celdas.» y sigue
+  abierto, como Excel. Al elegir, avisa cuántas celdas y áreas quedaron.
+- **La selección** (`model/areas.ts`): el área actual es la última; la celda activa sigue si quedó dentro de lo
+  encontrado. Cada área se dibuja sombreada con borde punteado y los encabezados de sus filas y columnas se marcan.
+  **Enter** y **Mayús+Enter** recorren las celdas de un área y pasan a la siguiente; **Tab** recorre por filas. Un clic
+  normal o una flecha vuelven a una sola celda; Mayús+clic y Mayús+flecha cambian solo el área actual. El cuadro de
+  nombre muestra la celda activa.
+- **Lo que hace con todas las áreas** (en un solo cambio, con un solo deshacer): **Suprimir** y Borrar (todo,
+  contenido, formatos); **Ctrl+Enter** (lo escrito va a todas las celdas; una fórmula se mueve en cada una como al
+  copiarla; con la validación de datos se avisa igual que al escribir); el formato de la barra, los estilos de celda;
+  ocultar filas o columnas; formato condicional y validación de datos (hasta 100 áreas, lo que acepta una regla); las
+  estadísticas de la barra de estado (una celda en dos áreas cuenta una vez).
+- **Lo que no** (como Excel, avisa «Este comando no se puede usar con varias áreas elegidas» en lugar de hacerse en
+  una sola): copiar, cortar y pegar, combinar, insertar o eliminar filas, columnas o celdas, alto y ancho, mostrar
+  filas o columnas, rellenar, ordenar y filtrar, vínculo, tabla, agrupar y subtotales, Autosuma, gráfico, tabla
+  dinámica, segmentación, definir nombre, área de impresión y zoom a la selección (lista en `commands.ts`,
+  `SINGLE_AREA_ONLY`).
+- **Diferencias con Excel.** No están las opciones «Notas» ni «Matriz actual» (la hoja todavía no tiene notas ni
+  fórmulas de matriz). Copiar varias áreas que comparten filas o columnas, que Excel sí permite, aquí avisa. Con
+  muchas áreas separadas, el formato no agranda el alto de las filas. En el teléfono no hay Ctrl+clic: las varias
+  áreas llegan con Ir a especial.
+
+### 2.26 Dividir ventana (Fase 4)
+
+✅ En la hoja: Vista → **Dividir ventana** (`SplitView.tsx`, `model/split.ts`). Como Excel, divide arriba y a la
+izquierda de la celda activa: desde la primera fila que se ve, solo a la izquierda; desde la primera columna, solo
+arriba; desde la primera celda que se ve, en cuatro por la mitad. Nada se mueve en la pantalla al dividir.
+
+- **Los paneles** son cuadrículas completas (todo lo de la hoja se ve igual en cada uno). Los de una misma fila se
+  desplazan juntos hacia arriba y abajo, y los de una misma columna, hacia los lados. Los títulos de columnas van solo
+  arriba y los de filas solo a la izquierda.
+- **Lo elegido es uno solo.** El panel donde se hizo clic queda activo: es el que sigue a la celda activa al moverse con
+  el teclado y donde se escribe; un clic en otro panel termina lo que se escribía, como al elegir otra celda.
+- **Las barras** se arrastran (se ve la línea mientras), o se mueven con las flechas (Mayús, de 50 en 50); doble clic o
+  Suprimir quita una. Llevada hasta el borde, se quita: cerca del principio queda lo del otro panel, como en Excel. Lo
+  que se ve en el panel de abajo o de la derecha se queda en su lugar al mover la barra.
+- **Inmovilizar y dividir no van juntos**: con filas o columnas inmovilizadas, Dividir avisa que primero hay que
+  movilizarlas; inmovilizar quita la división.
+- **Diferencias con Excel.** La división es de quien la hace y dura mientras el libro está abierto (en Excel se guarda en
+  el archivo; aquí no se escribe en XLSX). Inmovilizar con la ventana dividida inmoviliza en la celda activa, no donde
+  estaba la barra. F6 no cambia de panel. Cada panel tiene sus dos barras de desplazamiento.
+
+### 2.27 Vistas personalizadas (Fase 4)
+
+✅ En la hoja: Vista → **Vistas personalizadas** (`CustomViewsDialog.tsx`; servidor en `app/sheets/views.py` y las
+operaciones `view_add`, `view_show`, `view_delete` y `views_restore`). Como el cuadro de Excel: la lista de vistas del
+libro con **Mostrar**, **Agregar…**, **Eliminar** y **Cerrar**.
+
+- **Qué guarda una vista** (con su nombre, hasta 60 caracteres, sin distinguir mayúsculas): la hoja activa, el zoom, las
+  líneas de cuadrícula, los títulos y «Mostrar fórmulas»; de cada hoja, la celda activa, lo elegido, la primera celda
+  que se ve y las filas o columnas inmovilizadas. Con las dos casillas de Excel (las dos marcadas al empezar), también
+  **las filas y columnas ocultas con el filtro de la hoja** y **la configuración de impresión**. Lo de la página lo
+  manda la página; lo de cada hoja lo toma el servidor de cómo está guardada.
+- **Mostrar** pone todo como estaba. El filtro se vuelve a aplicar a los datos de ahora (una fila nueva que no pasa el
+  filtro queda oculta), y si la vista no tenía filtro, se quita. Lo de cada hoja se deshace con un solo Ctrl+Z (el
+  zoom y lo que se muestra no, como en Excel, donde mostrar una vista no se puede deshacer). Mostrar quita la división
+  de la ventana.
+- **Agregar** con un nombre que ya existe pregunta antes de reemplazarla; **Eliminar** pide confirmar. Agregar,
+  reemplazar y eliminar se deshacen (Historial: «Vistas»). Hasta 50 vistas por libro.
+- **Las vistas son del libro**: las ve todo el que lo abre, se guardan con él y se copian al duplicarlo (con sus hojas
+  nuevas). Una hoja eliminada se salta al mostrar; si la hoja activa de la vista ya no existe o está oculta, se queda la
+  de ahora y se avisa. Quien solo puede ver el libro no las usa (mostrar una cambia las hojas).
+- **Diferencias con Excel.** Guardan posiciones: si después se insertan filas o columnas, la vista se aplica en las
+  mismas posiciones (se recorta a lo que mide la hoja). No guardan qué hojas están ocultas ni el tamaño de la ventana.
+  En Excel no se pueden usar si el libro tiene tablas; aquí sí (si el filtro de la vista se encima con una tabla, se
+  deja como está). Todavía no se leen ni se escriben en XLSX (`customWorkbookViews`): al exportar no van en el archivo.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -1369,7 +1452,9 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Inicio | Rellenar hacia abajo | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
 | Inicio | Rellenar hacia la derecha | ✅ Implementada | pytest + unitaria. Ajusta las referencias relativas; las absolutas ($A$1) se conservan. |
 | Inicio | Ir a… | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
-| Inicio | Ir a especial | 🔧 En desarrollo · Fase 4 (Análisis): el servidor ya está (`special.py`, `POST …/sheets/{sid}/special`; borrar varias áreas y Ctrl+Enter en `ops.py`); falta la selección de varias áreas y el cuadro en la interfaz, que sigue como «Próximamente» | `test_spreadsheet_special.py` (servidor) |
+| Inicio | Ir a especial | ✅ Disponible (ver 2.25): el cuadro con las opciones de Excel (sin Notas ni Matriz actual); lo encontrado queda como selección de varias áreas | `test_spreadsheet_special.py`, `GoToSpecialDialog.test.tsx`, `model/areas.test.ts`, e2e «go to special and several areas» |
+| Inicio | Seleccionar fórmulas, constantes, celdas con formato condicional y con validación | ✅ Disponible (ver 2.25): Ir a especial directo, con todos los tipos y todas las reglas | `commands.test.ts`, e2e «go to special and several areas» |
+| Hoja | Selección de varias áreas (Ctrl+clic, Ctrl+Enter) | ✅ Disponible (ver 2.25): Suprimir, formato, estilos, ocultar, formato condicional, validación y Ctrl+Enter en todas; lo que necesita un solo rango avisa | `model/areas.test.ts`, `commands.test.ts`, `test_spreadsheet_special.py`, e2e «go to special and several areas» |
 | Inicio | Seleccionar objetos | ✅ Disponible | `test_spreadsheet_drawings.py`, `model/drawings.test.ts`, `commands.test.ts`, e2e «drawing objects» (marco de selección) |
 | Inicio | Borrar todo | ✅ Implementada | pytest + unitaria |
 | Inicio | Borrar contenido | ✅ Implementada | pytest + unitaria |
@@ -1507,7 +1592,7 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Vista | Vista normal | ✅ Implementada | quita las líneas de página: unitaria (comando) + e2e (escritorio y teléfono) |
 | Vista | Vista de impresión | ✅ Implementada | abre la vista previa de impresión (las páginas tal como se imprimen): unitaria (comando); el diálogo tiene e2e |
 | Vista | Vista previa de saltos de página | ✅ Implementada | dibuja el área de impresión y dónde empieza cada página (manuales con línea continua): unitaria + e2e (escritorio y teléfono) |
-| Vista | Vistas personalizadas | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Vista | Vistas personalizadas | ✅ Disponible (ver 2.27): agregar (con impresión y filas ocultas, columnas y filtros), mostrar, reemplazar y eliminar, con deshacer; se guardan con el libro (todavía no en XLSX) | `test_spreadsheet_views.py`, `CustomViewsDialog.test.tsx`, `commands.test.ts`, e2e «custom views» |
 | Vista | Acercar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Alejar | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Zoom al 100 % | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
@@ -1524,7 +1609,7 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Vista | Inmovilizar fila superior | ✅ Implementada | pytest + unitaria |
 | Vista | Inmovilizar primera columna | ✅ Implementada | pytest + unitaria |
 | Vista | Movilizar paneles | ✅ Implementada | pytest + unitaria |
-| Vista | Dividir ventana | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Vista | Dividir ventana | ✅ Disponible (ver 2.26): dos o cuatro paneles desde la celda activa, desplazamiento compartido por fila y columna, barras que se arrastran, se mueven con las flechas o se quitan con doble clic; no se guarda en el archivo | `model/split.test.ts`, `commands.test.ts`, e2e «split window» |
 | Vista | Abrir en otra ventana | ✅ Implementada | unitaria (comando); sin prueba de punta a punta |
 | Vista | Organizar ventanas | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Automatizar | Crear macro | ⏳ Pendiente · Fase 10 (Automatización) | — |
@@ -1762,7 +1847,14 @@ el rango de base de datos del ODS (sin la fila de totales); el HTML con los colo
 | pytest | `backend/tests/test_spreadsheet_pivot_files.py` (4) | **Tablas dinámicas en XLSX:** dos tablas dinámicas (fechas agrupadas en años y meses en columnas con dos campos de valores, tabular, de la Z a la A, un elemento oculto y otro contraído; y otra sobre una tabla con un filtro de un elemento, números en intervalos, «% del total general» con formato, «Total en», orden por un valor, esquema con subtotales abajo, sin totales generales ni encabezados y texto en vacías) van a XLSX (cachés con registros y `refreshOnLoad`, origen por rango y por tabla, «Mostrar valores como», `pageField` con su elemento) y vuelven iguales, con las mismas celdas; openpyxl las reconoce; **LibreOffice** las abre como tablas dinámicas (pilotos de datos en ODS), da los mismos números, y REQUIEM lee la que él guarda; los pilotos de datos de ODS quedan con sus valores y aviso; «Diferencia de», un campo calculado, un filtro de etiqueta y una definición dañada quedan con los valores del archivo y aviso (sin impedir importar el libro); el orden manual (de la Z a la A, u otro con aviso); importar al libro abierto con la hoja renombrada (su origen la sigue) y en la celda seleccionada (solo valores, con aviso) |
 | pytest | `backend/tests/test_spreadsheet_slicers.py` (5) | **Segmentaciones (servidor):** el modelo (un solo destino, estilos); el motor (un campo sin área filtra solo con segmentación; botones elegidos y sin datos con los otros filtros; orden Z→A con la etiqueta como se escribió; campo agrupado o inexistente); en una tabla dinámica elegir filtra y se deshace, elegir lo mismo no cambia nada, «Borrar filtro», ninguno o desconocidos se rechazan, un campo en filas usa su filtro, quitar la segmentación libera lo oculto y deshacer lo devuelve, agregarla lo vuelve a aplicar, eliminar la tabla dinámica se las lleva; duplicar la hoja; campo o tabla dinámica que ya no están; en una tabla, elegir pone «Filtrar por valores» (sin mayúsculas, vacías), con datos según los otros filtros, todos = sin criterio, sigue al renombrar la tabla y la columna, sin botones de filtro no se puede elegir, duplicar la hoja, convertir en rango se las lleva (y deshacer las devuelve); ODS no las escribe |
 | pytest | `backend/tests/test_spreadsheet_slicer_files.py` (4) | **Segmentaciones en XLSX:** las partes como las guarda Excel (cachés con sus nombres definidos `Slicer_…`, partes `slicers` en sus hojas, listas del libro y de las hojas, tipos de contenido, marcos del dibujo con su respaldo; en la caché de la tabla dinámica, cada elemento con su lugar, elegido o sin datos, y en la tabla dinámica el número de su caché y el filtro de un campo sin área; en la de una tabla, su número y columna); openpyxl lo abre; ida y vuelta en REQUIEM (sin avisos, sin los nombres de las cachés, mismos títulos, columnas, estilos, orden, encabezado, lugar, lo elegido y las mismas celdas de la tabla dinámica); LibreOffice lo abre (los rectángulos de respaldo y la tabla dinámica) y su XLSX se importa; sin su tabla dinámica o sin su caché no se importa y se informa; la de un campo agrupado en intervalos no se escribe; al importar hojas a un libro abierto sigue a su tabla renombrada y a su tabla dinámica |
-| pytest | `backend/tests/test_spreadsheet_special.py` (11) | **Ir a especial (servidor):** juntar celdas en áreas (tramos, rectángulos encimados, intersección); celdas en blanco, constantes y fórmulas por tipo (en el rango usado o en lo elegido, también con varias áreas); región actual, última celda y solo celdas visibles (sin filas ni columnas ocultas ni las que oculta el filtro); diferencias entre filas y columnas (fórmulas comparadas como al copiarlas, textos sin distinguir mayúsculas); precedentes y dependientes directos y de todos los niveles en la misma hoja; celdas con formato condicional o validación (todas o las de las reglas de la celda activa); demasiadas áreas se rechazan (no se entrega una parte); datos inválidos, hoja de otro libro y otra organización rechazados; borrar varias áreas con un solo deshacer; Ctrl+Enter en todas las celdas elegidas (fórmulas movidas, sin las celdas tapadas por combinaciones ni las filas filtradas, con el límite del lote) |
+| pytest | `backend/tests/test_spreadsheet_special.py` (12) | **Ir a especial (servidor):** juntar celdas en áreas (tramos, rectángulos encimados, intersección); celdas en blanco, constantes y fórmulas por tipo (en el rango usado o en lo elegido, también con varias áreas); región actual, última celda y solo celdas visibles (sin filas ni columnas ocultas ni las que oculta el filtro); diferencias entre filas y columnas (fórmulas comparadas como al copiarlas, textos sin distinguir mayúsculas); precedentes y dependientes directos y de todos los niveles en la misma hoja; celdas con formato condicional o validación (todas o las de las reglas de la celda activa); demasiadas áreas se rechazan (no se entrega una parte); datos inválidos, hoja de otro libro y otra organización rechazados; borrar varias áreas con un solo deshacer; Ctrl+Enter en todas las celdas elegidas (fórmulas movidas, sin las celdas tapadas por combinaciones ni las filas filtradas, con el límite del lote); formato y estilo de celda en 45 áreas separadas con un solo deshacer (más de 2,000 áreas se rechazan) |
+| pytest | `backend/tests/test_spreadsheet_views.py` (4) | **Vistas personalizadas:** leer las vistas guardadas (sin repetidas ni inválidas, lo elegido ordenado) y recortar tramos a la hoja; agregar guarda la selección de la página y lo de cada hoja (inmovilizar, ocultas, filtro, impresión); mostrar quita lo que no tenía, devuelve lo de la página y se deshace en un paso; el filtro se vuelve a aplicar a datos nuevos; sin las casillas no toca lo oculto ni la impresión; reemplazar y eliminar con deshacer; hoja eliminada, duplicar el libro, nombre en blanco, vista que no existe, máximo de 50 y otra organización |
+| Vitest | `CustomViewsDialog.test.tsx` (4) | **Vistas personalizadas:** la lista, Mostrar la elegida, Eliminar con confirmación (Cancelar no elimina), la que queda elegida después y sin vistas; Agregar con las dos casillas, nombre vacío o largo, preguntar antes de reemplazar; el aviso del servidor deja el cuadro abierto; en inglés |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Vistas personalizadas:** sin vistas (axe en el cuadro), «Completa» con B3; fila oculta, fila inmovilizada, sin líneas de cuadrícula, zoom al 150 % y D10 en «Trabajo» (sin impresión); mostrar «Completa» devuelve todo; Ctrl+Z y Ctrl+Y; después de recargar, «Trabajo» vuelve; reemplazar con otro nombre en minúsculas y eliminar con confirmación |
+| Vitest | `model/split.test.ts` (5) | **Dividir ventana:** los paneles con cada división, el que queda activo y qué desplazamiento sigue cada uno; dividir arriba y a la izquierda de la celda activa sin mover nada (también desplazada), solo a un lado desde la primera fila o columna que se ve y en cuatro desde la primera celda; una barra cerca del borde se acerca y sin lugar no se divide; mover una barra deja en su lugar lo del otro panel y cerca de un borde la quita (queda lo del panel de abajo o de la derecha) |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Dividir ventana:** desde D5, cuatro paneles con D5 al principio del de abajo a la derecha (axe sin problemas graves; títulos solo arriba y a la izquierda); un clic en un panel elige en todos y lo escrito va ahí; los paneles de una fila bajan juntos y los de una columna van juntos a los lados, sin mover los otros; la barra se mueve con las flechas y doble clic quita la vertical (quedan dos paneles); el menú la quita; con la fila superior inmovilizada, Dividir avisa |
+| Vitest | `model/areas.test.ts` (7), `GoToSpecialDialog.test.tsx` (4), `commands.test.ts` | **Varias áreas e Ir a especial:** Ctrl+clic agrega un área (también una columna completa) y Mayús cambia solo la actual; una celda en dos áreas cuenta una vez; lo encontrado queda elegido (la celda activa sigue si quedó dentro; el orden se conserva); Enter, Mayús+Enter y Tab recorren las áreas; las áreas quedan dentro de la hoja al eliminar filas; el cuadro (opciones de Excel, tipos de valor, niveles, «Iguales a la celda activa», sin tipos no busca, sin resultados avisa y sigue abierto, en inglés también); lo que se manda (sin rangos con una celda); borrar y ocultar con varias áreas en un solo cambio; la lista de comandos de un solo rango |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Ir a especial y varias áreas:** Celdas en blanco dentro de A1:B5 (axe en el cuadro; «3 celdas elegidas, en 2 áreas.»; el cuadro de nombre muestra la activa); Enter recorre A2, A3, A5 y vuelve; Ctrl+Enter con `=A1` llena cada hueco con el de arriba; Copiar avisa con varias áreas; Seleccionar constantes en toda la hoja y Negrita (las fórmulas no cambian); Seleccionar fórmulas, Suprimir y deshacer; sin resultados el cuadro avisa; en escritorio, Ctrl+clic y Suprimir en dos celdas separadas y un clic normal que deja una sola; todo sigue al recargar |
 | pytest | `backend/tests/test_spreadsheet_pivot_charts.py` (7) | **Gráficos dinámicos:** lo que dibuja cada tabla dinámica (categorías sin subtotales ni totales, un elemento contraído como una categoría, una serie por columna de elementos con los nombres unidos, «Total» sin filas, nada sin valores); el modelo (sin series solo si es dinámico, no de dispersión); el gráfico sigue a su tabla dinámica al cambiar filas y columnas, actualizar e insertar filas, conservando el color de cada serie; deshacer exacto; un gráfico de una tabla dinámica que no existe se rechaza; duplicar la hoja; eliminar la tabla dinámica o borrar su contenido se lleva el gráfico (y deshacer lo devuelve); la tabla dinámica y su gráfico en una hoja nueva en un solo cambio; vista previa; **XLSX** con `pivotSource` de ida y vuelta (también vacío y al importar como hoja renombrada), sin su tabla dinámica queda como gráfico normal (aviso); **LibreOffice** lo abre como gráfico normal |
 | e2e | `frontend/e2e/spreadsheet.spec.ts` (pivot charts) | **Gráficos dinámicos** en escritorio y Pixel 7: Insertar → Gráfico dinámico sobre datos crea la tabla dinámica y su gráfico (vacío, con su aviso); el gráfico sigue a los campos (sin subtotales, categorías de dos niveles); «Cambiar entre filas y columnas» cambia los campos y Ctrl+Z lo deshace; «Seleccionar datos» avisa; «Analizar» → Gráfico dinámico sin dispersión, circular con vista previa (axe); recargar; eliminar la tabla dinámica se lleva sus gráficos y Ctrl+Z los devuelve |
 | pytest | `backend/tests/test_db_scope.py` (1) | Toda ruta confirma su transacción antes de responder |
@@ -2037,7 +2129,7 @@ también en XLSX y ODS), ~~evaluar fórmula y ventana de
 inspección~~ (✅, ver 2.21, la inspección también en XLSX), ~~objetos de dibujo: imágenes, formas, íconos y
 cuadros de texto~~ (✅, ver 2.22, también en XLSX; en ODS, las imágenes), gráficos (🔧 ver 2.23: el servidor, la
 hoja y XLSX están listos; ODS queda para después), tablas dinámicas (🔧 ver 2.24: el servidor, la interfaz
-y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) y lo que queda (Ir a especial, dividir ventana, vistas, temas, comprobar accesibilidad, casillas,
+y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) ~~Ir a especial y selección de varias áreas~~ (✅, ver 2.25), ~~dividir ventana~~ (✅, ver 2.26), ~~vistas personalizadas~~ (✅, ver 2.27; en XLSX, después) y lo que queda (temas, comprobar accesibilidad, casillas,
 símbolo, ecuación, dibujo, diagrama e imagen en celda). Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).
 

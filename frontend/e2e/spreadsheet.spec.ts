@@ -2529,6 +2529,307 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('go to special and several areas: blanks with Enter and Ctrl+Enter, constants in bold, formulas cleared at once, commands that need one range, Ctrl+click and reload', async ({ page, isMobile }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    // Una lista con huecos en la primera columna (el caso clásico de «llenar los blancos con el de arriba»).
+    for (const [ref, text] of [['A1', 'Norte'], ['B1', '100'], ['B2', '200'], ['B3', '300'], ['A4', 'Sur'], ['B4', '400'], ['B5', '500']]) {
+      await typeIn(page, ref!, text!);
+    }
+    await expect(cell(page, 'B5')).toHaveText('500');
+    const status = (text: string) => page.getByRole('status').filter({ hasText: text });
+
+    // Inicio → Ir a especial → Celdas en blanco, dentro de lo elegido: quedan A2:A3 y A5 (dos áreas).
+    await goTo(page, 'A1:B5');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Ir a especial' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Ir a especial' });
+    await expect(dialog.getByLabel('Constantes')).toBeChecked();
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByLabel('Celdas en blanco').check();
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(status('3 celdas elegidas, en 2 áreas.')).toBeVisible();
+    await expect(nameBox(page)).toHaveValue('A2');
+    await expect(cell(page, 'A2')).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, 'A5')).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, 'A4')).toHaveAttribute('aria-selected', 'false');
+    // Enter recorre las celdas elegidas, de un área a la otra, y vuelve al principio.
+    await page.keyboard.press('Enter');
+    await expect(nameBox(page)).toHaveValue('A3');
+    await page.keyboard.press('Enter');
+    await expect(nameBox(page)).toHaveValue('A5');
+    await page.keyboard.press('Enter');
+    await expect(nameBox(page)).toHaveValue('A2');
+    // Ctrl+Enter: la fórmula va a todas, movida como al copiarla (cada hueco toma el de arriba).
+    await page.keyboard.type('=A1');
+    await page.keyboard.press('Control+Enter');
+    await expect(cell(page, 'A2')).toHaveText('Norte');
+    await expect(cell(page, 'A3')).toHaveText('Norte');
+    await expect(cell(page, 'A5')).toHaveText('Sur');
+    await expect(cell(page, 'A5')).toHaveAttribute('aria-selected', 'true'); // lo elegido sigue igual
+
+    // Lo que solo funciona con un rango avisa en lugar de hacerse a medias.
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Copiar Ctrl+C' }).click();
+    await expect(status('Este comando no se puede usar con varias áreas elegidas.')).toBeVisible();
+
+    // Inicio → Seleccionar constantes, desde una celda: en toda la hoja. Negrita las cambia todas; las fórmulas no.
+    await goTo(page, 'A1');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Seleccionar constantes' }).click();
+    await expect(status('7 celdas elegidas, en 4 áreas.')).toBeVisible();
+    await page.getByRole('button', { name: 'Negrita' }).click();
+    await expect(cell(page, 'B3')).toHaveCSS('font-weight', '700');
+    await expect(cell(page, 'A4')).toHaveCSS('font-weight', '700');
+    await expect(cell(page, 'A2')).toHaveCSS('font-weight', '400');
+
+    // Seleccionar fórmulas y Suprimir: se borran las tres de una vez, y se deshacen juntas.
+    await goTo(page, 'A1');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Seleccionar fórmulas' }).click();
+    await expect(status('3 celdas elegidas, en 2 áreas.')).toBeVisible();
+    await page.keyboard.press('Delete');
+    await expect(cell(page, 'A3')).toHaveText('');
+    await expect(cell(page, 'A5')).toHaveText('');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(cell(page, 'A3')).toHaveText('Norte');
+    await expect(cell(page, 'A5')).toHaveText('Sur');
+
+    // Si no hay nada que elegir, el cuadro lo dice y sigue abierto.
+    await goTo(page, 'A1');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Ir a especial' }).click();
+    await dialog.getByLabel('Validación de datos').check();
+    await dialog.getByRole('button', { name: 'Aceptar' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('No se encontraron celdas.');
+    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    if (!isMobile) {
+      // Ctrl+clic agrega celdas a lo elegido; Suprimir borra las dos (y nada en medio).
+      await goTo(page, 'B2');
+      await cell(page, 'B4').click({ modifiers: ['Control'] });
+      await expect(cell(page, 'B2')).toHaveAttribute('aria-selected', 'true');
+      await expect(cell(page, 'B3')).toHaveAttribute('aria-selected', 'false');
+      await page.keyboard.press('Delete');
+      await expect(cell(page, 'B4')).toHaveText('');
+      await expect(cell(page, 'B2')).toHaveText('');
+      await expect(cell(page, 'B3')).toHaveText('300');
+      await page.getByRole('button', { name: 'Deshacer' }).click();
+      await expect(cell(page, 'B4')).toHaveText('400');
+      // Un clic normal deja una sola celda.
+      await cell(page, 'C1').click();
+      await expect(cell(page, 'B2')).toHaveAttribute('aria-selected', 'false');
+      await expect(nameBox(page)).toHaveValue('C1');
+    }
+
+    // Todo está guardado: al recargar siguen los huecos llenos y la negrita.
+    await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible();
+    await page.reload();
+    await expect(cell(page, 'A3')).toHaveText('Norte');
+    await expect(cell(page, 'A5')).toHaveText('Sur');
+    await expect(cell(page, 'B3')).toHaveCSS('font-weight', '700');
+    expect(errors).toEqual([]);
+  });
+
+  test('split window: four panes from the active cell, shared selection, panes that scroll together, move and remove the bars, and not with frozen panes', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Arriba');
+    await typeIn(page, 'D5', 'Centro');
+    const grids = page.getByRole('grid');
+    const pane = (id: string) => page.locator(`.rc-split__pane[data-pane="${id}"]`);
+    const at = (id: string, row: number, col: number) => pane(id).locator(`[role="gridcell"][aria-rowindex="${row}"][aria-colindex="${col}"]`);
+    const body = (id: string) => pane(id).locator('.rc-grid-body');
+    const split = page.getByRole('menuitemcheckbox', { name: 'Dividir ventana' });
+
+    // Vista → Dividir ventana desde D5: cuatro paneles, arriba y a la izquierda de D5, con D5 al principio del de abajo a la derecha.
+    await goTo(page, 'D5');
+    await menu(page, 'Vista').click();
+    await expect(split).toHaveAttribute('aria-checked', 'false');
+    await split.click();
+    await expect(grids).toHaveCount(4);
+    await expect(page.getByRole('grid', { name: 'Cuadrícula de la hoja · panel inferior derecho' })).toBeVisible();
+    await expect(page.getByRole('separator')).toHaveCount(2);
+    await expect(at('br', 5, 4)).toHaveText('Centro');
+    await expect(at('tl', 1, 1)).toHaveText('Arriba');
+    // Los títulos de columnas van solo arriba y los de filas solo a la izquierda.
+    await expect(pane('tl').locator('.rc-grid-colheads')).toHaveCount(1);
+    await expect(pane('bl').locator('.rc-grid-colheads')).toHaveCount(0);
+    await expect(pane('tr').locator('.rc-grid-rowheads')).toHaveCount(0);
+    const axe = await new AxeBuilder({ page }).include('.rc-split').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+
+    // Lo elegido es uno solo: un clic en un panel lo marca en todos y lo que se escribe va ahí.
+    await at('tl', 1, 1).click();
+    await expect(nameBox(page)).toHaveValue('A1');
+    await expect(pane('tl')).toHaveClass(/is-active/);
+    await page.keyboard.type('Hola');
+    await page.keyboard.press('Enter');
+    await expect(at('tl', 1, 1)).toHaveText('Hola');
+    await at('br', 5, 4).click();
+    await expect(nameBox(page)).toHaveValue('D5');
+    await expect(pane('br')).toHaveClass(/is-active/);
+    await expect(at('tl', 1, 1)).toHaveAttribute('aria-selected', 'false');
+
+    // Los paneles de una misma fila bajan juntos; los de arriba se quedan donde estaban.
+    const scrolled = (id: string, axis: 'scrollTop' | 'scrollLeft') => body(id).evaluate((el, k) => el[k as 'scrollTop'], axis);
+    const topBefore = await scrolled('tl', 'scrollTop');
+    const brTop = await body('br').evaluate((el) => { el.scrollTop += 600; return el.scrollTop; });
+    await expect.poll(async () => Math.abs((await scrolled('bl', 'scrollTop')) - brTop) < 2).toBe(true);
+    expect(await scrolled('tl', 'scrollTop')).toBe(topBefore);
+    const leftBefore = await scrolled('bl', 'scrollLeft');
+    const trLeft = await body('tr').evaluate((el) => { el.scrollLeft += 300; return el.scrollLeft; });
+    await expect.poll(async () => Math.abs((await scrolled('br', 'scrollLeft')) - trLeft) < 2).toBe(true);
+    expect(await scrolled('bl', 'scrollLeft')).toBe(leftBefore);
+
+    // Las barras se mueven con las flechas; doble clic quita una.
+    const barH = page.getByRole('separator', { name: /División horizontal/ });
+    const before = Number(await barH.getAttribute('aria-valuenow'));
+    await barH.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(barH).toHaveAttribute('aria-valuenow', String(before + 10));
+    await page.getByRole('separator', { name: /División vertical/ }).dblclick();
+    await expect(grids).toHaveCount(2);
+    await expect(page.getByRole('grid', { name: 'Cuadrícula de la hoja · panel inferior' })).toBeVisible();
+
+    // Otra vez Vista → Dividir ventana la quita.
+    await menu(page, 'Vista').click();
+    await expect(split).toHaveAttribute('aria-checked', 'true');
+    await split.click();
+    await expect(grids).toHaveCount(1);
+    await expect(page.getByRole('grid', { name: 'Cuadrícula de la hoja', exact: true })).toBeVisible();
+
+    // Con filas inmovilizadas no se divide (como en Excel, una cosa u otra).
+    await menu(page, 'Vista').click();
+    await page.getByRole('menuitem', { name: 'Inmovilizar fila superior' }).click();
+    await menu(page, 'Vista').click();
+    await split.click();
+    await expect(page.getByRole('status').filter({ hasText: 'primero moviliza los paneles' })).toBeVisible();
+    await expect(grids).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('custom views: save how the workbook looks, change it, show each view again, undo, reload, replace and delete', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    await typeIn(page, 'A1', 'Zona');
+    await typeIn(page, 'A2', 'Norte');
+    await typeIn(page, 'A3', 'Sur');
+    await typeIn(page, 'A4', 'Norte');
+    const zoom = page.getByLabel('Zoom', { exact: true });
+    const frozen = page.locator('.rc-grid-frozen--top');
+    const gridlines = page.getByRole('menuitemcheckbox', { name: 'Líneas de cuadrícula' });
+    const views = page.getByRole('dialog', { name: 'Vistas personalizadas' });
+    const adding = page.getByRole('dialog', { name: 'Agregar vista' });
+    const openViews = async () => {
+      await menu(page, 'Vista').click();
+      await page.getByRole('menuitem', { name: 'Vistas personalizadas' }).click();
+      await expect(views).toBeVisible();
+    };
+    const addView = async (name: string, print = true) => {
+      await openViews();
+      await views.getByRole('button', { name: 'Agregar…' }).click();
+      await adding.getByLabel('Nombre').fill(name);
+      if (!print) await adding.getByLabel('Configuración de impresión').uncheck();
+      await adding.getByRole('button', { name: 'Aceptar' }).click();
+    };
+    const showView = async (name: string) => {
+      await openViews();
+      await views.getByLabel(name, { exact: true }).check();
+      await views.getByRole('button', { name: 'Mostrar' }).click();
+      await expect(views).toBeHidden();
+    };
+
+    // Sin vistas todavía; «Completa» guarda cómo se ve ahora (B3 elegida, zoom al 100 %, todo a la vista).
+    await goTo(page, 'B3');
+    await openViews();
+    await expect(views.getByText(/todavía no tiene vistas/)).toBeVisible();
+    await expect(views.getByRole('button', { name: 'Mostrar' })).toBeDisabled();
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await views.getByRole('button', { name: 'Cerrar' }).last().click();
+    await addView('Completa');
+    await expect(page.getByText('Vista «Completa» guardada.')).toBeVisible();
+    await expect(adding).toBeHidden();
+
+    // Se cambia lo que se ve: fila 3 oculta, fila superior inmovilizada, sin líneas de cuadrícula, zoom al 150 % y D10.
+    await goTo(page, 'A3');
+    await menu(page, 'Inicio').click();
+    await page.getByRole('menuitem', { name: 'Ocultar filas' }).click();
+    await expect(cell(page, 'A3')).toHaveCount(0);
+    await menu(page, 'Vista').click();
+    await page.getByRole('menuitem', { name: 'Inmovilizar fila superior' }).click();
+    await expect(frozen).toHaveCount(1);
+    await menu(page, 'Vista').click();
+    await gridlines.click();
+    await zoom.selectOption('1.5');
+    await goTo(page, 'D10');
+    await addView('Trabajo', false);
+    await expect(page.getByText('Vista «Trabajo» guardada.')).toBeVisible();
+
+    // Mostrar «Completa»: todo vuelve a como estaba.
+    await showView('Completa');
+    await expect(page.getByText('Vista «Completa».')).toBeVisible();
+    await expect(nameBox(page)).toHaveValue('B3');
+    await expect(zoom).toHaveValue('1');
+    await expect(cell(page, 'A3')).toHaveText('Sur');
+    await expect(frozen).toHaveCount(0);
+    await menu(page, 'Vista').click();
+    await expect(gridlines).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    // Deshacer devuelve lo de la hoja (la fila oculta y lo inmovilizado).
+    await page.getByRole('grid').focus();
+    await page.keyboard.press('Control+z');
+    await expect(frozen).toHaveCount(1);
+    await expect(cell(page, 'A3')).toHaveCount(0);
+    await page.keyboard.press('Control+y');
+    await expect(frozen).toHaveCount(0);
+
+    // Las vistas se guardan con el libro: después de recargar, «Trabajo» vuelve a lo de antes.
+    await page.reload();
+    await expect(cell(page, 'A1')).toHaveText('Zona');
+    await openViews();
+    await expect(views.getByRole('radio')).toHaveCount(2);
+    await views.getByRole('button', { name: 'Cerrar' }).last().click();
+    await showView('Trabajo');
+    await expect(nameBox(page)).toHaveValue('D10');
+    await expect(zoom).toHaveValue('1.5');
+    await expect(frozen).toHaveCount(1);
+    await expect(cell(page, 'A3')).toHaveCount(0);
+    await menu(page, 'Vista').click();
+    await expect(gridlines).toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Escape');
+
+    // Agregar con un nombre que ya existe pregunta antes de reemplazar; Eliminar pide confirmar.
+    await addView('completa');
+    await expect(adding.getByRole('alert')).toContainText('Ya hay una vista llamada «Completa»');
+    await adding.getByRole('button', { name: 'Reemplazar' }).click();
+    await expect(page.getByText('Vista «completa» guardada.')).toBeVisible();
+    await openViews();
+    await views.getByLabel('Trabajo', { exact: true }).check();
+    await views.getByRole('button', { name: 'Eliminar' }).click();
+    await views.getByRole('alert').getByRole('button', { name: 'Eliminar' }).click();
+    await expect(views.getByRole('radio')).toHaveCount(1);
+    await expect(views.getByLabel('completa', { exact: true })).toBeChecked();
+    await views.getByRole('button', { name: 'Cerrar' }).last().click();
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

@@ -16,7 +16,7 @@ export const READ_ONLY_OK = new Set(['open', 'recent', 'export', 'download', 'in
   'gridlines', 'headings', 'outlineSymbols', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'fullscreen', 'newWindow', 'shortcuts', 'save',
   'showFormulas', 'errorCheck', 'tracePrecedents', 'traceDependents', 'evaluate', 'watchWindow', 'functionList', 'nameManager', 'xmlExport',
   'print', 'printPreview', 'printView', 'normalView', 'pageBreakPreview', 'selectObjects', 'selectionPane', 'objectFormat', 'saveChartImage',
-  'pivotFieldList']);
+  'pivotFieldList', 'goToSpecial', 'selectFormulas', 'selectConstants', 'selectCondFormats', 'selectValidation', 'split']);
 
 export const PALETTE = ['#F4F7FB', '#B3BCCB', '#8590A3', '#4A5568', '#1F2633', '#030407', '#B8F0CC', '#7DD3FC', '#C4B5FD', '#F9A8D4', '#FCA5A5', '#FCD34D',
   '#22C55E', '#0EA5E9', '#8B5CF6', '#EC4899', '#EF4444', '#F59E0B', '#166534', '#075985', '#5B21B6', '#9D174D', '#991B1B', '#92400E'];
@@ -313,7 +313,7 @@ export function Toolbar(p: ToolbarProps) {
 
 export function FormulaBar({ address, value, editing, readOnly, onAddress, onFocusEdit, onChange, onCommit, onCancel, fns, names = [] }: {
   address: string; value: string; editing: boolean; readOnly: boolean; onAddress: (text: string) => boolean;
-  onFocusEdit: () => void; onChange: (v: string) => void; onCommit: () => void; onCancel: () => void; fns: FunctionInfo[];
+  onFocusEdit: () => void; onChange: (v: string) => void; onCommit: (all: boolean) => void; onCancel: () => void; fns: FunctionInfo[];
   /** Nombres definidos de la hoja: se sugieren al escribir y se pueden elegir en el cuadro de nombres. */
   names?: DefinedName[];
 }) {
@@ -362,7 +362,7 @@ export function FormulaBar({ address, value, editing, readOnly, onAddress, onFoc
           if (editing && assist.onKeyDown(e)) return;
           if (e.key === 'Enter') {
             e.preventDefault();
-            onCommit();
+            onCommit(e.ctrlKey || e.metaKey); // Ctrl+Enter: en todas las celdas elegidas
           } else if (e.key === 'Escape') {
             e.preventDefault();
             onCancel();

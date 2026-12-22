@@ -230,6 +230,9 @@
 .rc-cell.is-error { color: var(--rc-danger); }
 .rc-cell.is-formula { font-family: 'Roboto Mono', ui-monospace, monospace; color: var(--rc-text-secondary); }
 .rc-sel { position: absolute; box-sizing: border-box; z-index: 2; pointer-events: none; border: 1px solid var(--rc-accent); background: rgba(184, 240, 204, 0.07); }
+/* Selección múltiple (Ctrl+clic o «Ir a especial»): cada área va sombreada y con un borde fino; donde dos áreas se
+   enciman, el sombreado se suma (como Excel). */
+.rc-sel--area { border-style: dotted; background: color-mix(in srgb, var(--rc-accent) 16%, transparent); }
 .rc-sel__active { position: absolute; box-sizing: border-box; z-index: 3; pointer-events: none; border: 2px solid var(--rc-accent); }
 .rc-sel--clip { background: none; border: 2px dashed var(--rc-accent-strong); animation: rc-clip 1.2s linear infinite; }
 @keyframes rc-clip { 50% { border-color: rgba(184, 240, 204, 0.35); } }
@@ -887,3 +890,32 @@
   .rc-chart-dialog__body, .rc-chart-data__grid { grid-template-columns: minmax(0, 1fr); }
   .rc-chart-dialog__list { max-height: 180px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
+
+/* Ir a especial: dos columnas de opciones (una en el teléfono); las que acompañan a una opción van sangradas debajo. */
+.rc-sheet-special { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 24px; }
+.rc-sheet-special__legend { grid-column: 1 / -1; padding: 0; margin-bottom: 4px; font-size: var(--rc-fs-sm); color: var(--rc-text-muted); }
+.rc-sheet-special__col { display: grid; gap: 6px; align-content: start; }
+.rc-sheet-special__sub { border: 0; margin: 4px 0 0 24px; padding: 0; display: grid; gap: 4px; }
+@media (max-width: 520px) { .rc-sheet-special { grid-template-columns: minmax(0, 1fr); } }
+
+/* Vista → Dividir ventana: dos o cuatro paneles con una barra entre ellos (se arrastra, o se mueve con las flechas). */
+.rc-split { position: absolute; inset: 0; }
+.rc-split__pane { position: absolute; overflow: hidden; }
+.rc-split__bar { position: absolute; z-index: 6; background: var(--rc-sheet-head); border: 1px solid var(--rc-sheet-grid); touch-action: none; }
+.rc-split__bar::before { content: ''; position: absolute; inset: -6px; }
+.rc-split__bar--y { left: 0; right: 0; cursor: row-resize; }
+.rc-split__bar--x { top: 0; bottom: 0; cursor: col-resize; }
+.rc-split__bar:hover, .rc-split__bar:focus-visible { background: color-mix(in srgb, var(--rc-accent) 35%, var(--rc-sheet-head)); }
+.rc-split__bar:focus-visible { outline: 2px solid var(--rc-accent); outline-offset: -1px; }
+.rc-split__ghost { position: absolute; z-index: 7; pointer-events: none; background: color-mix(in srgb, var(--rc-accent) 55%, transparent); }
+.rc-split__ghost--y { left: 0; right: 0; }
+.rc-split__ghost--x { top: 0; bottom: 0; }
+
+/* Vista → Vistas personalizadas */
+.rc-sheet-views__list { margin: 0; padding: 4px 6px; display: grid; gap: 2px; max-height: 260px; overflow-y: auto; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }
+.rc-sheet-views__item { padding: 4px 6px; border-radius: var(--rc-radius-sm); }
+.rc-sheet-views__item:has(input:checked) { background: var(--rc-glass-bg-strong); }
+.rc-sheet-views__include { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rc-sheet-views__hint { margin: 0; font-size: var(--rc-fs-sm); color: var(--rc-text-muted); }
+.rc-sheet-views__confirm { margin: 0; display: grid; gap: 8px; font-size: var(--rc-fs-sm); }
+.rc-sheet-views__confirm p { margin: 0; }

@@ -41,7 +41,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     { id: 'autosum', phase: 2, shortcut: 'Alt+=' }, ...at(5, 'flashFill'), { id: 'find', phase: 4, shortcut: 'Ctrl+F' }, { id: 'replace', phase: 4, shortcut: 'Ctrl+H' },
     ...at(4, 'sortAsc', 'sortDesc', 'sort'), { id: 'filter', phase: 4, shortcut: 'Ctrl+Shift+L' },
     { id: 'fillDown', phase: 1, shortcut: 'Ctrl+D' }, { id: 'fillRight', phase: 1, shortcut: 'Ctrl+R' },
-    { id: 'goTo', phase: 1, shortcut: 'Ctrl+G' }, ...at(4, 'goToSpecial', 'selectObjects'), sep,
+    { id: 'goTo', phase: 1, shortcut: 'Ctrl+G' }, ...at(4, 'goToSpecial', 'selectFormulas', 'selectConstants', 'selectCondFormats', 'selectValidation', 'selectObjects'), sep,
     ...at(1, 'clearAll', 'clearContents', 'clearFormats'),
   ],
   insert: [
@@ -168,7 +168,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'renameTable', 'resizeTable', 'convertToRange', 'tableHeaderRow', 'tableTotalRow', 'tableBandedRows', 'tableFirstCol', 'tableLastCol',
   'tableBandedCols', 'tableFilterButton', 'tableStyles',
   'group', 'ungroup', 'showDetail', 'hideDetail', 'clearOutline', 'outlineSettings', 'subtotals', 'outlineSymbols',
-  'evaluate', 'watchWindow',
+  'evaluate', 'watchWindow', 'goToSpecial', 'selectFormulas', 'selectConstants', 'selectCondFormats', 'selectValidation',
   'image', 'imageOverCells', 'shapes', 'icons', 'textBox', 'selectObjects', 'alignObjects', 'groupObjects', 'ungroupObjects', 'selectionPane',
   'objectFormat', 'editText', 'altText', 'bringToFront', 'bringForward', 'sendBackward', 'sendToBack', 'rotateRight', 'rotateLeft', 'flipVertical',
   'flipHorizontal', 'duplicateObjects', 'deleteObjects',
@@ -178,6 +178,8 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'pivotSubtotalsBottom', 'pivotSubtotalsTop', 'pivotGrandOff', 'pivotGrandOn', 'pivotGrandRows', 'pivotGrandCols', 'pivotCompact', 'pivotOutline',
   'pivotTabular', 'pivotStyleLight', 'pivotStyleMedium', 'pivotStyleNone', 'pivotChart',
   'slicers', 'slicerSettings', 'slicerItems', 'slicerClear',
+  'split',
+  'customViews',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

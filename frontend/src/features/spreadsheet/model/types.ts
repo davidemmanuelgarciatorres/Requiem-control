@@ -59,11 +59,24 @@ export type SheetMeta = {
 /** Nombre definido: `scope` es la hoja donde vale (null = todo el libro). La fórmula lleva hoja y referencias fijas. */
 export type DefinedName = { name: string; scope: string | null; formula: string; comment: string | null };
 
+/** Vista personalizada (Vista → Vistas personalizadas): cómo se ve el libro, con un nombre. `null` en lo de cada hoja:
+ * la vista no lo incluye (las dos casillas al agregarla). */
+export type CustomSheetView = {
+  sheet: string; active: [number, number]; sel: [number, number, number, number]; top: [number, number]; frozen: [number, number];
+  hidden_rows: number[][] | null; hidden_cols: number[][] | null; auto_filter: Record<string, unknown> | null; page_setup: Record<string, unknown> | null;
+};
+export type CustomView = {
+  name: string; sheet: string; zoom: number; gridlines: boolean; headings: boolean; formulas: boolean; print: boolean; hidden: boolean;
+  sheets: CustomSheetView[];
+};
+
 export type WorkbookSettings = { locale: 'es-MX' | 'es-ES' | 'en-US'; decimal: '.' | ','; dmy: boolean; timezone: string; calc: 'auto' | 'manual' };
 
 export type Workbook = {
   id: string; name: string; revision: number; settings: WorkbookSettings; created_at: string; updated_at: string;
   deleted_at: string | null; sheets: SheetMeta[]; names: DefinedName[];
+  /** Vistas personalizadas del libro (las ve todo el que lo abre). */
+  views?: CustomView[];
   /** Al abrir, quien puede editar pide recalcular: libros de antes del motor de cálculo o con HOY(), AHORA()… */
   needs_recalc?: 'all' | 'volatile' | null;
 };
@@ -75,7 +88,7 @@ export type Op = { type: string; sheet?: string; [key: string]: unknown };
 
 export type OpsResult = {
   revision: number; op_id: number; inverse: Op[]; stale: boolean; new_sheet: string | null; refetch: string[];
-  cells: (Cell & { sheet: string })[]; sheets: SheetMeta[]; names: DefinedName[];
+  cells: (Cell & { sheet: string })[]; sheets: SheetMeta[]; names: DefinedName[]; views?: CustomView[];
   /** Datos extra de algunas operaciones (Reemplazar: cuántas veces, en cuántas celdas y cuántas se saltaron;
    * Ordenar: cuántas filas o columnas cambiaron de lugar; Insertar → Tabla: la tabla nueva; Convertir en rango: si la
    * tabla era demasiado grande para conservar su estilo como formato de las celdas). */
@@ -87,6 +100,8 @@ export type OpsResult = {
     /** Tabla dinámica: la que se guardó (con el rango que ocupa) y cuántas se actualizaron. */
     pivot?: { id: string; name: string; range: [number, number, number, number] };
     pivots_refreshed?: number;
+    /** Vista → Vistas personalizadas → Mostrar: lo que pone la página (la hoja activa, el zoom y lo que se muestra). */
+    view?: { name: string; sheet: string; zoom: number; gridlines: boolean; headings: boolean; formulas: boolean };
   };
 };
 

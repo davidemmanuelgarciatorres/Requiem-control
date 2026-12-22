@@ -64,7 +64,7 @@ y no finge.
 | Pagos con Stripe (Checkout, portal, webhooks) | Sin claves: «Los pagos en línea todavía no están disponibles»; en la página pública, «La contratación de Premium estará disponible próximamente» si tampoco hay transferencia | Cuenta de Stripe del propietario. **Nunca se probó contra Stripe real** |
 | IA real (Gemini; Claude listo como proveedor adicional) | Sin clave: proveedor simulado con insignia | Clave del proveedor (capa gratuita de Gemini o de pago). **Nunca se hizo una llamada real** |
 | Facturas CFDI (Facturapi) | Apagada sin `FACTURAPI_KEY` | Cuenta de Facturapi y revisión fiscal |
-| Spreadsheet: «Ir a especial» | El servidor ya está (`special.py`, probado); en la interfaz sigue «Próximamente» | Selección de varias áreas y el cuadro de diálogo |
+| Spreadsheet: «Ir a especial» y varias áreas | ✅ Terminado después de la candidata (22 de diciembre): el cuadro, los atajos de «Buscar y seleccionar», Ctrl+clic y Ctrl+Enter; probado en servidor, Vitest y Playwright (escritorio y teléfono) | Notas y «Matriz actual» (la hoja aún no tiene notas ni fórmulas de matriz) |
 | Spreadsheet: 115 opciones de menú de fases posteriores (compartir, comentarios, versiones, relleno rápido, transformar datos, macros, etc.) | Desactivadas con «Próximamente»; una prueba exige que cada opción disponible haga algo | Fases 4m a 11 del plan de Spreadsheet |
 | Spreadsheet: gráficos en ODS, Superficie, Mapa, Minigráficos; configuración de página en ODS; PDF en el servidor | «Próximamente» o documentado | Ver SPREADSHEET.md |
 | Eliminar la cuenta personal (no la organización) | Por solicitud escrita (derechos ARCO, como dice el aviso de privacidad) | Botón en Configuración |

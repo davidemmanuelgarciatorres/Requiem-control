@@ -47,6 +47,7 @@ from app.sheets import pivots as pv
 from app.sheets import slicers as slc
 from app.sheets import subtotals as sbt
 from app.sheets import tables as tbl
+from app.sheets import views as vw
 from app.sheets import watches as wt
 from app.sheets.calc import lexer as fx
 from app.sheets.calc import rewrite as rw
@@ -210,7 +211,8 @@ class EnterAll(_SheetOp):
 
 class StyleRanges(_SheetOp):
     type: Literal["style"]
-    ranges: list[list[int]] = Field(min_length=1, max_length=20)
+    # Tantas áreas como una selección múltiple (p. ej. de «Ir a especial»); el total de celdas lo limita MAX_STYLE_AREA.
+    ranges: list[list[int]] = Field(min_length=1, max_length=special.MAX_AREAS)
     patch: StylePatch
     visible: bool = False  # solo lo que se ve: como Excel, las filas que oculta el filtro no cambian
 
@@ -220,7 +222,7 @@ class CellStyleApply(_SheetOp):
     estilo y la celda lo recuerda (`cell_styles.patch_for`)."""
 
     type: Literal["cell_style"]
-    ranges: list[list[int]] = Field(min_length=1, max_length=20)
+    ranges: list[list[int]] = Field(min_length=1, max_length=special.MAX_AREAS)  # como «style»
     name: str
     visible: bool = False  # solo lo que se ve, como «style»
 
@@ -438,6 +440,51 @@ class WatchesSet(_SheetOp):
 
     type: Literal["watches"]
     cells: list[list[int]] = Field(max_length=wt.MAX_WATCHES)
+
+
+class ViewCells(BaseModel):
+    """Lo que sabe la página de una hoja al guardar una vista: la celda activa, lo elegido y la primera celda que se
+    ve."""
+
+    model_config = ConfigDict(extra="forbid")
+    sheet: uuid.UUID
+    active: list[int] = Field(min_length=2, max_length=2)
+    sel: list[int] = Field(min_length=4, max_length=4)
+    top: list[int] = Field(min_length=2, max_length=2)
+
+
+class ViewAdd(BaseModel):
+    """Vista → Vistas personalizadas → Agregar: guarda cómo se ve el libro con un nombre (si ya hay una con ese
+    nombre, la reemplaza). Lo de la página (hoja activa, zoom, lo que se muestra y la selección de cada hoja) llega
+    aquí; lo de cada hoja (inmovilizar, filas y columnas ocultas, filtro, impresión) lo toma el servidor."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["view_add"]
+    name: str = Field(min_length=1, max_length=vw.NAME_MAX)
+    sheet: uuid.UUID
+    zoom: float = Field(default=1, ge=0.1, le=4)
+    gridlines: bool = True
+    headings: bool = True
+    formulas: bool = False
+    print: bool = True
+    hidden: bool = True
+    cells: list[ViewCells] = Field(default_factory=list, max_length=500)
+
+
+class ViewName(BaseModel):
+    """Mostrar (`view_show`) o eliminar (`view_delete`) una vista por su nombre."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["view_show", "view_delete"]
+    name: str = Field(min_length=1, max_length=vw.NAME_MAX)
+
+
+class ViewsRestore(BaseModel):
+    """Las vistas tal como estaban: la inversa de agregar o eliminar una."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["views_restore"]
+    views: list[dict[str, Any]] = Field(max_length=vw.MAX_VIEWS)
 
 
 class PivotPut(BaseModel):
@@ -925,6 +972,9 @@ Op = Annotated[
     | PivotRefresh
     | PivotDelete
     | PivotsRestore
+    | ViewAdd
+    | ViewName
+    | ViewsRestore
     | RecalcOp,
     Field(discriminator="type"),
 ]
@@ -3028,6 +3078,121 @@ class Applier:
         sheet.page_setup = page.dump(op.setup)
         return [{"type": "page_setup", "sheet": str(sheet.id), "setup": page.load(before).model_dump()}]
 
+    # ---- vistas personalizadas (Vista → Vistas personalizadas)
+
+    def _views_inverse(self) -> list[dict[str, Any]]:
+        return [{"type": "views_restore", "views": vw.dump(vw.load(self.wb.views))}]
+
+    def _op_view_add(self, op: ViewAdd) -> list[dict[str, Any]]:
+        name = " ".join(op.name.split())
+        if not name:
+            raise _limit("sheet.view_name", "Escribe un nombre para la vista.")
+        self.sheet(op.sheet)
+        inverse = self._views_inverse()
+        items = vw.load(self.wb.views)
+        at = vw.find(items, name)
+        if at is None and len(items) >= vw.MAX_VIEWS:
+            raise _limit("sheet.too_many_views", "El libro ya tiene el máximo de vistas.", limit=vw.MAX_VIEWS)
+        known = {c.sheet: c for c in op.cells}
+        sheets: list[vw.SheetView] = []
+        for sh in self.live():
+            c = known.get(sh.id)
+            rows, cols = sh.row_count, sh.col_count
+
+            def cell(v: list[int], rows: int = rows, cols: int = cols) -> list[int]:
+                return [min(max(0, v[0]), rows - 1), min(max(0, v[1]), cols - 1)]
+
+            sel = Rect.from_list([max(0, x) for x in c.sel]) if c else Rect(0, 0, 0, 0)
+            sheets.append(
+                vw.SheetView(
+                    sheet=str(sh.id),
+                    active=cell(c.active) if c else [0, 0],
+                    sel=[*cell([sel.r0, sel.c0]), *cell([sel.r1, sel.c1])],
+                    top=cell(c.top) if c else [0, 0],
+                    frozen=[sh.frozen_rows, sh.frozen_cols],
+                    hidden_rows=[list(x) for x in sh.hidden_rows or []] if op.hidden else None,
+                    hidden_cols=[list(x) for x in sh.hidden_cols or []] if op.hidden else None,
+                    auto_filter=dict(sh.auto_filter or {}) if op.hidden else None,
+                    page_setup=dict(sh.page_setup or {}) if op.print else None,
+                )
+            )
+        view = vw.View(
+            name=name, sheet=str(op.sheet), zoom=op.zoom, gridlines=op.gridlines, headings=op.headings,
+            formulas=op.formulas, print=op.print, hidden=op.hidden, sheets=sheets,
+        )  # fmt: skip
+        if at is None:
+            items.append(view)
+        else:
+            items[at] = view
+        self.wb.views = vw.dump(items)
+        return inverse
+
+    def _view(self, name: str) -> tuple[list[vw.View], int]:
+        items = vw.load(self.wb.views)
+        at = vw.find(items, name)
+        if at is None:
+            raise _limit("sheet.view_missing", "Esa vista ya no existe.", name=name)
+        return items, at
+
+    def _op_view_delete(self, op: ViewName) -> list[dict[str, Any]]:
+        inverse = self._views_inverse()
+        items, at = self._view(op.name)
+        del items[at]
+        self.wb.views = vw.dump(items)
+        return inverse
+
+    def _op_views_restore(self, op: ViewsRestore) -> list[dict[str, Any]]:
+        inverse = self._views_inverse()
+        self.wb.views = vw.dump(vw.load(op.views))
+        return inverse
+
+    def _op_view_show(self, op: ViewName) -> list[dict[str, Any]]:
+        """Mostrar una vista: cada hoja vuelve a como estaba (lo de la página lo pone la página con `info["view"]`)."""
+        items, at = self._view(op.name)
+        view = items[at]
+        inverse: list[dict[str, Any]] = []
+        for sv in view.sheets:
+            try:
+                sheet = self.sheet(uuid.UUID(sv.sheet))
+            except (ApiError, ValueError):
+                continue  # una hoja que ya no existe
+            inverse.append(self._meta_inverse(sheet))
+            sheet.frozen_rows = min(sv.frozen[0], sheet.row_count - 1)
+            sheet.frozen_cols = min(sv.frozen[1], sheet.col_count - 1)
+            if view.hidden and sv.hidden_rows is not None:
+                sheet.hidden_rows = vw.clip_spans(sv.hidden_rows, sheet.row_count)
+            if view.hidden and sv.hidden_cols is not None:
+                sheet.hidden_cols = vw.clip_spans(sv.hidden_cols, sheet.col_count)
+            if view.hidden and sv.auto_filter is not None:
+                self._view_filter(sheet, sv.auto_filter)
+            if view.print and sv.page_setup is not None:
+                setup = page.load(sv.page_setup)
+                area = setup.print_area
+                if area is not None and (area[2] >= sheet.row_count or area[3] >= sheet.col_count):
+                    setup = setup.model_copy(update={"print_area": None})
+                sheet.page_setup = page.dump(setup)
+        self.info["view"] = view.model_dump(include={"name", "sheet", "zoom", "gridlines", "headings", "formulas"})
+        return inverse
+
+    def _view_filter(self, sheet: WorkbookSheet, raw: dict[str, Any]) -> None:
+        """El filtro de la hoja en la vista, aplicado a los datos de ahora. Si ya no cabe (la hoja cambió), se deja como
+        se guardó; si la vista no tenía filtro, se quita."""
+        state = filtering.load(raw) if raw else None
+        if state is None:
+            sheet.auto_filter = {}
+            return
+        rect = state.rect
+        if rect.r1 >= sheet.row_count or rect.c1 >= sheet.col_count:
+            return
+        if any(t.rect.intersects(rect) for t in tbl.load(sheet.tables)):
+            return
+        try:
+            if state.columns or state.advanced is not None:
+                self._refilter(sheet, state)
+        except ApiError:
+            pass  # p. ej. los criterios de un filtro avanzado ya no existen: queda como se guardó
+        sheet.auto_filter = filtering.dump(state)
+
     # ---- hojas
 
     def _unique_name(self, wanted: str, exclude: uuid.UUID | None = None) -> str:
@@ -4914,6 +5079,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "objects"
     if types <= {"pivot_put", "pivot_refresh", "pivot_delete", "pivots_restore"}:
         return "pivot"
+    if types <= {"view_add", "view_delete", "view_show", "views_restore"}:
+        return "views"
     if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

@@ -204,6 +204,23 @@ def test_clearing_several_areas_with_one_undo(client):
     apply(client, wb, {"type": "clear", "sheet": s}, status=422)
 
 
+def test_formatting_many_areas_at_once_with_one_undo(client):
+    """Una selección de «Ir a especial» puede tener cientos de áreas: el formato y los estilos de celda las cambian
+    todas en una sola operación (el total de celdas sigue limitado)."""
+    client.register("ana@example.com")
+    wb, s = new_book(client)
+    spots = [[r, c, r, c] for r in range(0, 30, 2) for c in range(0, 6, 2)]  # 45 celdas separadas
+    res = apply(client, wb, {"type": "style", "sheet": s, "ranges": spots, "patch": {"b": True}})
+    got = cells(client, wb, s)
+    assert {k for k, v in got.items() if (v.get("s") or {}).get("b")} == {(r, c) for r, c, _, _ in spots}
+    apply(client, wb, *res["inverse"], kind="undo")
+    assert not any((v.get("s") or {}).get("b") for v in cells(client, wb, s).values())
+    apply(client, wb, {"type": "cell_style", "sheet": s, "ranges": spots, "name": "Good"})
+    assert all((cells(client, wb, s)[(r, c)].get("s") or {}).get("cn") == "Good" for r, c, _, _ in spots)
+    too_many = [[r, 0, r, 0] for r in range(0, 2 * (special.MAX_AREAS + 1), 2)]
+    apply(client, wb, {"type": "style", "sheet": s, "ranges": too_many, "patch": {"b": True}}, status=422)
+
+
 def test_ctrl_enter_fills_every_chosen_cell(client):
     client.register("ana@example.com")
     wb, s = new_book(client)

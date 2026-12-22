@@ -11,7 +11,7 @@ import { PageHeader } from '../modules/PageHeader';
 import { sheetsApi } from './api';
 import { FormulaBar, MenuBar, PromptDialog, READ_ONLY_OK, SheetTabs, StatusBar, Toolbar, type BorderKind, type Stats } from './Chrome';
 import {
-  availableHandlers, defaultShift, shiftOps, wholeLines, type ChartAction, type CommandContext, type ObjectAction, type OutlineAction, type ShiftChoice, type ShiftMode,
+  availableHandlers, defaultShift, shiftOps, SINGLE_AREA_ONLY, wholeLines, type ChartAction, type CommandContext, type ObjectAction, type OutlineAction, type ShiftChoice, type ShiftMode,
   type TableOption,
 } from './commands';
 import { ChartTypeDialog, SelectDataDialog, seriesForRange } from './ChartDialog';
@@ -36,6 +36,9 @@ import { EMPTY_FIND, FindPanel, type FindMemory, type FindMode } from './FindPan
 import { FilterMenu } from './FilterMenu';
 import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './FormulaDialogs';
 import { EvaluateDialog } from './EvaluateDialog';
+import { GoToSpecialDialog } from './GoToSpecialDialog';
+import { CustomViewsDialog, viewKey } from './CustomViewsDialog';
+import { DEFAULT_SPECIAL, specialRequest, toRects, type SpecialChoice } from './model/special';
 import { useToast } from './useToast';
 import { WatchPanel } from './WatchPanel';
 import { NameManagerDialog } from './NameDialogs';
@@ -47,7 +50,9 @@ import { defaultSubtotal, hasOutline, hideTarget, showTarget, subtotalOp, summar
 import { SortDialog, SortWarningDialog } from './SortDialog';
 import { CreateTableDialog, ResizeTableDialog, TableStyleGallery, useStyleName } from './TableDialogs';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
-import { Grid, selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
+import { selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
+import { SplitView, type SplitLabels } from './SplitView';
+import { splitAt, type SplitState } from './model/split';
 import { axes, DEFAULT_ROW_HEIGHT } from './layout';
 import { neededHeight, neededWidth, rowHeightFor } from './measure';
 import { a1, area, colLetters, contains, key, MAX_COLS, MAX_ROWS, parseRange, rectLabel, toList } from './model/a1';
@@ -67,11 +72,12 @@ import {
 } from './model/tables';
 import { cellStylePatch } from './model/cellStyles';
 import { MAX_COPY, optimisticStyle } from './model/paste';
+import { clampSelection, fromAreas, fromFound, selAreas, stepInAreas } from './model/areas';
 import { dataBeside, rectOf, sortOp, type SortRegion, type SortSpec } from './model/sort';
 import AdvancedFilterDialog from './AdvancedFilterDialog';
 import LinkDialog, { draftFrom, type LinkDraft } from './LinkDialog';
 import { linkLabel, placeTarget, safeHref } from './model/links';
-import type { Cell, CellLink, ExportFormat, Op, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
+import type { Cell, CellLink, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch, WorkbookSettings } from './model/types';
 import {
   BLANK_RULE, covers, firstCellIn, hasList, inputTip, ruleAt, ruleRects, rulesIn, rulesOf, specOf, type ErrorStyle, type ListChoice, type RuleSpec,
   type ValidationRule,
@@ -95,6 +101,8 @@ type DialogState =
   | { kind: 'export'; format?: ExportFormat }
   | { kind: 'functions'; family?: string }
   | { kind: 'evaluate'; sheet: string; name: string; r: number; c: number }
+  | { kind: 'special' }
+  | { kind: 'customViews' }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
   /** La ventana de una columna del filtro de la hoja (`table` null) o del de una tabla. */
@@ -103,7 +111,11 @@ type DialogState =
   | { kind: 'advanced'; sheet: string; list: string; criteria: string; unique: boolean }
   | ValidationEdit
   | { kind: 'validationConfirm'; text: string; okLabel: string; onOk: () => void }
-  | { kind: 'validationAlert'; sheet: string; r: number; c: number; value: string; style: ErrorStyle; title: string | null; text: string | null }
+  | {
+    kind: 'validationAlert'; sheet: string; r: number; c: number; value: string; style: ErrorStyle; title: string | null; text: string | null;
+    /** Ctrl+Enter: las áreas donde iba lo escrito (aceptar lo escribe en todas). */
+    all?: number[][];
+  }
   | { kind: 'validationList'; sheet: string; r: number; c: number; items: ListChoice[]; truncated: boolean; current: string; anchor: ListAnchor | null }
   | { kind: 'cfMenu' }
   | ({ kind: 'cfQuick'; quick: QuickKind } & CfTarget)
@@ -153,18 +165,38 @@ const BORDER = { s: 'thin', c: '#8590A3' } as const;
  * Como Excel: al poner una letra más grande (un tamaño o un estilo como «Título»), las filas que se ven crecen para que
  * quepa; nunca se achican. Van en el mismo cambio que el formato (se deshacen juntos). Hasta 200 filas.
  */
-function growRows(sheet: SheetMeta, r: Rect, fs: number | null | undefined): Op[] {
+function growRows(sheet: SheetMeta, list: Rect[], fs: number | null | undefined): Op[] {
   const size = fs ? rowHeightFor(fs, DEFAULT_ROW_HEIGHT) : null;
-  if (!size || r.r1 - r.r0 >= 200) return [];
+  if (!size || list.some((r) => r.r1 - r.r0 >= 200)) return [];
   const hidden = hiddenRowsOf(sheet);
+  const wanted = [...new Set(list.flatMap((r) => Array.from({ length: r.r1 - r.r0 + 1 }, (_, i) => r.r0 + i)))].sort((x, y) => x - y);
   const ops: Op[] = [];
-  for (let row = r.r0; row <= r.r1; row++) {
+  for (const row of wanted) {
     if (filteredOut(hidden, row) || (sheet.row_heights[String(row)] ?? DEFAULT_ROW_HEIGHT) >= size) continue;
     const last = ops[ops.length - 1];
     if (last && last.end === row - 1) last.end = row;
     else ops.push({ type: 'resize', sheet: sheet.id, axis: 'row', start: row, end: row, size });
   }
-  return ops;
+  // Con muchas áreas separadas, las filas quedan como estaban (el lote no puede tener tantos cambios).
+  return ops.length > 100 ? [] : ops;
+}
+
+/** Cómo se ve el formato antes de que responda el servidor, en todas las áreas (sin repetir celdas). */
+function optimisticAreas(list: Rect[], patch: StylePatch, getCell: (r: number, c: number) => Cell | undefined): Cell[] | undefined {
+  if (list.length === 1) return optimisticStyle(list[0]!, patch, getCell);
+  if (list.reduce((n, x) => n + area(x), 0) > 5000) return undefined;
+  const seen = new Set<string>();
+  const out: Cell[] = [];
+  for (const x of list) {
+    for (const cell of optimisticStyle(x, patch, getCell) ?? []) {
+      const k = key(cell.r, cell.c);
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(cell);
+      }
+    }
+  }
+  return out;
 }
 
 /** Ruta /sheets/:id. La clave reinicia el estado al abrir otro libro (deshacer, portapapeles y selección son de cada libro). */
@@ -191,6 +223,8 @@ function WorkbookPage({ id }: { id: string }) {
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState({ gridlines: true, headings: true, formulaBar: true, showFormulas: false, pageBreaks: false, outlineSymbols: true });
   const [painter, setPainter] = useState<{ sheet: string; rect: Rect } | null>(null);
+  // Vista → Dividir ventana: la división de cada hoja (como en Excel, cada hoja tiene la suya; no se guarda en el libro).
+  const [splits, setSplits] = useState<Record<string, SplitState>>({});
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'cell' | 'row' | 'col' | 'object' } | null>(null);
   const { toast, notify, dismiss: dismissToast } = useToast();
@@ -223,12 +257,14 @@ function WorkbookPage({ id }: { id: string }) {
   const selection = useMemo(() => {
     const raw = cur.sheet === sheetId ? cur.sel : saved[sheetId] ?? single({ r: 0, c: 0 });
     // La selección nunca queda fuera de la hoja (por ejemplo, después de eliminar filas).
-    const fix = (p: Pos) => ({ r: Math.min(p.r, rows - 1), c: Math.min(p.c, cols - 1) });
-    return { active: fix(raw.active), anchor: fix(raw.anchor), focus: fix(raw.focus) };
+    return clampSelection(raw, rows, cols);
   }, [cur, saved, sheetId, rows, cols]);
   const setSelection = useCallback((sel: Selection) => setCur({ sheet: sheetId, sel }), [sheetId]);
 
   const rect = useMemo(() => selRect(selection), [selection]);
+  // Todas las áreas elegidas (con Ctrl+clic o «Ir a especial» puede haber varias; `rect` es la actual).
+  const areas = useMemo(() => selAreas(selection), [selection]);
+  const multi = areas.length > 1;
   const active = selection.active;
   // Vista de saltos de página: el área que se imprime y dónde empieza cada página (como en Excel).
   const [usedRange, setUsedRange] = useState<[number, number] | null>(null);
@@ -271,7 +307,36 @@ function WorkbookPage({ id }: { id: string }) {
   const activeMerge = mergeAt(active);
   const target = activeMerge ? { r: activeMerge.r0, c: activeMerge.c0 } : active;
   const activeCell = sheet ? getCell(target.r, target.c) : undefined;
-  const gridEl = () => boxRef.current?.querySelector<HTMLElement>('[role=grid]') ?? null;
+  // Con la ventana dividida, el panel activo.
+  const gridEl = () =>
+    boxRef.current?.querySelector<HTMLElement>('.rc-split__pane.is-active [role=grid]') ?? boxRef.current?.querySelector<HTMLElement>('[role=grid]') ?? null;
+  // Dividir y las filas o columnas inmovilizadas no van juntas (como en Excel): inmovilizar quita la división.
+  const frozen = !!sheet && (sheet.frozen_rows > 0 || sheet.frozen_cols > 0);
+  const split = sheet && !frozen ? splits[sheet.id] ?? null : null;
+  const setSplit = (sheetId: string, next: SplitState | null) =>
+    setSplits((m) => {
+      if (next) return { ...m, [sheetId]: next };
+      if (!(sheetId in m)) return m;
+      const rest = { ...m };
+      delete rest[sheetId];
+      return rest;
+    });
+  const toggleSplit = () => {
+    if (!sheet) return;
+    if (split) return setSplit(sheet.id, null);
+    if (frozen) return notify(s.splitView.frozen);
+    const el = gridEl();
+    const box = boxRef.current?.querySelector<HTMLElement>('.rc-split');
+    if (!el || !box) return;
+    const { rows, cols } = axes(sheet, zoom);
+    const b = box.getBoundingClientRect();
+    const g = el.getBoundingClientRect();
+    const next = splitAt({ left: cols.start(target.c), top: rows.start(target.r) }, { x: el.scrollLeft, y: el.scrollTop },
+      { left: g.left - b.left, top: g.top - b.top, w: el.clientWidth, h: el.clientHeight });
+    if (!next) return notify(s.splitView.noRoom);
+    setSplit(sheet.id, next);
+  };
+
   // El foco vuelve a la hoja en el siguiente cuadro (cuando ya se cerró lo que lo tenía). Si mientras tanto la persona
   // entró a otro campo de texto (el cuadro de nombres, la barra de fórmulas…), no se lo quita: lo que escriba va ahí.
   const focusGrid = () => {
@@ -512,6 +577,12 @@ function WorkbookPage({ id }: { id: string }) {
   const moveAfter = useCallback(
     (sel: Selection, move: Move) => {
       if (move === 'none' || !sheet) return;
+      if (sel.extra?.length) {
+        // Con varias áreas, Enter y Tab recorren todas sus celdas, de un área a la siguiente (como Excel).
+        const next = stepInAreas(sel, move === 'up' || move === 'left', move === 'left' || move === 'right');
+        if (next) setSelection(next);
+        return;
+      }
       const ax = axes(sheet, 1);
       const r = selRect(sel);
       const m = mergeAt(sel.active);
@@ -559,6 +630,23 @@ function WorkbookPage({ id }: { id: string }) {
     [cellOf, send],
   );
 
+  /** Ctrl+Enter: lo escrito va a todas las celdas elegidas (una fórmula se mueve en cada una como al copiarla). Se ve
+   * al instante en la celda activa; las demás llegan con la respuesta. Si la validación lo rechaza, aparece su mensaje. */
+  const enterAll = useCallback(
+    (sh: string, ranges: number[][], at: Pos, value: string, check: 'all' | 'stop') => {
+      const prev = cellOf(sh, at.r, at.c);
+      const cell: Cell = { r: at.r, c: at.c, i: value === '' ? null : value, v: null, s: prev?.s ?? null };
+      const op: Op = { type: 'enter_all', sheet: sh, ranges, at: [at.r, at.c], input: value, check };
+      void send([op], 'edit', { sheet: sh, cells: [cell] }, (e) => {
+        if (!(e instanceof ApiError) || e.code !== 'validation.rejected') return false;
+        const x = e.extra as { style?: ErrorStyle; title?: string | null; text?: string | null };
+        setDialog({ kind: 'validationAlert', sheet: sh, r: at.r, c: at.c, value, style: x.style ?? 'stop', title: x.title ?? null, text: x.text ?? null, all: ranges });
+        return true;
+      });
+    },
+    [cellOf, send],
+  );
+
   const commit = useCallback(
     (move: Move) => {
       const ed = editing;
@@ -574,16 +662,26 @@ function WorkbookPage({ id }: { id: string }) {
     [editing, sheet, selection, mergeAt, cellOf, typeIn, moveAfter],
   );
 
+  const commitAll = useCallback(() => {
+    const ed = editing;
+    if (!ed || !sheet) return;
+    const m = mergeAt(selection.active);
+    // Con una sola celda (o una celda combinada), Ctrl+Enter guarda sin moverse, como Excel.
+    if (!multi && (area(rect) === 1 || (m && area(m) === area(rect)))) return commit('none');
+    setEditing(null);
+    enterAll(sheet.id, areas.map(toList), m ? { r: m.r0, c: m.c0 } : selection.active, ed.value, 'all');
+  }, [editing, sheet, selection, multi, rect, areas, mergeAt, commit, enterAll]);
+
   const applyStyle = useCallback(
     (patch: StylePatch) => {
       if (!sheet || readOnly) return;
       // Como Excel: con un filtro ocultando filas, el formato solo cambia lo que se ve.
       const spans = filteredRowsOf(sheet);
-      const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
-      const op: Op = { type: 'style', sheet: sheet.id, ranges: [toList(rect)], patch, visible: true };
-      void send([op, ...growRows(sheet, rect, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
+      const cells = optimisticAreas(areas, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
+      const op: Op = { type: 'style', sheet: sheet.id, ranges: areas.map(toList), patch, visible: true };
+      void send([op, ...growRows(sheet, areas, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
     },
-    [sheet, readOnly, rect, cellOf, send],
+    [sheet, readOnly, areas, cellOf, send],
   );
 
   /** Inicio → Estilos de celda: el servidor cambia las partes que incluye el estilo (aquí se ve lo mismo antes). */
@@ -592,9 +690,9 @@ function WorkbookPage({ id }: { id: string }) {
     if (!sheet || readOnly || !patch) return;
     setDialog(null);
     const spans = filteredRowsOf(sheet);
-    const cells = optimisticStyle(rect, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
-    const op: Op = { type: 'cell_style', sheet: sheet.id, ranges: [toList(rect)], name, visible: true };
-    void send([op, ...growRows(sheet, rect, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
+    const cells = optimisticAreas(areas, patch, (rr, cc) => cellOf(sheet.id, rr, cc))?.filter((x) => !filteredOut(spans, x.r));
+    const op: Op = { type: 'cell_style', sheet: sheet.id, ranges: areas.map(toList), name, visible: true };
+    void send([op, ...growRows(sheet, areas, patch.fs)], 'edit', cells && { sheet: sheet.id, cells });
   };
 
   // ---- hipervínculos (el vínculo va en el formato de la celda: se mueve con ella al ordenar, copiar o insertar)
@@ -720,9 +818,106 @@ function WorkbookPage({ id }: { id: string }) {
 
   // ---- hojas, selección y vista
 
+  // ---- Vista → Vistas personalizadas
+  // La primera celda que se ve (sin contar lo inmovilizado) de la hoja que está a la vista, y la de las otras hojas
+  // cuando se dejaron.
+  const [tops, setTops] = useState<Record<string, [number, number]>>({});
+  const firstShown = (sh: SheetMeta): [number, number] => {
+    const el = gridEl();
+    if (!el) return [0, 0];
+    const { rows: ry, cols: cx } = axes(sh, zoom);
+    const fr = Math.min(sh.frozen_rows, sh.row_count);
+    const fc = Math.min(sh.frozen_cols, sh.col_count);
+    return [ry.at(el.scrollTop + ry.start(fr)), cx.at(el.scrollLeft + cx.start(fc))];
+  };
+  const addView = async (name: string, print: boolean, hidden: boolean): Promise<string | null> => {
+    if (!sheet) return null;
+    const cells = sheets.map((sh) => {
+      const sel: Selection | undefined = sh.id === sheet.id ? selection : saved[sh.id];
+      const r = sel ? selRect(sel) : { r0: 0, c0: 0, r1: 0, c1: 0 };
+      return {
+        sheet: sh.id, active: sel ? [sel.active.r, sel.active.c] : [0, 0], sel: [r.r0, r.c0, r.r1, r.c1],
+        top: sh.id === sheet.id ? firstShown(sh) : tops[sh.id] ?? [0, 0],
+      };
+    });
+    try {
+      await wbs.sendChecked([{
+        type: 'view_add', name, sheet: sheet.id, zoom, gridlines: view.gridlines, headings: view.headings, formulas: view.showFormulas,
+        print, hidden, cells,
+      }]);
+    } catch (e) {
+      return errorText(e);
+    }
+    closeDialog();
+    notify(interpolate(s.customViews.added, { name }));
+    return null;
+  };
+  const removeView = async (name: string): Promise<string | null> => {
+    try {
+      await wbs.sendChecked([{ type: 'view_delete', name }]);
+    } catch (e) {
+      return errorText(e);
+    }
+    notify(interpolate(s.customViews.removed, { name }));
+    return null;
+  };
+  /** Mostrar una vista: el servidor pone cada hoja como estaba (inmovilizar, filas y columnas ocultas, filtro,
+   * impresión) y aquí vuelven la hoja activa, el zoom, lo que se muestra, la selección de cada hoja y lo que se veía. */
+  const showView = async (name: string): Promise<string | null> => {
+    if (editing) commit('none');
+    let res: OpsResult;
+    try {
+      res = await wbs.sendChecked([{ type: 'view_show', name }]);
+    } catch (e) {
+      return errorText(e);
+    }
+    closeDialog();
+    const info = res.info?.view;
+    const stored = info && (res.views ?? wb?.views ?? []).find((v) => viewKey(v.name) === viewKey(info.name));
+    if (!info || !stored) return null;
+    const nextZoom = clamp(info.zoom, 0.5, 2);
+    setZoom(nextZoom);
+    setView((v) => ({ ...v, gridlines: info.gridlines, headings: info.headings, showFormulas: info.formulas }));
+    setSplits({});
+    const live = new Map(res.sheets.map((x) => [x.id, x]));
+    const picked: Record<string, Selection> = {};
+    const shownAt: Record<string, [number, number]> = {};
+    for (const sv of stored.sheets) {
+      const sh = live.get(sv.sheet);
+      if (!sh) continue;
+      const [r0, c0, r1, c1] = sv.sel;
+      picked[sv.sheet] = clampSelection(fromAreas([{ r0, c0, r1, c1 }], { r: sv.active[0], c: sv.active[1] }), sh.row_count, sh.col_count);
+      shownAt[sv.sheet] = sv.top;
+    }
+    const target = live.get(info.sheet);
+    const to = target && !target.hidden ? target : sheet;
+    if (!to) return null;
+    setSaved((m) => ({ ...m, ...picked }));
+    setTops((m) => ({ ...m, ...shownAt }));
+    setCur({ sheet: to.id, sel: picked[to.id] ?? (to.id === sheet?.id ? selection : single({ r: 0, c: 0 })) });
+    notify(to.id === info.sheet ? interpolate(s.customViews.shown, { name: info.name }) : s.customViews.missingSheet);
+    // Lo que se veía: cuando la hoja ya está dibujada con el zoom de la vista (después de seguir a la celda activa).
+    const top = stored.sheets.find((x) => x.sheet === to.id)?.top;
+    const meta = live.get(to.id) ?? to;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = gridEl();
+      if (!el || !top) return;
+      const { rows: ry, cols: cx } = axes(meta, nextZoom);
+      const fr = Math.min(meta.frozen_rows, meta.row_count);
+      const fc = Math.min(meta.frozen_cols, meta.col_count);
+      el.scrollTo({ top: Math.max(0, ry.start(Math.min(top[0], meta.row_count - 1)) - ry.start(fr)), left: Math.max(0, cx.start(Math.min(top[1], meta.col_count - 1)) - cx.start(fc)) });
+      el.focus({ preventScroll: true });
+    }));
+    return null;
+  };
+
   const switchSheet = (to: string, sel?: Selection) => {
     if (editing) commit('none');
-    if (sheet) setSaved((m) => ({ ...m, [sheet.id]: selection }));
+    if (sheet) {
+      setSaved((m) => ({ ...m, [sheet.id]: selection }));
+      const top = firstShown(sheet);
+      setTops((m) => ({ ...m, [sheet.id]: top }));
+    }
     setCur({ sheet: to, sel: sel ?? saved[to] ?? single({ r: 0, c: 0 }) });
     focusGrid();
   };
@@ -825,11 +1020,12 @@ function WorkbookPage({ id }: { id: string }) {
   // ---- portapapeles
 
   const clipboard = useClipboard({
-    workbookId: id, sheet, rect, settings: wb?.settings, readOnly, isLoaded, getCell: cellOf, send,
+    workbookId: id, sheet, rect, multi, settings: wb?.settings, readOnly, isLoaded, getCell: cellOf, send,
     select: (r) => setSelection(fromRect(r)), notify,
     msg: {
       copyTooLarge: s.copyTooLarge, loadingSelection: s.loadingSelection, clipboardWriteBlocked: s.clipboardWriteBlocked, clipboardBlocked: s.clipboardBlocked,
       pasteNeedsCopy: s.pasteNeedsCopy, tooMany: s.errors['sheet.batch_too_large'], cutSpecial: s.errors['sheet.cut_special'],
+      multiSelection: s.multiSelection,
     },
   });
 
@@ -1095,6 +1291,16 @@ function WorkbookPage({ id }: { id: string }) {
   const openValidation = (preset?: 'list') => {
     if (!sheet || readOnly) return;
     const sh = sheet.id;
+    if (multi) {
+      // Con varias áreas, la regla nueva vale para todas. Si alguna ya tiene reglas, se empieza de cero (como Excel
+      // cuando la selección tiene varias).
+      const start = () => setDialog({
+        kind: 'validation', sheet: sh, ranges: areas.map(wholeRect), at: target, initial: preset === 'list' ? { ...BLANK_RULE, kind: 'list' } : BLANK_RULE, same: null,
+      });
+      if (areas.some((x) => rulesIn(rulesOf(sheet), x).length)) setDialog({ kind: 'validationConfirm', text: vt.multiText, okLabel: vt.multiOk, onOk: start });
+      else start();
+      return;
+    }
     const sel = rect;
     const found = rulesIn(rulesOf(sheet), sel);
     const run = (rule: ValidationRule | undefined, at: Pos) => void showValidation(sh, sel, at, rule, preset).catch(fail);
@@ -1190,9 +1396,9 @@ function WorkbookPage({ id }: { id: string }) {
   };
 
   /** Reintentar (o «No» en una advertencia): vuelve a la celda con lo que se había escrito. */
-  const retryTyping = (d: { sheet: string; r: number; c: number; value: string }) => {
+  const retryTyping = (d: { sheet: string; r: number; c: number; value: string; all?: number[][] }) => {
     setDialog(null); // sin devolver el foco a la cuadrícula: lo toma el editor
-    revealCell(d.sheet, d.r, d.c);
+    if (!d.all) revealCell(d.sheet, d.r, d.c); // con Ctrl+Enter, lo elegido sigue igual
     setEditing({ value: d.value, mode: 'edit', source: 'cell' });
   };
 
@@ -1206,10 +1412,48 @@ function WorkbookPage({ id }: { id: string }) {
     }
   };
 
+  // ---- Ir a especial (Inicio → Buscar y seleccionar). El servidor busca; lo encontrado queda como selección de varias
+  // áreas (y los objetos de dibujo, elegidos). Devuelve el aviso si no hay nada (el cuadro sigue abierto, como Excel).
+
+  const runSpecial = async (choice: SpecialChoice): Promise<string | null> => {
+    if (!sheet) return null;
+    const sp = s.special;
+    if (editing) commit('none');
+    if (choice.kind === 'objects') {
+      const ids = drawings.ctl.objects.filter((x) => !x.hidden).map((x) => x.id);
+      if (!ids.length) return sp.noObjects;
+      closeDialog();
+      drawings.ctl.select(ids);
+      notify(interpolate(sp.objectsFound, { n: ids.length }));
+      return null;
+    }
+    // Una sola celda (o una celda combinada): se busca en la hoja, como Excel; con un rango o varias áreas, dentro.
+    const single = !multi && (area(rect) === 1 || (!!activeMerge && area(activeMerge) === area(rect) && activeMerge.r0 === rect.r0 && activeMerge.c0 === rect.c0));
+    const sh = sheet.id;
+    try {
+      const res = await sheetsApi.special(id, sh, specialRequest(choice, areas, active, single));
+      if (!res.areas.length) return sp.none;
+      closeDialog();
+      setCur({ sheet: sh, sel: fromFound(toRects(res.areas), active) });
+      notify(interpolate(res.areas.length > 1 ? sp.foundAreas : sp.foundCells, { n: res.cells, areas: res.areas.length }));
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  };
+
   // ---- formato condicional (Inicio → Formato condicional; el servidor guarda las reglas y calcula cómo se ve cada celda)
 
   const cft = s.condFormat;
-  const cfTarget = (): CfTarget | null => (sheet ? { sheet: sheet.id, ranges: [wholeRect(rect)], at: target } : null);
+  const cfTarget = (): CfTarget | null => {
+    if (!sheet) return null;
+    // Una regla vale para todas las áreas elegidas (hasta 100, como acepta el servidor).
+    if (areas.length > 100) {
+      notify(interpolate(s.tooManyAreas, { n: 100 }));
+      return null;
+    }
+    return { sheet: sheet.id, ranges: areas.map(wholeRect), at: target };
+  };
   const cfAdd = async (d: CfTarget, spec: CfSpec) => {
     await wbs.sendChecked([{ type: 'cf_add', sheet: d.sheet, ranges: d.ranges.map(toList), at: [d.at.r, d.at.c], rule: spec }]);
     notify(interpolate(cft.applied, { ref: rectLabel(d.ranges[0]!, rows, cols) }));
@@ -1220,11 +1464,13 @@ function WorkbookPage({ id }: { id: string }) {
   };
   const cfClear = (where: 'selection' | 'sheet') => {
     if (!sheet) return;
-    const found = where === 'sheet' ? cfRulesOf(sheet) : cfRulesIn(cfRulesOf(sheet), rect);
+    const found = where === 'sheet' ? cfRulesOf(sheet) : areas.flatMap((x) => cfRulesIn(cfRulesOf(sheet), x));
     closeDialog();
     if (!found.length) return notify(cft.nothingToClear);
-    const op: Op = where === 'sheet' ? { type: 'cf_clear', sheet: sheet.id } : { type: 'cf_clear', sheet: sheet.id, ranges: [toList(wholeRect(rect))] };
-    wbs.sendChecked([op]).then(() => notify(where === 'sheet' ? cft.clearedSheet : cft.clearedSelection), fail);
+    // Cada operación lleva hasta 100 áreas; todas van en el mismo cambio (se deshacen juntas).
+    const ops: Op[] = [];
+    for (let i = 0; i < areas.length; i += 100) ops.push({ type: 'cf_clear', sheet: sheet.id, ranges: areas.slice(i, i + 100).map((x) => toList(wholeRect(x))) });
+    wbs.sendChecked(where === 'sheet' ? [{ type: 'cf_clear', sheet: sheet.id }] : ops).then(() => notify(where === 'sheet' ? cft.clearedSheet : cft.clearedSelection), fail);
   };
   // Administrar reglas: las reglas de la hoja con sus fórmulas escritas desde la celda activa (se vuelven a leer
   // después de cada cambio).
@@ -1493,7 +1739,7 @@ function WorkbookPage({ id }: { id: string }) {
   });
 
   const ctx: CommandContext | null = sheet && wb ? {
-    sheet, rect, active: target, activeStyle: activeCell?.s ?? null,
+    sheet, rect, areas, active: target, activeStyle: activeCell?.s ?? null,
     send: (ops) => send(ops),
     style: applyStyle,
     clipboard: (action) => void clipboard.copy(action === 'cut'),
@@ -1531,6 +1777,9 @@ function WorkbookPage({ id }: { id: string }) {
       else setDialog({ kind: 'evaluate', sheet: sheet.id, name: sheet.name, r: target.r, c: target.c });
     },
     watchWindow: () => setWatching((w) => !w),
+    split: toggleSplit,
+    customViews: () => setDialog({ kind: 'customViews' }),
+    special: (kind) => (kind ? void runSpecial({ ...DEFAULT_SPECIAL, kind }).then((problem) => problem && notify(problem)) : setDialog({ kind: 'special' })),
     findReplace: openFind,
     sort: (mode) => void sort(mode),
     filter: filterCommand,
@@ -1563,6 +1812,10 @@ function WorkbookPage({ id }: { id: string }) {
     Object.entries(raw).map(([k, fn]) => [k, () => {
       if (readOnly && !READ_ONLY_OK.has(k)) return;
       if (editing) commit('none');
+      // Como Excel: lo que solo funciona con un rango no se hace a medias con varias áreas elegidas.
+      if (multi && SINGLE_AREA_ONLY.has(k)) return notify(s.multiSelection);
+      // Inmovilizar reemplaza la división de la ventana (las dos cosas no van juntas, como en Excel).
+      if (sheet && (k === 'freezePanes' || k === 'freezeTopRow' || k === 'freezeFirstCol')) setSplit(sheet.id, null);
       fn();
     }]),
   );
@@ -1721,12 +1974,14 @@ function WorkbookPage({ id }: { id: string }) {
   }, [ensure, sheetId, epoch]);
 
   useEffect(() => {
-    if (sheetId && area(rect) > 1 && blockCount(rect) <= 40) void ensure(sheetId, rect);
-  }, [ensure, sheetId, rect, epoch]);
+    // Lo elegido se carga para las estadísticas (con varias áreas, si entre todas no son demasiados bloques).
+    if (!sheetId || (areas.length === 1 && area(rect) < 2)) return;
+    if (areas.reduce((n, x) => n + blockCount(x), 0) <= 40) for (const x of areas) void ensure(sheetId, x);
+  }, [ensure, sheetId, rect, areas, epoch]);
 
   const stats: Stats | null = useMemo(() => {
     void version; // se recalcula cuando llegan celdas
-    if (!sheetId || area(rect) < 2 || !isLoaded(sheetId, rect)) return null;
+    if (!sheetId || (areas.length === 1 && area(rect) < 2) || !areas.every((x) => isLoaded(sheetId, x))) return null;
     let count = 0;
     let nums = 0;
     let sum = 0;
@@ -1742,16 +1997,26 @@ function WorkbookPage({ id }: { id: string }) {
         max = Math.max(max, cell.v.v);
       }
     };
-    // Como Excel, las filas que oculta el filtro no cuentan.
+    // Como Excel, las filas que oculta el filtro no cuentan. Con varias áreas, una celda que está en dos cuenta una vez.
     const m = loadedCells(sheetId);
-    if (area(rect) <= m.size) {
-      for (let r = rect.r0; r <= rect.r1; r++) {
-        if (filteredOut(filtered, r)) continue;
-        for (let c = rect.c0; c <= rect.c1; c++) visit(m.get(key(r, c)));
-      }
-    } else for (const cell of m.values()) if (contains(rect, cell.r, cell.c) && !filteredOut(filtered, cell.r)) visit(cell);
+    const seen = areas.length > 1 ? new Set<string>() : null;
+    const once = (cell: Cell | undefined) => {
+      if (!cell || !seen) return visit(cell);
+      const k = key(cell.r, cell.c);
+      if (seen.has(k)) return;
+      seen.add(k);
+      visit(cell);
+    };
+    for (const x of areas) {
+      if (area(x) <= m.size) {
+        for (let r = x.r0; r <= x.r1; r++) {
+          if (filteredOut(filtered, r)) continue;
+          for (let c = x.c0; c <= x.c1; c++) once(m.get(key(r, c)));
+        }
+      } else for (const cell of m.values()) if (contains(x, cell.r, cell.c) && !filteredOut(filtered, cell.r)) once(cell);
+    }
     return { count, nums, sum, avg: nums ? sum / nums : 0, min: nums ? min : 0, max: nums ? max : 0 };
-  }, [sheetId, rect, version, isLoaded, loadedCells, filtered]);
+  }, [sheetId, rect, areas, version, isLoaded, loadedCells, filtered]);
 
   const labels = useMemo(
     () => ({
@@ -1760,6 +2025,7 @@ function WorkbookPage({ id }: { id: string }) {
     }),
     [s],
   );
+  const splitLabels: SplitLabels = s.splitView;
 
   // ---- dibujo
 
@@ -1785,7 +2051,8 @@ function WorkbookPage({ id }: { id: string }) {
   }
 
   const saveLabel = wbs.save === 'saving' ? s.saving : wbs.save === 'offline' ? s.offline : wbs.save === 'error' ? s.saveError : s.saved;
-  const address = activeMerge && area(rect) === area(activeMerge) && rect.r0 === activeMerge.r0 && rect.c0 === activeMerge.c0
+  // Como Excel, con varias áreas el cuadro de nombre muestra la celda activa.
+  const address = multi || (activeMerge && area(rect) === area(activeMerge) && rect.r0 === activeMerge.r0 && rect.c0 === activeMerge.c0)
     ? a1(target.r, target.c) : rectLabel(rect, sheet.row_count, sheet.col_count);
   const closeDialog = () => {
     setDialog(null);
@@ -1815,7 +2082,8 @@ function WorkbookPage({ id }: { id: string }) {
         ]}
         checked={{
           ...(activeTable ? tableChecks(activeTable) : {}), outlineSymbols: view.outlineSymbols, watchWindow: watching,
-          selectObjects: drawings.ctl.mode?.kind === 'select', selectionPane: drawings.panel?.kind === 'selection', ...pivots.checked,
+          gridlines: view.gridlines, headings: view.headings, formulaBar: view.formulaBar,
+          split: !!split, selectObjects: drawings.ctl.mode?.kind === 'select', selectionPane: drawings.panel?.kind === 'selection', ...pivots.checked,
         }} />
       <Toolbar handlers={handlers} style={activeCell?.s ?? null} onStyle={applyStyle} onBorders={borders} readOnly={readOnly} canUndo={wbs.canUndo}
         canRedo={wbs.canRedo} zoom={zoom} onZoom={(z) => setZoom(clamp(z, 0.5, 2))} painting={!!painter} />
@@ -1824,8 +2092,9 @@ function WorkbookPage({ id }: { id: string }) {
           onAddress={(text) => selectRange(text, true)} names={names}
           onFocusEdit={() => setEditing({ value: activeCell?.i ?? '', mode: 'edit', source: 'bar' })}
           onChange={(v) => setEditing({ value: v, mode: editing?.mode ?? 'edit', source: editing?.source ?? 'bar' })}
-          onCommit={() => {
-            commit('down');
+          onCommit={(all) => {
+            if (all) commitAll();
+            else commit('down');
             focusGrid();
           }}
           onCancel={() => {
@@ -1853,47 +2122,49 @@ function WorkbookPage({ id }: { id: string }) {
         </p>
       )}
       <div ref={boxRef} className="rc-sheet-gridbox" onCopy={clipboard.onCopy} onCut={clipboard.onCut} onPaste={clipboard.onPaste}>
-        <Grid sheet={sheet} settings={wb.settings} version={version} getCell={getCell} selection={selection} paint={theme === 'light' ? 'paper' : 'screen'}
-          onSelect={(sel) => {
+        <SplitView split={split} onSplit={(next) => setSplit(sheet.id, next)} labels={splitLabels} grid={{
+          sheet, settings: wb.settings, version, getCell, selection, paint: theme === 'light' ? 'paper' : 'screen',
+          onSelect: (sel) => {
             if (editing) commit('none');
             setSelection(sel);
-          }}
-          editing={editing} onEdit={setEditing} onCommit={commit} onViewport={onViewport} onResize={onResize}
-          onAutoFit={(axis, index) => void autoFit(axis, index)} onContextMenu={(x, y, kind) => setMenu({ x, y, target: kind })}
-          onKeyCommand={onKeyCommand} onPointerUp={painter ? (sel) => applyPainter(sel) : undefined} zoom={zoom} gridlines={view.gridlines} headings={view.headings}
-          readOnly={blocked} clipRect={clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null} labels={labels}
-          showFormulas={view.showFormulas} fns={fns} names={names} lang={fnLang} pageLines={pageLines}
-          outline={view.outlineSymbols ? { labels: outlineLabels, readOnly, onToggle: toggleGroup, onLevel: showOutlineLevel } : null}
-          filters={filters.map(({ table, filter: f }) => ({
+          },
+          editing, onEdit: setEditing, onCommit: commit, onCommitAll: commitAll, onViewport, onResize,
+          onAutoFit: (axis, index) => void autoFit(axis, index), onContextMenu: (x, y, kind) => setMenu({ x, y, target: kind }),
+          onKeyCommand, onPointerUp: painter ? (sel) => applyPainter(sel) : undefined, zoom, gridlines: view.gridlines, headings: view.headings,
+          readOnly: blocked, clipRect: clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null, labels,
+          showFormulas: view.showFormulas, fns, names, lang: fnLang, pageLines,
+          outline: view.outlineSymbols ? { labels: outlineLabels, readOnly, onToggle: toggleGroup, onLevel: showOutlineLevel } : null,
+          filters: filters.map(({ table, filter: f }) => ({
             key: table?.id ?? null, rect: filterRect(f), active: new Set(Object.keys(f.columns).map(Number)), filtering: isFiltering(f), readOnly,
             buttons: !f.advanced,
             label: (c: number, on: boolean) => interpolate(on ? s.filterMenu.buttonActive : s.filterMenu.button, { name: filterName(f, c) }),
-          }))}
-          onFilterMenu={(table, c, box) => void openFilterMenu(table, c, box)}
-          validation={activeRule || totalsHere ? {
+          })),
+          onFilterMenu: (table, c, box) => void openFilterMenu(table, c, box),
+          validation: activeRule || totalsHere ? {
             // En la fila de totales de una tabla, la flecha abre las funciones de totales (como Excel).
             list: totalsHere
               ? totalsAvailable ? interpolate(tt.totalsButton, { cell: a1(target.r, target.c) }) : null
               : listAvailable ? interpolate(vt.listButton, { cell: a1(target.r, target.c) }) : null,
             tip: dialog || !activeRule ? null : inputTip(activeRule),
-          } : null}
-          onValidationList={() => (totalsHere ? openTotals() : void openList())} circles={circles && circles.sheet === sheet.id ? circles.cells : null}
-          getMark={condMarks.getMark} onVisible={condMarks.view}
-          link={activeLink && !dialog ? {
+          } : null,
+          onValidationList: () => (totalsHere ? openTotals() : void openList()), circles: circles && circles.sheet === sheet.id ? circles.cells : null,
+          getMark: condMarks.getMark, onVisible: condMarks.view,
+          link: activeLink && !dialog ? {
             label: linkLabel(activeLink), href: safeHref(activeLink), tip: activeLink.t ?? null,
             labels: { card: s.links.card, opens: s.links.opens, edit: blocked ? null : s.links.edit, remove: blocked ? null : s.links.removeCard },
-          } : null}
-          onLink={(action) => {
+          } : null,
+          onLink: (action) => {
             if (action === 'follow') followLink(activeLink);
             else if (action === 'edit') handlers.link?.();
             else removeLink(sheet.id, activeMerge ?? { r0: target.r, c0: target.c, r1: target.r, c1: target.c });
-          }}
-          onLinkClick={(pos) => {
+          },
+          onLinkClick: (pos) => {
             const lk = linkAt(pos);
             if (lk) followLink(lk);
             return !!lk;
-          }}
-          drawings={drawings.ctl} pivots={pivots.grid} />
+          },
+          drawings: drawings.ctl, pivots: pivots.grid,
+        }} />
       </div>
       <SheetTabs sheets={sheets} activeId={sheet.id} readOnly={readOnly} onSelect={(x) => switchSheet(x)} onAdd={addSheet} onAction={onTabAction} />
       <StatusBar stats={stats} save={saveLabel} zoom={zoom} mode={wb.settings.calc === 'manual' ? s.manualMode : null}
@@ -1958,6 +2229,10 @@ function WorkbookPage({ id }: { id: string }) {
           startNew={dialog.kind === 'defineName'} save={wbs.sendChecked} onGo={(to, r) => goToRange(to, toList(r))} onClose={closeDialog} />
       )}
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
+      {dialog?.kind === 'special' && <GoToSpecialDialog run={runSpecial} onClose={closeDialog} />}
+      {dialog?.kind === 'customViews' && (
+        <CustomViewsDialog views={wb.views ?? []} show={showView} add={addView} remove={removeView} onClose={closeDialog} />
+      )}
       {dialog?.kind === 'evaluate' && (
         <EvaluateDialog workbookId={id} sheetId={dialog.sheet} sheetName={dialog.name} r={dialog.r} c={dialog.c} describeError={errorText} onClose={closeDialog} />
       )}
@@ -2078,7 +2353,8 @@ function WorkbookPage({ id }: { id: string }) {
           onCancel={closeDialog} onRetry={() => retryTyping(dialog)}
           onAccept={() => {
             closeDialog();
-            typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, dialog.value, 'stop');
+            if (dialog.all) enterAll(dialog.sheet, dialog.all, { r: dialog.r, c: dialog.c }, dialog.value, 'stop');
+            else typeIn(dialog.sheet, { r: dialog.r, c: dialog.c }, dialog.value, 'stop');
           }} />
       )}
       {dialog?.kind === 'validationList' && dialog.sheet === sheet.id && (

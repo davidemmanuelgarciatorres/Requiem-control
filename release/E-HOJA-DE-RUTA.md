@@ -34,7 +34,7 @@ hoy salvo que se diga.
 |---|---|---|
 | 0–3 | Auditoría, núcleo, cálculo, compatibilidad | ✅ Terminadas |
 | 4 | Análisis | Casi terminada: falta 4m (ver abajo) |
-| 4m | «Ir a especial» en la interfaz (el servidor ya está), dividir ventana y vistas personalizadas, temas del libro, fondo de hoja y colores alternos, casilla/símbolo/ecuación/imagen en celda, comprobador de accesibilidad | Pendiente (pospuesta por la misión de lanzamiento) |
+| 4m | ~~«Ir a especial» y la selección de varias áreas~~ (✅ 22 de diciembre), ~~dividir ventana y vistas personalizadas~~ (✅ 22 de diciembre; las vistas en XLSX, después), temas del libro, fondo de hoja y colores alternos, casilla/símbolo/ecuación/imagen en celda, comprobador de accesibilidad | Pendiente (pospuesta por la misión de lanzamiento) |
 | 5 | Datos (relleno rápido, transformar datos, conexiones) | Pendiente |
 | 6 | IA en la hoja | Pendiente |
 | 7 | BI | Pendiente |

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../i18n/en';
 import { es } from '../../i18n/es';
-import { availableHandlers, defaultShift, PIVOT_COMMANDS, shiftOps, SLICER_COMMANDS, wholeLines, type CommandContext } from './commands';
+import { availableHandlers, defaultShift, mergeSpans, PIVOT_COMMANDS, shiftOps, SINGLE_AREA_ONLY, SLICER_COMMANDS, wholeLines, type CommandContext } from './commands';
 import { AVAILABLE_COMMANDS, MENUS } from './menus';
-import type { SheetMeta } from './model/types';
+import type { Rect, SheetMeta } from './model/types';
 
 const SHEET: SheetMeta = {
   id: 's-1', name: 'Hoja 1', position: 0, color: null, hidden: false, row_count: 1000, col_count: 26, frozen_rows: 0, frozen_cols: 0,
@@ -11,14 +11,14 @@ const SHEET: SheetMeta = {
 };
 
 /** Contexto donde cada acción es un espía: así se comprueba que ningún comando disponible queda sin efecto. */
-function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
+function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }, extra: Rect[] = []) {
   const calls: string[] = [];
   const spy = (name: string) => vi.fn(() => {
     calls.push(name);
     return Promise.resolve(null);
   });
   const ctx: CommandContext = {
-    sheet: SHEET, rect, active: { r: rect.r0, c: rect.c0 }, activeStyle: { b: true, nf: '#,##0.00' },
+    sheet: SHEET, rect, areas: [...extra, rect], active: { r: rect.r0, c: rect.c0 }, activeStyle: { b: true, nf: '#,##0.00' },
     send: spy('send'), style: spy('style'), clipboard: spy('clipboard'), paste: spy('paste'), painter: spy('painter'), undo: spy('undo'),
     redo: spy('redo'), go: spy('go'), newWindow: spy('newWindow'), ask: spy('ask'), dialog: spy('dialog'), exportAs: spy('exportAs'),
     pageSetup: spy('pageSetup'), pageView: spy('pageView'),
@@ -28,7 +28,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), pivots: spy('pivots'), slicers: spy('slicers'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
-    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'),
+    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'), special: spy('special'), split: spy('split'), customViews: spy('customViews'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',
@@ -38,6 +38,29 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }) {
 }
 
 describe('spreadsheet commands', () => {
+  it('con varias áreas, borrar y ocultar usan todas en un solo cambio', () => {
+    const { ctx } = spyContext({ r0: 8, c0: 0, r1: 8, c1: 2 }, [{ r0: 1, c0: 0, r1: 2, c1: 0 }, { r0: 2, c0: 4, r1: 5, c1: 4 }]);
+    const h = availableHandlers(ctx);
+    h.clearContents!();
+    h.hideRows!();
+    h.hideCols!();
+    const batches = (ctx.send as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
+    expect(batches).toEqual([
+      [{ type: 'clear', sheet: 's-1', ranges: [[1, 0, 2, 0], [2, 4, 5, 4], [8, 0, 8, 2]], what: 'contents', visible: true }],
+      // Las filas 2-3 y 3-6 se juntan; la 9 va aparte.
+      [{ type: 'hide', sheet: 's-1', axis: 'row', start: 1, end: 5 }, { type: 'hide', sheet: 's-1', axis: 'row', start: 8, end: 8 }],
+      [{ type: 'hide', sheet: 's-1', axis: 'col', start: 0, end: 2 }, { type: 'hide', sheet: 's-1', axis: 'col', start: 4, end: 4 }],
+    ]);
+    expect(mergeSpans([[5, 6], [0, 1], [2, 4], [9, 9]])).toEqual([[0, 6], [9, 9]]);
+  });
+
+  it('los comandos de un solo rango (copiar, ordenar, combinar…) avisan con varias áreas; el formato y borrar no', () => {
+    for (const id of ['copy', 'cut', 'paste', 'sortAsc', 'merge', 'insertRowAbove', 'fillDown', 'table', 'chart', 'pivotTable']) expect(SINGLE_AREA_ONLY.has(id)).toBe(true);
+    for (const id of ['bold', 'clearContents', 'clearAll', 'hideRows', 'conditionalFormat', 'validation', 'cellStyles', 'numberFormat', 'undo']) expect(SINGLE_AREA_ONLY.has(id)).toBe(false);
+    const handlers = availableHandlers(spyContext().ctx);
+    for (const id of SINGLE_AREA_ONLY) expect(handlers[id], id).toBeTypeOf('function');
+  });
+
   it('every menu option marked as available has a handler that does something', () => {
     const handlers = availableHandlers(spyContext().ctx);
     expect(AVAILABLE_COMMANDS.length).toBeGreaterThan(90);

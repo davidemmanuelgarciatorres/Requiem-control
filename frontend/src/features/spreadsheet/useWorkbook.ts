@@ -201,7 +201,7 @@ export function useWorkbook(id: string) {
         else m.set(key(c.r, c.c), { r: c.r, c: c.c, i: c.i, v: c.v, s: c.s });
       }
       for (const s of res.refetch) forget(s);
-      setWb((prev) => (prev ? { ...prev, revision: res.revision, sheets: res.sheets, names: res.names ?? prev.names } : prev));
+      setWb((prev) => (prev ? { ...prev, revision: res.revision, sheets: res.sheets, names: res.names ?? prev.names, views: res.views ?? prev.views } : prev));
       bump();
     },
     [forget],

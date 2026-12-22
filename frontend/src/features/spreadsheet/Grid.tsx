@@ -3,7 +3,8 @@ import { ChevronDown, ExternalLink, Funnel, Link2Off, Minus, Pencil, Plus } from
 import { cellText } from './CellText';
 import { CfIcon } from './CondIcons';
 import { useFormulaAssist } from './FormulaAssist';
-import { a1, colLetters, contains, intersects, key, norm } from './model/a1';
+import { a1, colLetters, contains, intersects, key } from './model/a1';
+import { addArea, currentArea, inAreas, selAreas, stepInAreas, type Pos, type Selection } from './model/areas';
 import { autoTextColor, readableOn, SCREEN_PAGE } from './model/color';
 import { markedStyle, type CfBarMark, type CfMark } from './model/condformat';
 import { hiddenRowsOf } from './model/filter';
@@ -19,8 +20,7 @@ import { DrawingEditor, DrawingLayer, DrawingZone } from './DrawingLayer';
 import { boxOf, type Drawing } from './model/drawings';
 import type { DrawingCtl } from './useDrawings';
 
-export type Pos = { r: number; c: number };
-export type Selection = { active: Pos; anchor: Pos; focus: Pos };
+export type { Pos, Selection } from './model/areas';
 /** Edición en curso. `source: 'bar'` = se escribe en la barra de fórmulas (la celda no le quita el foco). */
 export type Editing = { value: string; mode: 'enter' | 'edit'; source?: 'cell' | 'bar' } | null;
 export type Move = 'down' | 'up' | 'right' | 'left' | 'none';
@@ -39,13 +39,21 @@ export type GridPivots = {
   onMenu: (r: number, c: number, anchor: DOMRect) => void;
 };
 
-export const selRect = (s: Selection): Rect => norm({ r0: s.anchor.r, c0: s.anchor.c, r1: s.focus.r, c1: s.focus.c });
+/** El área actual de la selección (con varias áreas, la última que se eligió). */
+export const selRect = (s: Selection): Rect => currentArea(s);
 /** Un filtro dibujado en la cuadrícula: su rango (la primera fila son los títulos con botón) y qué columnas filtran. */
 /** Un filtro de la hoja: `buttons` false (filtro avanzado) no lleva botones en sus títulos. */
 export type GridFilter = {
   key: string | null; rect: Rect; active: ReadonlySet<number>; filtering: boolean; readOnly: boolean; label: (c: number, active: boolean) => string;
   buttons?: boolean;
 };
+
+/** Un panel de la ventana dividida (Vista → Dividir). `main`: el panel activo, el único que sigue a la celda activa y
+ * muestra lo que se escribe y lo que la acompaña (lista, mensaje, vínculo); `colHeads`/`rowHeads`: si lleva los títulos
+ * de columnas (los de arriba) y de filas (los de la izquierda); `onScrollPos`: cada vez que se desplaza. */
+export type GridPane = { id: string; main: boolean; colHeads: boolean; rowHeads: boolean; onScrollPos: (x: number, y: number) => void };
+
+export type GridProps = Props;
 
 type Props = {
   sheet: SheetMeta;
@@ -57,6 +65,8 @@ type Props = {
   editing: Editing;
   onEdit: (e: Editing) => void;
   onCommit: (move: Move) => void;
+  /** Ctrl+Enter: lo escrito va a todas las celdas elegidas (también con varias áreas). */
+  onCommitAll?: () => void;
   onViewport: (r: Rect) => void;
   onResize: (axis: 'row' | 'col', index: number, size: number) => void;
   onAutoFit: (axis: 'row' | 'col', index: number) => void;
@@ -107,6 +117,8 @@ type Props = {
   drawings?: DrawingCtl | null;
   /** Botones de las tablas dinámicas de la hoja (contraer y expandir, filtrar) y el recuadro de las que no tienen campos. */
   pivots?: GridPivots | null;
+  /** Con la ventana dividida, cuál panel es este. Sin esto, la cuadrícula es la única. */
+  pane?: GridPane;
   labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
@@ -171,19 +183,32 @@ export function Grid(p: Props) {
   const lastTap = useRef<{ t: number; pos: Pos } | null>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const { rows, cols } = useMemo(() => axes(sheet, zoom), [sheet, zoom]);
-  const hw = p.headings ? Math.round(HEADER_WIDTH * Math.max(1, zoom)) : 0;
-  const hh = p.headings ? Math.round(HEADER_HEIGHT * zoom) : 0;
+  // Con la ventana dividida, los títulos de columnas van solo en los paneles de arriba y los de filas en los de la izquierda.
+  const pane = p.pane;
+  const main = pane?.main ?? true;
+  const mainRef = useRef(main);
+  useLayoutEffect(() => {
+    mainRef.current = main;
+  });
+  const colHeads = p.headings && (pane?.colHeads ?? true);
+  const rowHeads = p.headings && (pane?.rowHeads ?? true);
+  const cellId = (k: string) => `cell-${sheet.id}${pane ? `-${pane.id}` : ''}-${k}`;
+  const hw = rowHeads ? Math.round(HEADER_WIDTH * Math.max(1, zoom)) : 0;
+  const hh = colHeads ? Math.round(HEADER_HEIGHT * zoom) : 0;
   const fr = Math.min(sheet.frozen_rows, sheet.row_count);
   const fc = Math.min(sheet.frozen_cols, sheet.col_count);
   const frozenH = rows.start(fr);
   const frozenW = cols.start(fc);
   const sel = selRect(p.selection);
+  // Con una selección múltiple (Ctrl+clic o «Ir a especial»), todas sus áreas; la actual va al final.
+  const areas = selAreas(p.selection);
+  const many = areas.length > 1;
   const settings = p.settings;
   // El margen del esquema: un carril por nivel (y uno más para los botones de nivel), fuera de los títulos.
   const rowGroups = useMemo(() => allGroups(sheet.outline, 'row', sheet.row_count), [sheet.outline, sheet.row_count]);
   const colGroups = useMemo(() => allGroups(sheet.outline, 'col', sheet.col_count), [sheet.outline, sheet.col_count]);
-  const rowLv = p.outline ? maxLevel(spansOf(sheet.outline, 'row')) : 0;
-  const colLv = p.outline ? maxLevel(spansOf(sheet.outline, 'col')) : 0;
+  const rowLv = p.outline && (pane?.rowHeads ?? true) ? maxLevel(spansOf(sheet.outline, 'row')) : 0;
+  const colLv = p.outline && (pane?.colHeads ?? true) ? maxLevel(spansOf(sheet.outline, 'col')) : 0;
   const slot = Math.max(12, Math.round(16 * zoom));
   const ow = rowLv ? slot * (rowLv + 1) + 2 : 0;
   const oh = colLv ? slot * (colLv + 1) + 2 : 0;
@@ -205,6 +230,8 @@ export function Grid(p: Props) {
   const r1 = Math.min(sheet.row_count - 1, rows.at(scroll.y + view.h) + 4);
   const c0 = Math.max(fc, cols.at(scroll.x + frozenW) - 1);
   const c1 = Math.min(sheet.col_count - 1, cols.at(scroll.x + view.w) + 2);
+  // Las áreas que se ven (en cualquier panel): se dibujan y marcan solo esas.
+  const shownAreas = many ? areas.filter((x) => intersects(x, { r0: fr ? 0 : r0, c0: fc ? 0 : c0, r1, c1 })) : areas;
   const { onViewport } = p;
   useEffect(() => {
     onViewport({ r0: 0, c0: 0, r1: Math.max(r1, fr), c1: Math.max(c1, fc) });
@@ -225,7 +252,8 @@ export function Grid(p: Props) {
   const { active } = p.selection;
   useEffect(() => {
     const el = bodyRef.current;
-    if (!el) return;
+    // Con la ventana dividida, solo el panel activo (los otros se quedan donde están, como en Excel).
+    if (!el || !mainRef.current) return;
     if (active.r >= fr) {
       const top = rows.start(active.r) - frozenH;
       const bottom = rows.start(active.r + 1);
@@ -410,8 +438,8 @@ export function Grid(p: Props) {
       ...(pvToggle ? { paddingLeft: `calc(${20 + (st?.ind ?? 0) * 12}px * var(--rc-zoom))` } : null),
     };
     return (
-      <div key={k} id={withId ? `cell-${sheet.id}-${k}` : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
-        aria-selected={contains(sel, r, c)} aria-invalid={circled.has(k) || undefined} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}${icon ? ' has-icon' : ''}`}
+      <div key={k} id={withId ? cellId(k) : undefined} role="gridcell" aria-rowindex={r + 1} aria-colindex={c + 1}
+        aria-selected={many ? inAreas(shownAreas, r, c) : contains(sel, r, c)} aria-invalid={circled.has(k) || undefined} className={`rc-cell${pending ? ' is-pending' : ''}${error ? ' is-error' : ''}${asFormula ? ' is-formula' : ''}${merge ? ' is-merged' : ''}${filterHead ? ' has-filter' : ''}${icon ? ' has-icon' : ''}`}
         style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
         {bar && <DataBar bar={bar} />}
         {icon && <CfIcon className="rc-cell__icon" set={icon.set} i={icon.i} />}
@@ -446,7 +474,7 @@ export function Grid(p: Props) {
     return out;
   }
 
-  function selectionBox(ox: number, oy: number): ReactNode {
+  function selectionBox(ox: number, oy: number, pane: Rect): ReactNode {
     const left = cols.start(sel.c0) - ox;
     const top = rows.start(sel.r0) - oy;
     const width = cols.start(sel.c1 + 1) - cols.start(sel.c0);
@@ -461,7 +489,13 @@ export function Grid(p: Props) {
             width: cols.start(clip.c1 + 1) - cols.start(clip.c0), height: rows.start(clip.r1 + 1) - rows.start(clip.r0),
           }} />
         )}
-        <div className="rc-sel" style={{ left, top, width, height }} aria-hidden="true" />
+        {many && shownAreas.slice(0, -1).filter((x) => intersects(x, pane)).map((x, i) => (
+          <div key={`a${i}`} className="rc-sel rc-sel--area" aria-hidden="true" style={{
+            left: cols.start(x.c0) - ox, top: rows.start(x.r0) - oy,
+            width: cols.start(x.c1 + 1) - cols.start(x.c0), height: rows.start(x.r1 + 1) - rows.start(x.r0),
+          }} />
+        ))}
+        <div className={`rc-sel${many ? ' rc-sel--area' : ''}`} style={{ left, top, width, height }} aria-hidden="true" />
         <div className="rc-sel__active" aria-hidden="true" style={{
           left: cols.start(m.c0) - ox, top: rows.start(m.r0) - oy,
           width: cols.start(m.c1 + 1) - cols.start(m.c0), height: rows.start(m.r1 + 1) - rows.start(m.r0),
@@ -481,10 +515,12 @@ export function Grid(p: Props) {
     return { r, c };
   };
 
-  const selectTo = (pos: Pos, extend: boolean): Selection => {
+  /** `extend` (Mayús): el área actual llega hasta `pos`. `add` (Ctrl): lo elegido sigue y empieza un área nueva. */
+  const selectTo = (pos: Pos, extend: boolean, add = false): Selection => {
     const m = extend ? undefined : mergeAt(pos);
     const next = extend
       ? { ...p.selection, focus: pos }
+      : add ? addArea(p.selection, m ? { r: m.r0, c: m.c0 } : pos, m)
       : m ? { active: { r: m.r0, c: m.c0 }, anchor: { r: m.r0, c: m.c0 }, focus: { r: m.r1, c: m.c1 } } : { active: pos, anchor: pos, focus: pos };
     p.onSelect(next);
     return next;
@@ -495,14 +531,16 @@ export function Grid(p: Props) {
     if (p.drawings?.selected.size) p.drawings.select([]);
     if (e.button === 2) {
       const pos = hitCell(e.clientX, e.clientY);
-      if (!contains(sel, pos.r, pos.c)) selectTo(pos, false);
+      if (!inAreas(areas, pos.r, pos.c)) selectTo(pos, false);
       return;
     }
     if (p.editing) p.onCommit('none');
     bodyRef.current?.focus({ preventScroll: true });
     const pos = hitCell(e.clientX, e.clientY);
     // Ctrl+clic sigue el vínculo de la celda: primero se selecciona, así el lugar del libro al que lleva queda al final.
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && p.onLinkClick) {
+    // En una celda sin vínculo, Ctrl+clic (o Ctrl+arrastrar) agrega un área a la selección, como Excel.
+    const add = (e.ctrlKey || e.metaKey) && !e.shiftKey;
+    if (add && p.onLinkClick) {
       selectTo(pos, false);
       if (p.onLinkClick(pos)) return;
     }
@@ -510,7 +548,7 @@ export function Grid(p: Props) {
       tap.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, pos };
       return;
     }
-    selectTo(pos, e.shiftKey);
+    selectTo(pos, e.shiftKey, add);
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setDrag({ kind: 'cells' });
   };
@@ -559,14 +597,21 @@ export function Grid(p: Props) {
     return y < frozenH ? rows.at(y) : rows.at(y + scroll.y);
   };
 
-  const selectHeader = (axis: 'row' | 'col', index: number, extend: boolean) => {
+  /** Elegir columnas o filas completas. `extend`: el área actual llega hasta `index` (las demás áreas siguen); `add`
+   * (Ctrl+clic): la columna o fila se agrega a lo elegido. */
+  const selectHeader = (axis: 'row' | 'col', index: number, extend: boolean, add = false) => {
     const last = { r: sheet.row_count - 1, c: sheet.col_count - 1 };
-    if (axis === 'col') {
+    const kept = extend && p.selection.extra?.length ? { extra: p.selection.extra } : {};
+    if (add) {
+      const at = axis === 'col' ? { r: 0, c: index } : { r: index, c: 0 };
+      const line = axis === 'col' ? { r0: 0, c0: index, r1: last.r, c1: index } : { r0: index, c0: 0, r1: index, c1: last.c };
+      p.onSelect(addArea(p.selection, at, line));
+    } else if (axis === 'col') {
       const anchor = extend ? p.selection.anchor : { r: 0, c: index };
-      p.onSelect({ active: extend ? p.selection.active : { r: 0, c: index }, anchor: { r: 0, c: anchor.c }, focus: { r: last.r, c: index } });
+      p.onSelect({ active: extend ? p.selection.active : { r: 0, c: index }, anchor: { r: 0, c: anchor.c }, focus: { r: last.r, c: index }, ...kept });
     } else {
       const anchor = extend ? p.selection.anchor : { r: index, c: 0 };
-      p.onSelect({ active: extend ? p.selection.active : { r: index, c: 0 }, anchor: { r: anchor.r, c: 0 }, focus: { r: index, c: last.c } });
+      p.onSelect({ active: extend ? p.selection.active : { r: index, c: 0 }, anchor: { r: anchor.r, c: 0 }, focus: { r: index, c: last.c }, ...kept });
     }
   };
 
@@ -584,7 +629,7 @@ export function Grid(p: Props) {
     if (e.button === 2) return;
     bodyRef.current?.focus({ preventScroll: true });
     const index = headerIndex(axis, axis === 'col' ? e.clientX : e.clientY);
-    selectHeader(axis, index, e.shiftKey);
+    selectHeader(axis, index, e.shiftKey, (e.ctrlKey || e.metaKey) && !e.shiftKey);
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setDrag({ kind: axis === 'col' ? 'cols' : 'rows' });
   };
@@ -663,7 +708,7 @@ export function Grid(p: Props) {
     if (f && !f.readOnly) {
       // Como Excel: Alt+↓ en un título abre la ventana de filtro de esa columna.
       e.preventDefault();
-      const head = document.getElementById(`cell-${sheet.id}-${key(active.r, active.c)}`);
+      const head = document.getElementById(cellId(key(active.r, active.c)));
       p.onFilterMenu?.(f.key, active.c, (head ?? bodyRef.current!).getBoundingClientRect());
       return;
     }
@@ -671,7 +716,7 @@ export function Grid(p: Props) {
     if (pm?.kind === 'menu') {
       // Igual en los campos de una tabla dinámica: Alt+↓ abre su filtro.
       e.preventDefault();
-      const head = document.getElementById(`cell-${sheet.id}-${key(active.r, active.c)}`);
+      const head = document.getElementById(cellId(key(active.r, active.c)));
       p.pivots?.onMenu(active.r, active.c, (head ?? bodyRef.current!).getBoundingClientRect());
       return;
     }
@@ -690,14 +735,10 @@ export function Grid(p: Props) {
       PageUp: () => move(-page, 0, e.shiftKey),
       Home: () => selectTo(ctrl ? { r: 0, c: 0 } : { r: active.r, c: 0 }, e.shiftKey),
       Enter: () => {
-        if (sel.r0 !== sel.r1 || sel.c0 !== sel.c1) {
-          // Dentro de un rango, Enter recorre sus celdas sin perder la selección.
-          let { r, c } = active;
-          r += e.shiftKey ? -1 : 1;
-          if (r > sel.r1) { r = sel.r0; c = c + 1 > sel.c1 ? sel.c0 : c + 1; }
-          if (r < sel.r0) { r = sel.r1; c = c - 1 < sel.c0 ? sel.c1 : c - 1; }
-          p.onSelect({ ...p.selection, active: { r, c } });
-        } else move(e.shiftKey ? -1 : 1, 0, false);
+        // Dentro de lo elegido (un rango o varias áreas), Enter recorre sus celdas sin perder la selección.
+        const next = stepInAreas(p.selection, e.shiftKey);
+        if (next) p.onSelect(next);
+        else move(e.shiftKey ? -1 : 1, 0, false);
       },
       Tab: () => move(0, e.shiftKey ? -1 : 1, false),
       F2: () => !p.readOnly && p.onEdit({ value: p.getCell(active.r, active.c)?.i ?? '', mode: 'edit' }),
@@ -765,6 +806,9 @@ export function Grid(p: Props) {
       e.preventDefault();
       p.onEdit(null);
       bodyRef.current?.focus({ preventScroll: true });
+    } else if (e.key === 'Enter' && !e.altKey && (e.ctrlKey || e.metaKey) && p.onCommitAll) {
+      e.preventDefault();
+      p.onCommitAll();
     } else if (e.key === 'Enter' && !e.altKey) {
       e.preventDefault();
       p.onCommit(e.shiftKey ? 'up' : 'down');
@@ -802,7 +846,7 @@ export function Grid(p: Props) {
     for (let c = from; c <= to; c++) {
       const w = cols.size(c);
       if (!w) continue;
-      const on = c >= sel.c0 && c <= sel.c1;
+      const on = many ? areas.some((x) => c >= x.c0 && c <= x.c1) : c >= sel.c0 && c <= sel.c1;
       out.push(
         <div key={c} className={`rc-head rc-head--col${on ? ' is-on' : ''}`} style={{ left: cols.start(c) - ox, width: w, height: hh }}>
           {colLetters(c)}
@@ -819,7 +863,7 @@ export function Grid(p: Props) {
     for (let r = from; r <= to; r++) {
       const h = rows.size(r);
       if (!h) continue;
-      const on = r >= sel.r0 && r <= sel.r1;
+      const on = many ? areas.some((x) => r >= x.r0 && r <= x.r1) : r >= sel.r0 && r <= sel.r1;
       const shown = filtering.some((f) => r > f.r0 && r <= f.r1);
       out.push(
         <div key={r} className={`rc-head rc-head--row${on ? ' is-on' : ''}${shown ? ' is-filtered' : ''}`} style={{ top: rows.start(r) - oy, height: h, width: hw }}>
@@ -853,7 +897,7 @@ export function Grid(p: Props) {
   const activeShown = rows.size(ac.r) > 0 && cols.size(ac.c) > 0 && (ac.r < fr || (ac.r >= r0 && ac.r <= r1)) && (ac.c < fc || (ac.c >= c0 && ac.c <= c1));
   // Lo que acompaña a la celda activa va fuera de la cuadrícula (nada lo tapa), solo si la celda se ve: no bajo los
   // títulos ni bajo las filas o columnas inmovilizadas (más allá del borde, el contenedor lo recorta).
-  const boxSeen = activeShown && editorBox.left >= hw + (ac.c >= fc ? frozenW : 0) && editorBox.top >= hh + (ac.r >= fr ? frozenH : 0);
+  const boxSeen = main && activeShown && editorBox.left >= hw + (ac.c >= fc ? frozenW : 0) && editorBox.top >= hh + (ac.r >= fr ? frozenH : 0);
   const listLabel = !p.editing && boxSeen ? p.validation?.list ?? null : null;
   const link = boxSeen && !p.editing ? p.link ?? null : null;
   // La tarjeta del vínculo ocupa el lugar del mensaje de entrada de la validación (los dos van bajo la celda).
@@ -889,15 +933,15 @@ export function Grid(p: Props) {
           const el = e.target as HTMLElement;
           p.onContextMenu(e.clientX, e.clientY, el.closest('.rc-head--col') ? 'col' : el.closest('.rc-head--row') ? 'row' : 'cell');
         }}>
-        {p.headings && <div className="rc-grid-corner" aria-hidden="true" onPointerDown={() => p.onSelect({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } })} />}
-        {p.headings && (
+        {colHeads && rowHeads && <div className="rc-grid-corner" aria-hidden="true" onPointerDown={() => p.onSelect({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } })} />}
+        {colHeads && (
           <div className="rc-grid-colheads" aria-hidden="true" style={{ width: view.w }} onPointerDown={(e) => onHeaderPointerDown('col', e)} onPointerMove={(e) => onHeaderPointerMove('col', e)}
             onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('col', e)}>
             {colHeaders(c0, c1, scroll.x)}
             {fc > 0 && <div className="rc-grid-frozenhead" style={{ width: frozenW }}>{colHeaders(0, fc - 1, 0)}</div>}
           </div>
         )}
-        {p.headings && (
+        {rowHeads && (
           <div className="rc-grid-rowheads" aria-hidden="true" style={{ height: view.h }} onPointerDown={(e) => onHeaderPointerDown('row', e)} onPointerMove={(e) => onHeaderPointerMove('row', e)}
             onPointerUp={onHeaderPointerUp} onDoubleClick={(e) => onHeaderDoubleClick('row', e)}>
             {rowHeaders(r0, r1, scroll.y)}
@@ -905,16 +949,20 @@ export function Grid(p: Props) {
           </div>
         )}
         <div ref={bodyRef} className="rc-grid-body" role="grid" tabIndex={0} aria-label={p.labels.grid} aria-rowcount={sheet.row_count} aria-colcount={sheet.col_count}
-          aria-multiselectable="true" aria-readonly={p.readOnly} aria-activedescendant={activeShown ? `cell-${sheet.id}-${key(ac.r, ac.c)}` : undefined}
+          aria-multiselectable="true" aria-readonly={p.readOnly} aria-activedescendant={activeShown ? cellId(key(ac.r, ac.c)) : undefined}
           aria-describedby={tip ? tipId : undefined}
-          onKeyDown={onKeyDown} onScroll={(e) => setScroll({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}
+          onKeyDown={onKeyDown} onScroll={(e) => {
+            const { scrollLeft: x, scrollTop: y } = e.currentTarget;
+            setScroll({ x, y });
+            pane?.onScrollPos(x, y);
+          }}
           onPointerDown={onBodyPointerDown} onPointerMove={onBodyPointerMove} onPointerUp={onBodyPointerUp} onDoubleClick={onDoubleClick}>
           <div className="rc-grid-canvas" style={{ width: cols.total, height: rows.total }}>
             {/* Las celdas van en su posición real: el desplazamiento nativo las mueve sin retraso. */}
             {renderBlock(r0, r1, c0, c1, 0, 0)}
             {circleMarks(r0, r1, c0, c1, 0, 0)}
             {pivotBoxes(r0, r1, c0, c1, 0, 0)}
-            {selectionBox(0, 0)}
+            {selectionBox(0, 0, { r0, c0, r1, c1 })}
             {layer((o) => o.r >= fr && o.c >= fc, 0, 0)}
             {p.pageLines && (() => {
               const { area, rows: pr, cols: pc, manualRows, manualCols } = p.pageLines;
@@ -944,7 +992,7 @@ export function Grid(p: Props) {
                     {renderBlock(0, fr - 1, c0, c1, scroll.x, 0)}
                     {circleMarks(0, fr - 1, c0, c1, scroll.x, 0)}
                     {pivotBoxes(0, fr - 1, c0, c1, scroll.x, 0)}
-                    {selectionBox(scroll.x, 0)}
+                    {selectionBox(scroll.x, 0, { r0: 0, c0, r1: fr - 1, c1 })}
                     {layer((o) => o.r < fr && o.c >= fc, scroll.x, 0)}
                   </div>
                 )}
@@ -953,7 +1001,7 @@ export function Grid(p: Props) {
                     {renderBlock(r0, r1, 0, fc - 1, 0, scroll.y)}
                     {circleMarks(r0, r1, 0, fc - 1, 0, scroll.y)}
                     {pivotBoxes(r0, r1, 0, fc - 1, 0, scroll.y)}
-                    {selectionBox(0, scroll.y)}
+                    {selectionBox(0, scroll.y, { r0, c0: 0, r1, c1: fc - 1 })}
                     {layer((o) => o.r >= fr && o.c < fc, 0, scroll.y)}
                   </div>
                 )}
@@ -962,7 +1010,7 @@ export function Grid(p: Props) {
                     {renderBlock(0, fr - 1, 0, fc - 1, 0, 0)}
                     {circleMarks(0, fr - 1, 0, fc - 1, 0, 0)}
                     {pivotBoxes(0, fr - 1, 0, fc - 1, 0, 0)}
-                    {selectionBox(0, 0)}
+                    {selectionBox(0, 0, { r0: 0, c0: 0, r1: fr - 1, c1: fc - 1 })}
                     {layer((o) => o.r < fr && o.c < fc, 0, 0)}
                   </div>
                 )}
@@ -970,9 +1018,9 @@ export function Grid(p: Props) {
             )}
           </div>
         </div>
-        <span className="sr-only" aria-live="polite">{announce}</span>
+        {main && <span className="sr-only" aria-live="polite">{announce}</span>}
         {dw?.mode && <DrawingZone ctl={dw} toSheet={toSheet} zoom={zoom} onWheel={(dx, dy) => bodyRef.current?.scrollBy(dx, dy)} />}
-        {dw && editedBox && <DrawingEditor ctl={dw} box={editedBox} zoom={zoom} onDone={() => bodyRef.current?.focus({ preventScroll: true })} />}
+        {dw && editedBox && main && <DrawingEditor ctl={dw} box={editedBox} zoom={zoom} onDone={() => bodyRef.current?.focus({ preventScroll: true })} />}
         {resizing && (
           <div className={`rc-grid-guide rc-grid-guide--${resizing.axis}`} aria-hidden="true"
             style={resizing.axis === 'col'

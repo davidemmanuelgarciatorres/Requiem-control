@@ -8,6 +8,7 @@ import type { FilterValues } from './model/filter';
 import type { PivotItem } from './model/pivots';
 import type { SlicerData } from './model/slicers';
 import type { SortRegion } from './model/sort';
+import type { SpecialRequest, SpecialResult } from './model/special';
 import type { ListChoice, ValidationRule } from './model/validation';
 import type { WatchItem } from './model/watches';
 import type {
@@ -34,6 +35,10 @@ export const sheetsApi = {
   history: (id: string) => api<HistoryEntry[]>(`${base}/${id}/history`),
   /** Buscar (Inicio → Buscar y seleccionar). POST para que lo buscado no quede en la dirección. */
   find: (id: string, body: FindRequest) => api<FindResult>(`${base}/${id}/find`, { method: 'POST', body }),
+  /** Inicio → Buscar y seleccionar → Ir a especial: las celdas que cumplen lo elegido, como áreas (es una lectura; va
+   * por POST porque lleva la selección). */
+  special: (id: string, sheet: string, body: SpecialRequest) =>
+    api<SpecialResult>(`${base}/${id}/sheets/${sheet}/special`, { method: 'POST', body }),
   functions: () => api<FunctionInfo[]>(`${base}/functions`),
   trace: (id: string, sheet: string, r: number, c: number) => api<TraceResult>(`${base}/${id}/sheets/${sheet}/trace?r=${r}&c=${c}`),
   /** Fórmulas → Evaluar fórmula: los pasos con los que se calcula la fórmula de la celda. */

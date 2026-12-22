@@ -5,6 +5,7 @@ import { changeDecimals } from './model/numfmt';
 import { fullSetup } from './model/print';
 import type { CellStyle, ExportFormat, Op, OpsResult, Rect, SheetMeta, StylePatch } from './model/types';
 import type { Pos } from './Grid';
+import type { SpecialKind } from './model/special';
 
 /** Insertar → Tabla dinámica, Diseño de tabla → Resumir con tabla dinámica y las pestañas «Analizar tabla dinámica» y
  * «Diseño de tabla dinámica» (cada id es el del menú). */
@@ -28,6 +29,8 @@ export type ObjectAction =
 export type CommandContext = {
   sheet: SheetMeta;
   rect: Rect;
+  /** Todas las áreas elegidas (una sola, salvo con Ctrl+clic o «Ir a especial»); `rect` es la última. */
+  areas: Rect[];
   active: Pos;
   activeStyle: CellStyle | null;
   send: (ops: Op[]) => Promise<OpsResult | null>;
@@ -66,6 +69,12 @@ export type CommandContext = {
   evaluateFormula: () => void;
   /** Fórmulas → Ventana Inspección: abre o cierra el panel con las celdas que se vigilan. */
   watchWindow: () => void;
+  /** Inicio → Buscar y seleccionar → Ir a especial (el cuadro) o una de sus opciones directo (Fórmulas, Constantes,
+   * Formato condicional y Validación de datos). */
+  special: (kind?: SpecialKind) => void;
+  /** Vista → Dividir ventana: divide la hoja en paneles arriba y a la izquierda de la celda activa, o quita la división. */
+  split: () => void;
+  customViews: () => void;
   /** Inicio → Buscar y seleccionar: el panel «Buscar» o «Reemplazar». */
   findReplace: (mode: 'find' | 'replace') => void;
   /** Ordenar de A a Z, de Z a A (por la columna de la celda activa) o el diálogo «Ordenar». */
@@ -110,6 +119,17 @@ export type CommandContext = {
     tooManyBands: string;
   };
 };
+
+/** Comandos que trabajan sobre un solo rango: con varias áreas elegidas, Excel avisa «no se puede usar con selecciones
+ * múltiples» en lugar de hacerlos en una sola área. Los demás usan todas las áreas (formato, estilos, borrar, ocultar,
+ * formato condicional y validación) o no dependen de la selección. */
+export const SINGLE_AREA_ONLY: ReadonlySet<string> = new Set([
+  'printArea', 'cut', 'copy', 'paste', 'pasteValues', 'pasteFormats', 'pasteTransposed', 'formatPainter', 'merge', 'unmerge',
+  'insertRowAbove', 'insertRowBelow', 'insertColLeft', 'insertColRight', 'deleteRows', 'deleteCols', 'insertCells', 'deleteCells',
+  'rowHeight', 'colWidth', 'unhideRows', 'unhideCols', 'fillDown', 'fillRight', 'sortAsc', 'sortDesc', 'sort', 'filter', 'advancedFilter',
+  'link', 'formatAsTable', 'table', 'group', 'ungroup', 'subtotals', 'zoomSelection', 'autosum', 'chart', 'pivotTable', 'summarizePivot',
+  'defineName', 'slicers',
+]);
 
 /** Tramos de filas visibles que se eliminan de una vez (cada uno es una operación del lote). */
 const MAX_BANDS = 150;
@@ -172,9 +192,28 @@ const sizePrompt = (ctx: CommandContext, axis: 'row' | 'col') => {
 };
 
 /** Comandos disponibles (los mismos ids que `menus.ts`; una prueba exige que cada opción disponible tenga el suyo). */
+/** Tramos [inicio, fin] ordenados y sin encimarse (los que se tocan se juntan). */
+export function mergeSpans(list: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of [...list].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
 export function availableHandlers(ctx: CommandContext): Record<string, () => void> {
-  const { sheet, rect, active, activeStyle: st } = ctx;
+  const { sheet, rect, areas, active, activeStyle: st } = ctx;
   const s = sheet.id;
+  // Borrar con varias áreas: una sola operación (un solo deshacer).
+  const where = areas.length > 1 ? { ranges: areas.map(toList) } : { range: toList(rect) };
+  // Ocultar filas o columnas de varias áreas: cada tramo (sin repetir) es una operación del mismo cambio.
+  const hideAll = (axis: 'row' | 'col') => {
+    const spans = mergeSpans(areas.map((x) => (axis === 'row' ? [x.r0, x.r1] : [x.c0, x.c1]) as [number, number]));
+    if (spans.length > MAX_BANDS) return ctx.notify(ctx.t.tooManyBands);
+    send(...spans.map(([start, end]) => ({ type: 'hide', sheet: s, axis, start, end })));
+  };
   const rows = rect.r1 - rect.r0 + 1;
   const cols = rect.c1 - rect.c0 + 1;
   // Con columnas completas seleccionadas, «insertar fila» agrega una (no mil); igual con filas completas.
@@ -286,14 +325,14 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     deleteCells: () => ctx.shiftCells('delete'),
     rowHeight: () => sizePrompt(ctx, 'row'),
     colWidth: () => sizePrompt(ctx, 'col'),
-    hideRows: () => send({ type: 'hide', sheet: s, axis: 'row', start: rect.r0, end: rect.r1 }),
+    hideRows: () => hideAll('row'),
     unhideRows: () => send({ type: 'unhide', sheet: s, axis: 'row', start: Math.max(0, rect.r0 - 1), end: rect.r1 + 1 }),
-    hideCols: () => send({ type: 'hide', sheet: s, axis: 'col', start: rect.c0, end: rect.c1 }),
+    hideCols: () => hideAll('col'),
     unhideCols: () => send({ type: 'unhide', sheet: s, axis: 'col', start: Math.max(0, rect.c0 - 1), end: rect.c1 + 1 }),
     // `visible`: como Excel, las filas que oculta el filtro no se borran.
-    clearAll: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'all', visible: true }),
-    clearContents: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'contents', visible: true }),
-    clearFormats: () => send({ type: 'clear', sheet: s, range: toList(rect), what: 'formats', visible: true }),
+    clearAll: () => send({ type: 'clear', sheet: s, ...where, what: 'all', visible: true }),
+    clearContents: () => send({ type: 'clear', sheet: s, ...where, what: 'contents', visible: true }),
+    clearFormats: () => send({ type: 'clear', sheet: s, ...where, what: 'formats', visible: true }),
     fillDown: () => ctx.fill('down'),
     fillRight: () => ctx.fill('right'),
     find: () => ctx.findReplace('find'),
@@ -334,6 +373,11 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     clearOutline: () => ctx.outline('clear'),
     outlineSettings: () => ctx.outline('settings'),
     subtotals: () => ctx.subtotals(),
+    goToSpecial: () => ctx.special(),
+    selectFormulas: () => ctx.special('formulas'),
+    selectConstants: () => ctx.special('constants'),
+    selectCondFormats: () => ctx.special('cond_formats'),
+    selectValidation: () => ctx.special('validation'),
     goTo: () => ctx.ask(ctx.t.goToPrompt, '', (v) => {
       if (!ctx.selectRange(v)) ctx.notify(ctx.t.invalidRef);
     }),
@@ -352,6 +396,8 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     freezeTopRow: () => send({ type: 'freeze', sheet: s, rows: 1, cols: 0 }),
     freezeFirstCol: () => send({ type: 'freeze', sheet: s, rows: 0, cols: 1 }),
     unfreeze: () => send({ type: 'freeze', sheet: s, rows: 0, cols: 0 }),
+    split: () => ctx.split(),
+    customViews: () => ctx.customViews(),
     newWindow: () => ctx.newWindow(),
     shortcuts: () => ctx.dialog('shortcuts'),
     // Fórmulas (fase 2)
