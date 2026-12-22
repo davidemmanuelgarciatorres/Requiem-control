@@ -2830,6 +2830,127 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('insert a symbol, checkboxes that toggle with a click and with Space, and a picture in a cell, after reloading too', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+
+    // Insertar → Símbolo: buscar «euro» y hacer doble clic; el cuadro se queda abierto y lo insertado va a la celda.
+    await goTo(page, 'A1');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Símbolo' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Símbolo' });
+    await dialog.getByLabel('Buscar').fill('euro');
+    await dialog.getByRole('button', { name: '€ euro' }).dblclick();
+    await expect(dialog.getByRole('group', { name: 'Usados recientemente' })).toContainText('€');
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await expect(cell(page, 'A1')).toHaveText('€');
+    await dialog.getByLabel('Buscar').fill('');
+    await dialog.getByLabel('Grupo').selectOption('currency');
+    await dialog.getByRole('button', { name: '$ peso o dólar' }).click();
+    await dialog.getByRole('button', { name: 'Insertar' }).click();
+    await expect(cell(page, 'A1')).toHaveText('€$');
+    await dialog.getByRole('button', { name: 'Cerrar' }).last().click();
+    await expect(dialog).toBeHidden();
+
+    // Insertar → Casilla de verificación en B1:B3: sin marcar (FALSO); un clic marca B2 y Espacio marca B1.
+    await goTo(page, 'B1:B3');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Casilla de verificación' }).click();
+    await expect(cell(page, 'B3').locator('.rc-cell__check')).toContainText('casilla sin marcar');
+    await cell(page, 'B2').locator('.rc-cell__check').click();
+    await expect(cell(page, 'B2').locator('.rc-cell__check')).toHaveClass(/is-checked/);
+    await goTo(page, 'B1');
+    await page.keyboard.press(' ');
+    await expect(cell(page, 'B1').locator('.rc-cell__check')).toHaveClass(/is-checked/);
+    await typeIn(page, 'C1', '=CONTAR.SI(B1:B3,VERDADERO)');
+    await expect(cell(page, 'C1')).toHaveText('2');
+    // Espacio con las tres elegidas: hay una sin marcar, así que se marcan todas; otra vez, se desmarcan.
+    await goTo(page, 'B1:B3');
+    await page.keyboard.press(' ');
+    await expect(cell(page, 'C1')).toHaveText('3');
+    await page.keyboard.press(' ');
+    await expect(cell(page, 'C1')).toHaveText('0');
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'C1')).toHaveText('3');
+
+    // Insertar → Imagen → Imagen en celda: la imagen queda dentro de D2 con su texto alternativo.
+    await goTo(page, 'D2');
+    const chooser = page.waitForEvent('filechooser');
+    await menu(page, 'Insertar').click();
+    await page.getByRole('menuitem', { name: 'Imagen en celda' }).click();
+    await (await chooser).setFiles({
+      name: 'logo.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAM0lEQVR4nO3OMREAAAjEMOS8fxW4AhVcGTpkT3UynxUdMGiQDhg0SAcMGqQDBg3SAYPXFvmhiDuatJ1wAAAAAElFTkSuQmCC', 'base64'),
+    });
+    const picture = cell(page, 'D2').getByRole('img', { name: 'logo' });
+    await expect(picture).toBeVisible();
+    await expect.poll(() => picture.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(40);
+
+    await page.reload();
+    await expect(cell(page, 'A1')).toHaveText('€$');
+    await expect(cell(page, 'B3').locator('.rc-cell__check')).toHaveClass(/is-checked/);
+    await expect(cell(page, 'D2').getByRole('img', { name: 'logo' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('alternating colors: header, two row colors and footer from a style, then remove them and undo', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/sheets');
+    await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+    await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+    const HEAD = 'rgb(47, 85, 151)';
+    const C1 = 'rgb(255, 255, 255)';
+    const C2 = 'rgb(222, 234, 246)';
+    const FOOT = 'rgb(189, 215, 238)';
+    for (const [ref, text] of [['A1', 'Producto'], ['B1', 'Monto'], ['A2', 'Uno'], ['B2', '10'], ['A3', 'Dos'], ['B3', '20'], ['A4', 'Tres'], ['B4', '30'], ['A5', 'Total'], ['B5', '=SUMA(B2:B4)']]) {
+      await typeIn(page, ref, text);
+    }
+
+    // Con una sola celda, el cuadro propone la región de datos (A1:B5) con encabezado.
+    await goTo(page, 'B3');
+    await menu(page, 'Formato').click();
+    await page.getByRole('menuitem', { name: 'Colores alternos' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Colores alternos' });
+    await expect(dialog.getByLabel('Aplicar al rango')).toHaveValue('A1:B5');
+    await expect(dialog.getByLabel('Encabezado', { exact: true })).toBeChecked();
+    await dialog.getByLabel('Pie de página').check();
+    await dialog.getByRole('button', { name: 'Estilo 2' }).click();
+    await expect(dialog.getByRole('button', { name: 'Estilo 2' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: 'Quitar colores alternos' })).toHaveCount(0);
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Aplicar' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEAD);
+    await expect(cell(page, 'B2')).toHaveCSS('background-color', C1);
+    await expect(cell(page, 'B3')).toHaveCSS('background-color', C2);
+    await expect(cell(page, 'A4')).toHaveCSS('background-color', C1);
+    await expect(cell(page, 'B5')).toHaveCSS('background-color', FOOT);
+    await expect(cell(page, 'B5')).toHaveText('60');
+
+    // Son reglas de formato condicional: se quedan al recargar; el cuadro las encuentra y las quita; Ctrl+Z las regresa.
+    await page.reload();
+    await expect(cell(page, 'B3')).toHaveCSS('background-color', C2);
+    await goTo(page, 'A1:B5');
+    await menu(page, 'Formato').click();
+    await page.getByRole('menuitem', { name: 'Colores alternos' }).click();
+    await dialog.getByRole('button', { name: 'Quitar colores alternos' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(cell(page, 'B3')).not.toHaveCSS('background-color', C2);
+    await expect(cell(page, 'A1')).not.toHaveCSS('background-color', HEAD);
+    await page.keyboard.press('Control+z');
+    await expect(cell(page, 'B3')).toHaveCSS('background-color', C2);
+    await expect(cell(page, 'A1')).toHaveCSS('background-color', HEAD);
+    expect(errors).toEqual([]);
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();

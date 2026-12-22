@@ -8,7 +8,8 @@ ts subíndice o superíndice (sub|super) · rot texto girado (grados de -90 a 90
 vt texto vertical (letras una debajo de otra) · sh reducir hasta ajustar · cn estilo de celda integrado de Excel que
 tiene la celda (su nombre en inglés: «Good», «Heading 1»; ver `cell_styles.py`) · lk hipervínculo de la celda
 ({u: dirección} o {l: lugar del libro}, con t: información en pantalla; ver `links.py`) · im imagen en la celda
-(Insertar → Imagen en celda: {id: imagen del libro, alt: texto alternativo}; se ajusta a la celda sin deformarse).
+(Insertar → Imagen en celda: {id: imagen del libro, alt: texto alternativo}; se ajusta a la celda sin deformarse) ·
+cb casilla (Insertar → Casilla: VERDADERO se ve marcada; FALSO o vacía, sin marcar).
 """
 
 from typing import Any, Literal
@@ -63,6 +64,7 @@ class StylePatch(BaseModel):
     cn: str | None = None
     lk: Link | None = None
     im: CellImage | None = None
+    cb: bool | None = None  # Insertar → Casilla (VERDADERO marcada; FALSO o vacía, sin marcar)
 
     @field_validator("cn")
     @classmethod
@@ -75,6 +77,11 @@ class StylePatch(BaseModel):
     @classmethod
     def _no_rotation(cls, v: int | None) -> int | None:
         return v or None  # 0 grados = sin girar (lo predeterminado)
+
+    @field_validator("cb")
+    @classmethod
+    def _no_checkbox(cls, v: bool | None) -> bool | None:
+        return v or None  # `false` = quitar la casilla
 
 
 def _plain(value: Any) -> Any:

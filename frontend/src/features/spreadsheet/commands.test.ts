@@ -28,7 +28,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }, extra: Rect[] = []) {
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), pivots: spy('pivots'), slicers: spy('slicers'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
-    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'), special: spy('special'), split: spy('split'), customViews: spy('customViews'),
+    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'), special: spy('special'), split: spy('split'), customViews: spy('customViews'), symbol: spy('symbol'), alternatingColors: spy('alternatingColors'), checkbox: spy('checkbox'), imageInCell: spy('imageInCell'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',

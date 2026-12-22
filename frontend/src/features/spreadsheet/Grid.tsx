@@ -72,6 +72,10 @@ type Props = {
   onAutoFit: (axis: 'row' | 'col', index: number) => void;
   onContextMenu: (x: number, y: number, target: 'cell' | 'row' | 'col') => void;
   onKeyCommand: (e: KeyboardEvent<HTMLDivElement>) => boolean;
+  /** Un clic en una casilla de la celda (Insertar → Casilla) la marca o la desmarca. */
+  onCheck?: (r: number, c: number) => void;
+  /** La dirección de una imagen del libro (para las imágenes en celda). */
+  imageSrc?: (id: string) => string;
   /** Al soltar el puntero (con la selección final): lo usa el pincel de formato. */
   onPointerUp?: (sel: Selection) => void;
   zoom: number;
@@ -119,7 +123,7 @@ type Props = {
   pivots?: GridPivots | null;
   /** Con la ventana dividida, cuál panel es este. Sin esto, la cuadrícula es la única. */
   pane?: GridPane;
-  labels: { grid: string; formulaPending: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
+  labels: { grid: string; formulaPending: string; checked: string; unchecked: string; suggestions: string; cell: (ref: string, value: string) => string; error: (code: string) => string };
 };
 
 const BORDER_W: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double' };
@@ -414,6 +418,9 @@ export function Grid(p: Props) {
     const bar = !asFormula ? mark?.bar : undefined;
     const isNumber = !asFormula && (cell?.v?.t === 'n' || (!cell?.v && !!cell?.i && /^[-+$(]?\d/.test(cell.i)));
     const isCenter = cell?.v?.t === 'b' || cell?.v?.t === 'e';
+    // Casilla: VERDADERO marcada, FALSO o vacía sin marcar (otro valor se ve como siempre, como en Excel).
+    const check = st?.cb && !asFormula && !pending && (!cell?.v || cell.v.t === 'b') ? cell?.v?.t === 'b' && cell.v.v === true : null;
+    const picture = st?.im && !asFormula && p.imageSrc ? st.im : null;
     const head = filterHeadAt(r, c);
     const pm = p.pivots?.at(r, c);
     const pvMenu = !head && pm?.kind === 'menu' ? pm : undefined;
@@ -443,7 +450,13 @@ export function Grid(p: Props) {
         style={style} title={pending ? p.labels.formulaPending : error ? p.labels.error(error) : undefined}>
         {bar && <DataBar bar={bar} />}
         {icon && <CfIcon className="rc-cell__icon" set={icon.set} i={icon.i} />}
-        {text && cellText(text, layout, {
+        {picture && <img className="rc-cell__image" src={p.imageSrc!(picture.id)} alt={picture.alt ?? ''} draggable={false} />}
+        {check !== null ? (
+          <span className={`rc-cell__check${check ? ' is-checked' : ''}`} onClick={p.onCheck ? (e) => { e.stopPropagation(); p.onCheck!(r, c); } : undefined}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2.5" />{check && <path d="M4.2 8.3l2.5 2.5 5-5.2" />}</svg>
+            <span className="sr-only">{check ? p.labels.checked : p.labels.unchecked}</span>
+          </span>
+        ) : text && cellText(text, layout, {
           className: 'rc-cell__text', zoom,
           room: { w: width - (icon ? 20 * zoom : st?.ind ? (4 + st.ind * 12) * zoom : 4) - (pvToggle ? 16 * zoom : 0) - (filterHead ? 22 * zoom : 4) - 1, h: height - 4 },
           style: spill ? { maxWidth: width + spill, position: 'absolute', left: 4, whiteSpace: 'pre' } : undefined,

@@ -1332,6 +1332,44 @@ libro con **Mostrar**, **Agregar…**, **Eliminar** y **Cerrar**.
   En Excel no se pueden usar si el libro tiene tablas; aquí sí (si el filtro de la vista se encima con una tabla, se
   deja como está). Todavía no se leen ni se escriben en XLSX (`customWorkbookViews`): al exportar no van en el archivo.
 
+### 2.28 Símbolo, casillas e imagen en celda (Fase 4)
+
+✅ **Insertar → Símbolo** (`SymbolDialog.tsx`, `model/symbols.ts`): siete grupos (comunes, monedas, flechas,
+matemáticas, letras griegas, puntuación, marcas y formas), búsqueda por nombre en español o inglés (sin acentos) o por
+código (`U+20AC` o `20ac`; un código que no está en la lista también se puede insertar), los usados hace poco (se
+recuerdan en este navegador) y la vista del elegido con su código. «Insertar» o doble clic lo agrega al final de la
+celda activa (o de lo que se escribe) y el cuadro se queda abierto, como en Excel. Diferencia: Excel lo pone donde está
+el cursor y deja la celda en edición; aquí se guarda enseguida al final del texto (Ctrl+Z lo quita).
+
+✅ **Insertar → Casilla de verificación**: como las casillas de Excel 365, es un formato de la celda (`cb`). VERDADERO se
+ve marcada; FALSO o vacía, sin marcar; otro valor (o una fórmula) se ve como siempre. Las celdas vacías elegidas quedan
+en FALSO (las que ya se cargaron, hasta 5,000 por área). Un clic en la casilla o **Espacio** la cambia; con varias
+elegidas, si alguna está sin marcar se marcan todas y si no, se desmarcan todas. Las fórmulas las usan como cualquier
+lógico (`=CONTAR.SI(B1:B3,VERDADERO)`). «Borrar formatos» la quita y deja el valor. En XLSX van los valores (VERDADERO o
+FALSO); la casilla misma de Excel 365 todavía no se escribe ni se lee.
+
+✅ **Insertar → Imagen → Imagen en celda** (`im`): la imagen se revisa en el servidor como las demás (formatos, tamaño,
+sin metadatos) y queda dentro de la celda activa, ajustada sin deformarse, con el nombre del archivo como texto
+alternativo. Se mueve con la celda al ordenar, copiar o insertar filas. Todavía no se escribe en XLSX (Excel la guarda
+como datos enriquecidos) ni se imprime.
+
+🔧 **Ecuación, Dibujo (tinta) y Diagrama (SmartArt)** siguen como «Próximamente»: necesitan un editor propio y se dejan
+para después de cerrar la fase.
+
+### 2.29 Colores alternos (Fase 4)
+
+✅ **Formato → Colores alternos** (`AlternatingColorsDialog.tsx`, `model/banding.ts`), como en Hojas de cálculo de
+Google: el rango (con una sola celda elegida, la región de datos que la rodea, como «Crear tabla»), si lleva encabezado
+y pie, ocho estilos predeterminados o colores propios (encabezado, color 1, color 2 y pie) y la vista previa. Se hace con
+reglas de formato condicional (`=MOD(ROW(),2)=…` para las filas y `=TRUE` para el encabezado y el pie, con el texto en
+el color que se lee mejor sobre cada relleno), así que se ve igual en la hoja, al imprimir y en XLSX y ODS, y se puede
+cambiar en «Administrar reglas». Va por la paridad de la fila, así que sigue alternando al insertar o borrar filas.
+Aplicar otra vez reemplaza los colores alternos que ya tenía el rango; «Quitar colores alternos» los quita; Ctrl+Z
+deshace. Diferencias con Google: allá es un objeto propio que crece con los datos y aquí son reglas en un rango fijo
+(como hace Excel); y el color de las filas no tapa el relleno de una celda con formato condicional de mayor prioridad.
+
+🔧 **Diseño de página → Fondo** (una imagen detrás de las celdas) sigue como «Próximamente».
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -1468,23 +1506,23 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Insertar | Gráfico dinámico | ✅ Disponible | unitaria (comando, modelo y aviso del gráfico vacío) + pytest + e2e con axe en escritorio y teléfono |
 | Insertar | Segmentaciones | ✅ Disponible | e2e «slicers»: fuera de una tabla o tabla dinámica avisa + `Slicers.test.tsx` + unitaria (comando) + pytest |
 | Insertar | Imagen | ✅ Disponible | `test_spreadsheet_drawings.py`, `model/drawings.test.ts`, `commands.test.ts`, e2e «drawing objects» (elegir el archivo, recargar) |
-| Insertar | Imagen en celda | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Imagen en celda | ✅ Disponible (ver 2.28): la imagen (revisada en el servidor) queda dentro de la celda activa, ajustada sin deformarse, con su texto alternativo; todavía no en XLSX | `test_spreadsheet_checkbox.py`, e2e «insert a symbol, checkboxes…» |
 | Insertar | Imagen sobre celdas | ✅ Disponible | igual que «Imagen»: `test_spreadsheet_drawings.py`, `model/drawings.test.ts`, `commands.test.ts`, e2e «drawing objects» |
 | Insertar | Formas | ✅ Disponible | `test_spreadsheet_drawings.py`, `model/drawings.test.ts`, `commands.test.ts`, e2e «drawing objects» (galería con axe, dibujar arrastrando y escribir) |
 | Insertar | Íconos | ✅ Disponible | `test_spreadsheet_drawings.py`, `model/drawings.test.ts`, `commands.test.ts`, e2e «drawing objects» (buscar «estrella», axe) |
-| Insertar | Dibujo | 🔧 En desarrollo · Fase 4 (Análisis) | — |
-| Insertar | Diagrama | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Dibujo | 🔧 Próximamente (ver 2.28: queda para después) | — |
+| Insertar | Diagrama | 🔧 Próximamente (ver 2.28: queda para después) | — |
 | Insertar | Cuadro de texto | ✅ Disponible | `test_spreadsheet_drawings.py`, `model/drawings.test.ts`, `commands.test.ts`, e2e «drawing objects» (insertar con Intro y escribir) |
 | Insertar | Hipervínculo | ✅ Disponible | `test_spreadsheet_links.py`, `test_spreadsheet_links_files.py`, `LinkDialog.test.tsx`, `commands.test.ts`, e2e «hyperlinks» |
 | Insertar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Insertar | Nota | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
-| Insertar | Casilla de verificación | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Casilla de verificación | ✅ Disponible (ver 2.28): formato de la celda; VERDADERO marcada, FALSO o vacía sin marcar; clic o Espacio la cambian (varias a la vez como Excel); en XLSX van los valores | `test_spreadsheet_checkbox.py`, `commands.test.ts`, e2e «insert a symbol, checkboxes…» |
 | Insertar | Lista desplegable | ✅ Implementada | abre «Validación de datos» con «Lista»: pytest (elementos escritos o de una fila o columna, como se ven; elegir escribe un valor que está en la lista) + unitaria + e2e (escritorio y teléfono) (flecha, Alt+↓, Fin y Enter) |
 | Insertar | Función | ✅ Implementada | unitaria (comando); abre el diálogo «Insertar función», que tiene e2e |
 | Insertar | Función con nombre | ⏳ Pendiente · Fase 10 (Automatización) | — |
 | Insertar | Formulario | ⏳ Pendiente · Fase 10 (Automatización) | — |
-| Insertar | Símbolo | 🔧 En desarrollo · Fase 4 (Análisis) | — |
-| Insertar | Ecuación | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Insertar | Símbolo | ✅ Disponible (ver 2.28): grupos, búsqueda por nombre (español e inglés, sin acentos) o código U+, usados recientemente | `SymbolDialog.test.tsx`, e2e «insert a symbol, checkboxes…» |
+| Insertar | Ecuación | 🔧 Próximamente (ver 2.28: queda para después) | — |
 | Insertar | Encabezado | ✅ Implementada | «Configurar página» → Encabezado y pie, con códigos de página, total, fecha, hora, hoja y libro: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) (pie «Página X de Y») |
 | Insertar | Pie de página | ✅ Implementada | «Configurar página» → Encabezado y pie: pytest (operación con deshacer, ajuste al insertar/eliminar, XLSX y LibreOffice) + unitaria + e2e (escritorio y teléfono) |
 | Insertar | Chips inteligentes | ⏳ Pendiente · Fase 8 (Bases de datos) | — |
@@ -1667,7 +1705,7 @@ Opciones en menús: 388 (contando repetidas en varios menús) · ✅ 276 · 🟡
 | Formato | Combinar celdas | ✅ Implementada | pytest + unitaria |
 | Formato | Separar celdas | ✅ Implementada | pytest + unitaria |
 | Formato | Formato condicional | ✅ Implementada | pytest (los tipos de regla de Excel con sus formatos, prioridad y «Detener si es verdad», fórmulas desde la celda activa, superiores, promedio, duplicados, escalas, barras e iconos calculados en el servidor; las reglas viajan al insertar, eliminar, copiar, rellenar, mover, renombrar y duplicar, con deshacer exacto; «Borrar todo» las quita; límites; Observador y otra organización; XLSX con la extensión de Excel 2010+ y ODS en ambos sentidos, comprobado con LibreOffice) + unitaria (modelo, reglas rápidas, galerías, cuadro de regla y administrador) + e2e (escritorio y teléfono) (regla rápida, galerías, regla de fórmula, administrador, deshacer, recargar y borrar, axe) |
-| Formato | Colores alternos | 🔧 En desarrollo · Fase 4 (Análisis) | — |
+| Formato | Colores alternos | ✅ Disponible (ver 2.29): ocho estilos o colores propios, encabezado y pie; se hacen con reglas de formato condicional, así que van a XLSX y ODS | `banding.test.ts`, `commands.test.ts`, e2e «alternating colors…» |
 | Formato | Borrar formato | ✅ Implementada | pytest + unitaria |
 | Herramientas | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
 | Herramientas | Notificaciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -1848,6 +1886,11 @@ el rango de base de datos del ODS (sin la fila de totales); el HTML con los colo
 | pytest | `backend/tests/test_spreadsheet_slicers.py` (5) | **Segmentaciones (servidor):** el modelo (un solo destino, estilos); el motor (un campo sin área filtra solo con segmentación; botones elegidos y sin datos con los otros filtros; orden Z→A con la etiqueta como se escribió; campo agrupado o inexistente); en una tabla dinámica elegir filtra y se deshace, elegir lo mismo no cambia nada, «Borrar filtro», ninguno o desconocidos se rechazan, un campo en filas usa su filtro, quitar la segmentación libera lo oculto y deshacer lo devuelve, agregarla lo vuelve a aplicar, eliminar la tabla dinámica se las lleva; duplicar la hoja; campo o tabla dinámica que ya no están; en una tabla, elegir pone «Filtrar por valores» (sin mayúsculas, vacías), con datos según los otros filtros, todos = sin criterio, sigue al renombrar la tabla y la columna, sin botones de filtro no se puede elegir, duplicar la hoja, convertir en rango se las lleva (y deshacer las devuelve); ODS no las escribe |
 | pytest | `backend/tests/test_spreadsheet_slicer_files.py` (4) | **Segmentaciones en XLSX:** las partes como las guarda Excel (cachés con sus nombres definidos `Slicer_…`, partes `slicers` en sus hojas, listas del libro y de las hojas, tipos de contenido, marcos del dibujo con su respaldo; en la caché de la tabla dinámica, cada elemento con su lugar, elegido o sin datos, y en la tabla dinámica el número de su caché y el filtro de un campo sin área; en la de una tabla, su número y columna); openpyxl lo abre; ida y vuelta en REQUIEM (sin avisos, sin los nombres de las cachés, mismos títulos, columnas, estilos, orden, encabezado, lugar, lo elegido y las mismas celdas de la tabla dinámica); LibreOffice lo abre (los rectángulos de respaldo y la tabla dinámica) y su XLSX se importa; sin su tabla dinámica o sin su caché no se importa y se informa; la de un campo agrupado en intervalos no se escribe; al importar hojas a un libro abierto sigue a su tabla renombrada y a su tabla dinámica |
 | pytest | `backend/tests/test_spreadsheet_special.py` (12) | **Ir a especial (servidor):** juntar celdas en áreas (tramos, rectángulos encimados, intersección); celdas en blanco, constantes y fórmulas por tipo (en el rango usado o en lo elegido, también con varias áreas); región actual, última celda y solo celdas visibles (sin filas ni columnas ocultas ni las que oculta el filtro); diferencias entre filas y columnas (fórmulas comparadas como al copiarlas, textos sin distinguir mayúsculas); precedentes y dependientes directos y de todos los niveles en la misma hoja; celdas con formato condicional o validación (todas o las de las reglas de la celda activa); demasiadas áreas se rechazan (no se entrega una parte); datos inválidos, hoja de otro libro y otra organización rechazados; borrar varias áreas con un solo deshacer; Ctrl+Enter en todas las celdas elegidas (fórmulas movidas, sin las celdas tapadas por combinaciones ni las filas filtradas, con el límite del lote); formato y estilo de celda en 45 áreas separadas con un solo deshacer (más de 2,000 áreas se rechazan) |
+| Vitest | `model/banding.test.ts` (2) | **Colores alternos:** reglas por paridad de fila con el color 1 en la primera fila de datos, encabezado y pie encima (en negrita, con texto legible); el separador del libro (`;` con coma decimal); reemplaza solo las reglas de colores alternos del rango; un rango sin filas de datos no se acepta |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Colores alternos:** con una celda propone la región A1:B5 con encabezado; pie y «Estilo 2» (axe en el cuadro); colores del encabezado, filas y pie; siguen al recargar; «Quitar colores alternos» y Ctrl+Z |
+| pytest | `backend/tests/test_spreadsheet_checkbox.py` (2) | **Casillas e imagen en celda:** casillas como formato con FALSO en las vacías; marcar con VERDADERO y contarlas con CONTAR.SI; quitarla deja el valor; deshacer quita casillas y valores juntos; valores inválidos rechazados; imagen en celda con su texto alternativo (un identificador que no es imagen se rechaza); en XLSX, la casilla como VERDADERO |
+| Vitest | `SymbolDialog.test.tsx` (2) | **Símbolo:** búsqueda sin acentos, en inglés, por código (también uno que no está en la lista; uno inválido no) y por el símbolo; elegir, insertar (el cuadro sigue abierto), recordar los usados y doble clic en los resultados |
+| Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Símbolo, casillas e imagen en celda:** buscar «euro» y doble clic (axe en el cuadro), «$» con Insertar; casillas en B1:B3, clic y Espacio, CONTAR.SI, Espacio con las tres (todas marcadas y luego desmarcadas) y Ctrl+Z; imagen en D2 con su texto alternativo; todo sigue después de recargar |
 | pytest | `backend/tests/test_spreadsheet_views.py` (4) | **Vistas personalizadas:** leer las vistas guardadas (sin repetidas ni inválidas, lo elegido ordenado) y recortar tramos a la hoja; agregar guarda la selección de la página y lo de cada hoja (inmovilizar, ocultas, filtro, impresión); mostrar quita lo que no tenía, devuelve lo de la página y se deshace en un paso; el filtro se vuelve a aplicar a datos nuevos; sin las casillas no toca lo oculto ni la impresión; reemplazar y eliminar con deshacer; hoja eliminada, duplicar el libro, nombre en blanco, vista que no existe, máximo de 50 y otra organización |
 | Vitest | `CustomViewsDialog.test.tsx` (4) | **Vistas personalizadas:** la lista, Mostrar la elegida, Eliminar con confirmación (Cancelar no elimina), la que queda elegida después y sin vistas; Agregar con las dos casillas, nombre vacío o largo, preguntar antes de reemplazar; el aviso del servidor deja el cuadro abierto; en inglés |
 | Playwright | `frontend/e2e/spreadsheet.spec.ts` (escritorio y Pixel 7) | **Vistas personalizadas:** sin vistas (axe en el cuadro), «Completa» con B3; fila oculta, fila inmovilizada, sin líneas de cuadrícula, zoom al 150 % y D10 en «Trabajo» (sin impresión); mostrar «Completa» devuelve todo; Ctrl+Z y Ctrl+Y; después de recargar, «Trabajo» vuelve; reemplazar con otro nombre en minúsculas y eliminar con confirmación |
@@ -2129,8 +2172,7 @@ también en XLSX y ODS), ~~evaluar fórmula y ventana de
 inspección~~ (✅, ver 2.21, la inspección también en XLSX), ~~objetos de dibujo: imágenes, formas, íconos y
 cuadros de texto~~ (✅, ver 2.22, también en XLSX; en ODS, las imágenes), gráficos (🔧 ver 2.23: el servidor, la
 hoja y XLSX están listos; ODS queda para después), tablas dinámicas (🔧 ver 2.24: el servidor, la interfaz
-y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) ~~Ir a especial y selección de varias áreas~~ (✅, ver 2.25), ~~dividir ventana~~ (✅, ver 2.26), ~~vistas personalizadas~~ (✅, ver 2.27; en XLSX, después) y lo que queda (temas, comprobar accesibilidad, casillas,
-símbolo, ecuación, dibujo, diagrama e imagen en celda). Pendientes que se arrastran de la Fase 3: configuración de
+y XLSX están listos, también los gráficos dinámicos y las segmentaciones, en la hoja y en XLSX) ~~Ir a especial y selección de varias áreas~~ (✅, ver 2.25), ~~dividir ventana~~ (✅, ver 2.26), ~~vistas personalizadas~~ (✅, ver 2.27; en XLSX, después), ~~símbolo, casillas e imagen en celda~~ (✅, ver 2.28), ~~colores alternos~~ (✅, ver 2.29) y lo que queda (temas, fondo, comprobar accesibilidad; ecuación, dibujo y diagrama, para después). Pendientes que se arrastran de la Fase 3: configuración de
 página en ODS y PDF generado en el servidor (Fase 10).
 
 ## 8. Documento maestro completo: secciones 14 a 28

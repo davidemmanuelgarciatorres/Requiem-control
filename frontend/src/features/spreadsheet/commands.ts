@@ -75,6 +75,10 @@ export type CommandContext = {
   /** Vista → Dividir ventana: divide la hoja en paneles arriba y a la izquierda de la celda activa, o quita la división. */
   split: () => void;
   customViews: () => void;
+  symbol: () => void;
+  alternatingColors: () => void;
+  checkbox: () => void;
+  imageInCell: () => void;
   /** Inicio → Buscar y seleccionar: el panel «Buscar» o «Reemplazar». */
   findReplace: (mode: 'find' | 'replace') => void;
   /** Ordenar de A a Z, de Z a A (por la columna de la celda activa) o el diálogo «Ordenar». */
@@ -398,6 +402,10 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     unfreeze: () => send({ type: 'freeze', sheet: s, rows: 0, cols: 0 }),
     split: () => ctx.split(),
     customViews: () => ctx.customViews(),
+    symbol: () => ctx.symbol(),
+    alternatingColors: () => ctx.alternatingColors(),
+    checkbox: () => ctx.checkbox(),
+    imageInCell: () => ctx.imageInCell(),
     newWindow: () => ctx.newWindow(),
     shortcuts: () => ctx.dialog('shortcuts'),
     // Fórmulas (fase 2)

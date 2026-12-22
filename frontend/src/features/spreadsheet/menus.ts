@@ -180,6 +180,9 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'slicers', 'slicerSettings', 'slicerItems', 'slicerClear',
   'split',
   'customViews',
+  'symbol', 'alternatingColors',
+  'checkbox',
+  'imageInCell',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

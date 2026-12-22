@@ -38,6 +38,9 @@ import { ErrorCheckDialog, errorHelp, FunctionDialog, TraceDialog } from './Form
 import { EvaluateDialog } from './EvaluateDialog';
 import { GoToSpecialDialog } from './GoToSpecialDialog';
 import { CustomViewsDialog, viewKey } from './CustomViewsDialog';
+import { SymbolDialog } from './SymbolDialog';
+import { AlternatingColorsDialog } from './AlternatingColorsDialog';
+import { bandingOps, bandRulesIn, type Banding } from './model/banding';
 import { DEFAULT_SPECIAL, specialRequest, toRects, type SpecialChoice } from './model/special';
 import { useToast } from './useToast';
 import { WatchPanel } from './WatchPanel';
@@ -103,6 +106,8 @@ type DialogState =
   | { kind: 'evaluate'; sheet: string; name: string; r: number; c: number }
   | { kind: 'special' }
   | { kind: 'customViews' }
+  | { kind: 'symbol' }
+  | { kind: 'banding'; sheet: string; rect: Rect }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
   /** La ventana de una columna del filtro de la hoja (`table` null) o del de una tabla. */
@@ -1088,6 +1093,69 @@ function WorkbookPage({ id }: { id: string }) {
     }, fail);
   };
 
+  /** Insertar → Símbolo: va al final de lo que se escribe en la celda o, si no se está escribiendo, al final de lo que
+   * tiene la celda activa (se guarda enseguida; se deshace con Ctrl+Z). */
+  const insertSymbol = (ch: string) => {
+    if (readOnly || !sheet) return;
+    if (editing) return setEditing({ ...editing, value: editing.value + ch });
+    const at = { r: target.r, c: target.c };
+    const now = cellOf(sheet.id, at.r, at.c)?.i ?? '';
+    void send([{ type: 'set_cells', sheet: sheet.id, cells: [{ ...at, input: now + ch }] }]);
+  };
+
+  // ---- Insertar → Casilla (la celda se ve como casilla: VERDADERO marcada, FALSO o vacía sin marcar)
+  const boolWord = (on: boolean) => (wb?.settings.locale.startsWith('es') ? (on ? 'VERDADERO' : 'FALSO') : on ? 'TRUE' : 'FALSE');
+  const isCheckbox = (sh: SheetMeta, r: number, c: number) => {
+    const cell = cellOf(sh.id, r, c);
+    return !!cell?.s?.cb && (!cell.v || cell.v.t === 'b') && !cell.i?.startsWith('=');
+  };
+  /** Las celdas elegidas se vuelven casillas; las vacías (de lo que ya se cargó) quedan en FALSO, como en Excel. */
+  const insertCheckboxes = () => {
+    if (!sheet || readOnly) return;
+    const blanks: { r: number; c: number; input: string }[] = [];
+    for (const a of areas) {
+      if (area(a) > 5000 || !wbs.isLoaded(sheet.id, a)) continue;
+      for (let r = a.r0; r <= a.r1; r++) {
+        for (let c = a.c0; c <= a.c1; c++) if (!cellOf(sheet.id, r, c)?.i) blanks.push({ r, c, input: boolWord(false) });
+      }
+    }
+    const style: Op = { type: 'style', sheet: sheet.id, ranges: areas.map(toList), patch: { cb: true }, visible: true };
+    const cells = optimisticAreas(areas, { cb: true }, (rr, cc) => cellOf(sheet.id, rr, cc));
+    void send([style, ...(blanks.length ? [{ type: 'set_cells', sheet: sheet.id, cells: blanks }] : [])], 'edit', cells && { sheet: sheet.id, cells });
+  };
+  /** Marcar o desmarcar: con varias casillas elegidas, si alguna está sin marcar se marcan todas (como en Excel). */
+  const toggleChecks = (at?: { r: number; c: number }) => {
+    if (!sheet || readOnly) return false;
+    const list: { r: number; c: number }[] = [];
+    if (at) list.push(at);
+    else {
+      for (const a of areas) {
+        if (area(a) > 5000) continue;
+        for (let r = a.r0; r <= a.r1; r++) for (let c = a.c0; c <= a.c1; c++) if (isCheckbox(sheet, r, c)) list.push({ r, c });
+      }
+    }
+    const boxes = list.filter((x) => isCheckbox(sheet, x.r, x.c));
+    if (!boxes.length) return false;
+    const on = boxes.some((x) => !(cellOf(sheet.id, x.r, x.c)?.v?.v === true));
+    void send([{ type: 'set_cells', sheet: sheet.id, cells: boxes.map((x) => ({ r: x.r, c: x.c, input: boolWord(on) })) }]);
+    return true;
+  };
+
+  /** Insertar → Imagen en celda: la imagen queda dentro de la celda activa (se ajusta a ella sin deformarse). */
+  const imageInCell = () => {
+    if (!sheet || readOnly) return;
+    const at = { r: target.r, c: target.c };
+    const sh = sheet.id;
+    pickImage((file) => {
+      sheetsApi.uploadImage(id, file).then((img) => {
+        const alt = file.name.replace(/\.[^.]+$/, '').slice(0, 200);
+        const patch: StylePatch = { im: { id: img.id, alt } };
+        void send([{ type: 'style', sheet: sh, ranges: [[at.r, at.c, at.r, at.c]], patch, visible: true }]);
+        focusGrid();
+      }, fail);
+    });
+  };
+
   const insertFunction = (f: FunctionInfo) => {
     setDialog(null);
     rememberFunction(f.name);
@@ -1706,6 +1774,47 @@ function WorkbookPage({ id }: { id: string }) {
     wbs.sendChecked([{ type: 'table_update', sheet: sheet.id, id: table.id, style }])
       .then(() => notify(interpolate(tt.styled, { name: table.name, style: styleName(style) })), fail);
   };
+  // ---- Formato → Colores alternos (reglas de formato condicional; ver model/banding.ts)
+
+  /** Como «Crear tabla»: con una sola celda, la región de datos que la rodea; con varias, la selección. */
+  const openBanding = async () => {
+    if (!sheet || readOnly) return;
+    const sh = sheet.id;
+    const sel = rect;
+    const one = sel.r0 === sel.r1 && sel.c0 === sel.c1;
+    const whole = (sel.r0 === 0 && sel.r1 >= rows - 1) || (sel.c0 === 0 && sel.c1 >= cols - 1);
+    try {
+      const region = one || whole ? rectOf((await sheetsApi.region(id, sh, sel, one)).range) : sel;
+      setDialog({ kind: 'banding', sheet: sh, rect: region });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const applyBanding = async (b: Banding): Promise<string | null> => {
+    if (!sheet || !wb) return null;
+    const ops = bandingOps(sheet.id, b, sheet.cond_formats, wb.settings.decimal === ',' ? ';' : ',');
+    if (!ops) return s.banding.tooSmall;
+    try {
+      await wbs.sendChecked(ops);
+    } catch (e) {
+      return errorText(e);
+    }
+    notify(s.banding.applied);
+    return null;
+  };
+  const removeBanding = async (r: Rect): Promise<string | null> => {
+    if (!sheet) return null;
+    const ids = bandRulesIn(sheet.cond_formats, r).map((x) => x.id);
+    if (!ids.length) return s.banding.none;
+    try {
+      await wbs.sendChecked([{ type: 'cf_delete', sheet: sheet.id, ids }]);
+    } catch (e) {
+      return errorText(e);
+    }
+    notify(s.banding.removed);
+    return null;
+  };
+
   const createTable = async (d: CreateTable, range: Rect, header: boolean) => {
     const res = await wbs.sendChecked([{ type: 'table_add', sheet: d.sheet, range: toList(range), header, style: d.style }]);
     const made = res.info?.table;
@@ -1779,6 +1888,10 @@ function WorkbookPage({ id }: { id: string }) {
     watchWindow: () => setWatching((w) => !w),
     split: toggleSplit,
     customViews: () => setDialog({ kind: 'customViews' }),
+    symbol: () => setDialog({ kind: 'symbol' }),
+    alternatingColors: () => void openBanding(),
+    checkbox: () => insertCheckboxes(),
+    imageInCell: () => imageInCell(),
     special: (kind) => (kind ? void runSpecial({ ...DEFAULT_SPECIAL, kind }).then((problem) => problem && notify(problem)) : setDialog({ kind: 'special' })),
     findReplace: openFind,
     sort: (mode) => void sort(mode),
@@ -1858,6 +1971,7 @@ function WorkbookPage({ id }: { id: string }) {
       setSelection({ active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, focus: { r: sheet.row_count - 1, c: sheet.col_count - 1 } });
       return true;
     }
+    if (e.key === ' ' && !ctrl && !e.shiftKey && !e.altKey && !editing && toggleChecks()) return true;
     if (e.key === ' ' && (ctrl || e.shiftKey)) {
       const r = rect;
       setSelection(ctrl
@@ -2020,7 +2134,7 @@ function WorkbookPage({ id }: { id: string }) {
 
   const labels = useMemo(
     () => ({
-      grid: s.grid, formulaPending: s.formulaPending, suggestions: s.suggestedFunctions, cell: (ref: string, value: string) => interpolate(s.cellLabel, { ref, value: value || s.emptyCell }),
+      grid: s.grid, formulaPending: s.formulaPending, checked: s.checkboxOn, unchecked: s.checkboxOff, suggestions: s.suggestedFunctions, cell: (ref: string, value: string) => interpolate(s.cellLabel, { ref, value: value || s.emptyCell }),
       error: (code: string) => `${code}: ${errorHelp(s.cellErrors as Record<string, string>, code)}`,
     }),
     [s],
@@ -2130,7 +2244,8 @@ function WorkbookPage({ id }: { id: string }) {
           },
           editing, onEdit: setEditing, onCommit: commit, onCommitAll: commitAll, onViewport, onResize,
           onAutoFit: (axis, index) => void autoFit(axis, index), onContextMenu: (x, y, kind) => setMenu({ x, y, target: kind }),
-          onKeyCommand, onPointerUp: painter ? (sel) => applyPainter(sel) : undefined, zoom, gridlines: view.gridlines, headings: view.headings,
+          onKeyCommand, onCheck: readOnly ? undefined : (r, c) => void toggleChecks({ r, c }), imageSrc: (img) => `/api/workbooks/${id}/images/${img}`,
+          onPointerUp: painter ? (sel) => applyPainter(sel) : undefined, zoom, gridlines: view.gridlines, headings: view.headings,
           readOnly: blocked, clipRect: clipboard.clip && clipboard.clip.sheet === sheet.id ? clipboard.clip.rect : null, labels,
           showFormulas: view.showFormulas, fns, names, lang: fnLang, pageLines,
           outline: view.outlineSymbols ? { labels: outlineLabels, readOnly, onToggle: toggleGroup, onLevel: showOutlineLevel } : null,
@@ -2230,6 +2345,11 @@ function WorkbookPage({ id }: { id: string }) {
       )}
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'special' && <GoToSpecialDialog run={runSpecial} onClose={closeDialog} />}
+      {dialog?.kind === 'symbol' && <SymbolDialog onInsert={insertSymbol} onClose={closeDialog} />}
+      {dialog?.kind === 'banding' && dialog.sheet === sheet.id && (
+        <AlternatingColorsDialog rect={dialog.rect} rows={rows} cols={cols} has={bandRulesIn(sheet.cond_formats, dialog.rect).length > 0}
+          apply={applyBanding} remove={removeBanding} onClose={closeDialog} />
+      )}
       {dialog?.kind === 'customViews' && (
         <CustomViewsDialog views={wb.views ?? []} show={showView} add={addView} remove={removeView} onClose={closeDialog} />
       )}

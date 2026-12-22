@@ -23,6 +23,10 @@ export type CellStyle = {
   cn?: string;
   /** Hipervínculo (Insertar → Vínculo): viaja con la celda, como su formato. Ver model/links.ts. */
   lk?: CellLink;
+  /** Imagen en la celda (Insertar → Imagen en celda): una imagen del libro, ajustada a la celda sin deformarse. */
+  im?: { id: string; alt?: string };
+  /** Casilla (Insertar → Casilla): VERDADERO se ve marcada; FALSO o vacía, sin marcar. */
+  cb?: boolean;
 };
 /** Una dirección (`u`: web, correo, teléfono…) o un lugar de este libro (`l`: `Hoja2!A1` o un nombre), con su
  *  información en pantalla (`t`). */
