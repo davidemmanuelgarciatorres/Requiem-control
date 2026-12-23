@@ -4,8 +4,10 @@ El formato interno de mensajes es el de Claude (bloques text / image / tool_use 
 proveedor es escribir una clase con `turn` y `probe`.
 """
 
+import asyncio
 import base64
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +28,7 @@ class ProviderError(Exception):
         super().__init__(message)
         self.usable_elsewhere = usable_elsewhere
         self.billed = billed
+        self.retry_after: float | None = None  # segundos, si basta con esperar
 
 
 @dataclass
@@ -163,9 +166,10 @@ class ClaudeProvider:
 
 
 class CompatibleProvider:
-    """Cualquier servidor con el protocolo /chat/completions: Ollama en tu equipo, Gemini, Groq, OpenRouter…"""
+    """Cualquier servidor con el protocolo /chat/completions: Ollama en tu equipo, Groq, OpenRouter…"""
 
     name = "compatible"
+    label = "El proveedor alternativo"
 
     def __init__(self, url: str, api_key: str | None, *, vision: bool = False) -> None:
         self.url = url.rstrip("/")
@@ -207,11 +211,17 @@ class CompatibleProvider:
                 out.append({"role": "user", "content": content})
         return out
 
+    def _failure(self, status: int, detail: str) -> ProviderError:
+        return ProviderError(f"{self.label} respondió {status}: {detail[:300]}")
+
+    def _schema(self, schema: dict[str, Any]) -> dict[str, Any]:
+        return schema
+
     async def _lines(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         async with self.client.stream("POST", f"{self.url}/chat/completions", json=body) as r:
             if r.status_code >= 400:
-                detail = (await r.aread()).decode(errors="replace")[:300]
-                raise ProviderError(f"El proveedor alternativo respondió {r.status_code}: {detail}")
+                detail = (await r.aread()).decode(errors="replace")
+                raise self._failure(r.status_code, detail)
             async for line in r.aiter_lines():
                 if line.startswith("data:") and (data := line[5:].strip()) and data != "[DONE]":
                     yield json.loads(data)
@@ -225,7 +235,11 @@ class CompatibleProvider:
             body["tools"] = [
                 {
                     "type": "function",
-                    "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]},
+                    "function": {
+                        "name": t["name"],
+                        "description": t["description"],
+                        "parameters": self._schema(t["input_schema"]),
+                    },
                 }
                 for t in req.tools
             ]
@@ -249,9 +263,9 @@ class CompatibleProvider:
                             slot["extra"] = {"extra_content": c["extra_content"]}
                     finish = choice.get("finish_reason") or finish
         except httpx2.HTTPError as e:
-            raise ProviderError("No hay conexión con el proveedor alternativo.", billed=bool(text)) from e
+            raise ProviderError(f"No hay conexión: {self.label} no contesta.", billed=bool(text)) from e
         except json.JSONDecodeError as e:
-            raise ProviderError("El proveedor alternativo envió una respuesta ilegible.", billed=True) from e
+            raise ProviderError(f"{self.label} envió una respuesta ilegible.", billed=True) from e
         content: list[Block] = [{"type": "text", "text": text}] if text else []
         if finish != "length":
             for i, c in sorted(calls.items()):
@@ -277,9 +291,9 @@ class CompatibleProvider:
         try:
             r = await self.client.get(f"{self.url}/models", timeout=15.0)
         except httpx2.HTTPError as e:
-            raise ProviderError("No hay conexión con el proveedor alternativo.") from e
+            raise ProviderError(f"No hay conexión: {self.label} no contesta.") from e
         if r.status_code >= 400:
-            raise ProviderError(f"El proveedor alternativo respondió {r.status_code}.")
+            raise ProviderError(f"{self.label} respondió {r.status_code}.")
         try:
             ids = [str(m.get("id", "")).removeprefix("models/") for m in r.json().get("data", [])]
         except (ValueError, AttributeError) as e:
@@ -296,3 +310,76 @@ class CompatibleProvider:
             return [[float(x) for x in d["embedding"]] for d in data]
         except (httpx2.HTTPError, KeyError, ValueError, TypeError) as e:
             raise ProviderError(f"No se pudieron calcular los vectores: {e}") from e
+
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+SCHEMA_KEYS = ("type", "description", "enum", "minimum", "maximum", "minItems", "maxItems", "required")
+
+
+def simple_schema(schema: dict[str, Any], defs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Versión corta con lo que Gemini admite seguro. No relaja nada: el servidor valida igual con el esquema completo."""
+    defs = defs if defs is not None else schema.get("$defs", {})
+    if ref := schema.get("$ref"):
+        return simple_schema(defs[ref.rsplit("/", 1)[-1]], defs)
+    if options := [o for o in schema.get("anyOf", []) if o.get("type") != "null"]:
+        extra = {"description": schema["description"]} if "description" in schema else {}
+        return {**simple_schema(options[0], defs), **extra}
+    out = {k: schema[k] for k in SCHEMA_KEYS if k in schema}
+    if "properties" in schema:
+        out["properties"] = {k: simple_schema(v, defs) for k, v in schema["properties"].items()}
+    if "items" in schema:
+        out["items"] = simple_schema(schema["items"], defs)
+    return out
+
+
+class GeminiProvider(CompatibleProvider):
+    """API de Gemini. Su nivel gratuito tiene límite por minuto (se espera) y por día (se avisa)."""
+
+    name = "gemini"
+    label = "Gemini"
+    MAX_WAIT = 40.0
+
+    def __init__(self, api_key: str, url: str | None = None) -> None:
+        super().__init__(url or GEMINI_URL, api_key, vision=True)
+
+    def _schema(self, schema: dict[str, Any]) -> dict[str, Any]:
+        return simple_schema(schema)
+
+    def _failure(self, status: int, detail: str) -> ProviderError:
+        if status == 429:
+            if "PerDay" in detail:
+                return ProviderError(
+                    "Se agotó la cuota diaria gratuita de Gemini. Vuelve a medianoche, hora del Pacífico."
+                )
+            found = re.search(r"retryDelay\W+([\d.]+)s", detail)
+            error = ProviderError("Gemini está limitando las solicitudes por minuto. Prueba dentro de un momento.")
+            error.retry_after = float(found[1]) if found else 10.0
+            return error
+        if status in (401, 403) or "API key" in detail or "API_KEY" in detail:
+            return ProviderError("La clave de Gemini no es válida o no tiene permiso.")
+        if status == 404:
+            return ProviderError("Tu clave no tiene acceso a ese modelo de Gemini. Elige otro en Ajustes.")
+        if status in (500, 503):
+            error = ProviderError("Gemini está saturado ahora mismo.")
+            error.retry_after = 3.0
+            return error
+        return super()._failure(status, detail)
+
+    async def turn(self, req: TurnRequest, on_text: OnText) -> Turn:
+        for _ in range(2):
+            try:
+                return await super().turn(req, on_text)
+            except ProviderError as e:
+                # Estos fallos llegan antes del primer texto: repetir no duplica nada.
+                if e.retry_after is None or e.retry_after > self.MAX_WAIT:
+                    raise
+                await asyncio.sleep(e.retry_after)
+        return await super().turn(req, on_text)
+
+    async def probe(self, model: str) -> str:
+        try:
+            return await super().probe(model)
+        except ProviderError as e:
+            if "respondió 40" in str(e):
+                raise ProviderError("La clave de Gemini no es válida o no tiene permiso.") from e
+            raise

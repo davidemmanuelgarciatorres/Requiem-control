@@ -232,16 +232,22 @@ export async function settings(render, ctx) {
   const voices = canSpeak ? speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("es")) : [];
   const range = (k, label, min, max, d) => field(label, h("input", { type: "range", min, max, step: 0.05, value: prefs.get(k, d), oninput: (e) => prefs.set(k, Number(e.target.value)) }));
   const trusted = tools.filter((t) => t.risk === "sensible");
+  const orders = [["gemini,compatible,anthropic", "Gemini, y los demás de reserva"], ["gemini", "Solo Gemini"], ["compatible,gemini,anthropic", "Mi modelo propio, y los demás de reserva"], ["compatible", "Solo mi modelo propio"], ["anthropic,gemini,compatible", "Claude, y los demás de reserva"]];
+  if (!orders.some(([v]) => v === s.provider_order.join())) orders.unshift([s.provider_order.join(), "Como está ahora"]);
   return page("Ajustes",
-    block("Cerebro", secret("anthropic_api_key", "Clave de la API de Claude", "Se crea en platform.claude.com y se paga aparte: la suscripción a Claude no la incluye. Se guarda cifrada en tu servidor."),
+    block("Cerebro", secret("gemini_api_key", "Clave de la API de Gemini", "Gratis y sin tarjeta en aistudio.google.com/apikey. Se guarda cifrada en tu servidor."),
+      h("p", { class: "muted" }, "En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, y puede leerlo una persona. BOOTHS envía tus mensajes y los recuerdos y documentos que hagan falta: no le cuentes ahí nada delicado."),
+      h("form", { onsubmit: save }, pick("gemini_model", "Modelo de Gemini", { "gemini-2.5-flash-lite": "2.5 Flash-Lite", "gemini-3.5-flash-lite": "3.5 Flash-Lite, más nuevo" }),
+        h("label", { class: "check" }, h("input", { type: "checkbox", name: "gemini_paid", checked: s.gemini_paid }), "Mi proyecto de Google tiene la facturación activada (contar su coste)"),
+        field("Quién responde", h("select", { name: "provider_order", "data-list": "1" }, orders.map(([v, t]) => h("option", { value: v, selected: s.provider_order.join() === v }, t))), "Los que no tengan clave o dirección se saltan. Claude siempre cobra, dentro de tus topes."),
+        h("button", { type: "submit", class: "primary" }, "Guardar"))),
+    block("Claude, opcional y de pago", secret("anthropic_api_key", "Clave de la API de Claude", "Se crea en platform.claude.com y se paga aparte: la suscripción a Claude no la incluye. Se guarda cifrada en tu servidor."),
       h("form", { onsubmit: save }, pick("mode", "Modo de gasto", { economico: "Económico: Haiku y poco contexto", equilibrado: "Equilibrado: Sonnet para lo difícil", maximo: "Máximo: Sonnet y Opus" }, "En económico, di «piensa a fondo» cuando quieras subir de nivel."),
         num("daily_budget", "Tope diario (USD)", 0.01), num("monthly_budget", "Tope mensual (USD)", 0.1), num("run_budget", "Tope por tarea (USD)", 0.01, "Se comprueba antes de cada llamada. Al llegar al tope, BOOTHS usa el modelo gratuito o el modo limitado."),
         h("button", { type: "submit", class: "primary" }, "Guardar"))),
-    block("Modelo alternativo gratuito", h("p", { class: "muted" }, "Ollama en tu equipo (http://localhost:11434/v1) no cuesta nada ni saca tus datos. También vale cualquier servicio compatible con /chat/completions; en los niveles gratuitos en la nube, el proveedor puede usar lo que envíes."),
+    block("Modelo propio", h("p", { class: "muted" }, "Ollama en tu equipo (http://localhost:11434/v1) no cuesta nada ni saca tus datos. También vale cualquier servicio compatible con /chat/completions; en los niveles gratuitos en la nube, el proveedor puede usar lo que envíes."),
       h("form", { onsubmit: save }, text("compatible_url", "Dirección"), text("compatible_model", "Modelo"), text("compatible_embeddings", "Modelo de embeddings", "Opcional. Activa la búsqueda por significado, p. ej. nomic-embed-text"),
         h("label", { class: "check" }, h("input", { type: "checkbox", name: "compatible_vision", checked: s.compatible_vision }), "Este modelo entiende imágenes"),
-        field("Qué modelo va primero", h("select", { name: "provider_order", "data-list": "1" }, [["anthropic,compatible", "Claude, y este de reserva"], ["compatible,anthropic", "Este, y Claude de reserva"], ["compatible", "Solo este"]]
-          .map(([v, t]) => h("option", { value: v, selected: s.provider_order.join() === v }, t)))),
         num("compatible_price_in", "Precio de entrada (USD por millón de tokens)", 0.01), num("compatible_price_out", "Precio de salida", 0.01),
         h("button", { type: "submit", class: "primary" }, "Guardar")), secret("compatible_api_key", "Clave", "Solo si el servicio la pide.")),
     block("Trato", h("form", { onsubmit: save }, text("user_name", "Cómo te llamo"), text("timezone", "Zona horaria"), pick("humor", "Humor", { bajo: "Bajo", normal: "Normal", alto: "Alto" }),

@@ -49,11 +49,19 @@ cd booths/app && ./gradlew :android:assembleDebug
 
 Al abrirla escribe la dirección y el código (`booths pair` crea otro). Después, en **Sistemas → Este teléfono**, activa las notificaciones y las alarmas exactas.
 
-## 4. Darle un cerebro (opcional)
+## 4. Darle un cerebro
 
-**Claude.** Crea una clave en platform.claude.com y pégala en Ajustes. Se paga por uso; la suscripción a Claude.ai **no** incluye la API. Se guarda cifrada en tu servidor y nunca vuelve a la app. Antes de nada, mira los topes en [COSTES.md](COSTES.md).
+**Gemini, gratis y por defecto.** Entra en [aistudio.google.com/apikey](https://aistudio.google.com/apikey) con tu cuenta de Google, crea una clave y pégala en **Ajustes → Cerebro** (web) o en **Sistemas → Cerebro** (app). No actives la facturación en ese proyecto y no podrá cobrarte.
 
-**Ollama, gratis y privado.** Instálalo en el equipo del servidor, descarga un modelo que admita herramientas y ponlo en *Ajustes → Modelo alternativo* con la dirección `http://localhost:11434/v1`. Necesita un equipo con suficiente memoria. Para usarlo como principal, ponlo primero en el orden de proveedores.
+Antes de usarlo:
+- En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, y puede leerlo una persona. BOOTHS envía tus mensajes, fotos y los recuerdos y fragmentos de documentos que hagan falta.
+- Tiene cuota por minuto y por día. BOOTHS espera si es la del minuto; si se agota la del día, lo dice y pasa a la reserva o al modo limitado.
+- Según las condiciones consultadas, en el Espacio Económico Europeo, Suiza y Reino Unido hace falta el servicio de pago.
+- Viene con `gemini-2.5-flash-lite`. Si tu clave no tiene acceso, elige 3.5 Flash-Lite en Ajustes.
+
+**Claude, de pago.** Crea una clave en platform.claude.com y pégala en Ajustes. Se paga por uso; la suscripción a Claude.ai **no** incluye la API. Se guarda cifrada en tu servidor y nunca vuelve a la app. Antes de nada, mira los topes en [COSTES.md](COSTES.md).
+
+**Ollama, gratis y privado.** Instálalo en el equipo del servidor, descarga un modelo que admita herramientas y ponlo en *Ajustes → Modelo propio* con la dirección `http://localhost:11434/v1`. Necesita un equipo con suficiente memoria. Para usarlo como principal, elige «Mi modelo propio» en *Quién responde*.
 
 **Niveles gratuitos en la nube.** Sirve cualquier servicio compatible con `/chat/completions`. Lee sus condiciones: a menudo pueden usar lo que envías y sus límites cambian.
 
@@ -75,4 +83,4 @@ Las copias están en `~/.booths/backups`. Contienen tus datos sin cifrar y tus c
 | `BOOTHS_HOST`, `BOOTHS_PORT` | `127.0.0.1`, `8765` | Dónde escucha |
 | `BOOTHS_MASTER_KEY` | se genera | Clave Fernet para cifrar credenciales |
 | `BOOTHS_SECURE_COOKIE` | `false` | Ponla en `true` si sirves por HTTPS |
-| `ANTHROPIC_API_KEY` | — | Alternativa a guardar la clave en Ajustes |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | — | Alternativa a guardar la clave en Ajustes |

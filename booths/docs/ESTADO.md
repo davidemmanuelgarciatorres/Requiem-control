@@ -6,7 +6,7 @@ Actualizado: 23-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 
 | Qué | Cómo se comprobó |
 |---|---|
-| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 70 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
+| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 77 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
 | Memoria, proyectos y tareas con dependencias, agenda, recordatorios, trabajos programados, biblioteca (PDF, DOCX, CSV, HTML, OCR), copias y restauración | Las mismas pruebas |
 | Defensa ante instrucciones ocultas en webs y documentos, y bloqueo de la red privada | Las mismas pruebas, con intentos de ataque |
 | Web en móvil y escritorio | Prueba en Chromium real contra el servidor real |
@@ -19,7 +19,8 @@ Actualizado: 23-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 
 | Qué | Qué falta |
 |---|---|
-| Claude como cerebro, incluida la interpretación de fotos | Una clave de API de pago. **Nunca se ha hecho una llamada real a Claude** |
+| Gemini como cerebro, incluida la interpretación de fotos | Tu clave gratuita. **Solo probado contra un servidor simulado** |
+| Claude, opcional | Una clave de pago. Tampoco se ha hecho una llamada real |
 | Modelo local o gratuito | Ollama u otro servicio. Tampoco se ha probado con uno real |
 | Búsqueda por significado | Un modelo de embeddings |
 | Búsqueda en la web abierta | Un SearXNG propio |
@@ -54,10 +55,11 @@ Sin nada de esto, BOOTHS trabaja en modo limitado: órdenes frecuentes en españ
 
 ## F. Costes posibles
 
-Solo la API del modelo que elijas, con topes de 0,25 $ al día y 3 $ al mes por defecto. Detalle en [COSTES.md](COSTES.md). La electricidad del equipo que haga de servidor corre de tu cuenta.
+Gemini gratuito: 0 $. Si añades Claude u otro servicio de pago, hay topes de 0,25 $ al día y 3 $ al mes por defecto. Detalle en [COSTES.md](COSTES.md). La electricidad del equipo que haga de servidor corre de tu cuenta.
 
 ## G. Problemas conocidos
 
+- El nivel gratuito de Gemini puede usar tus datos para mejorar productos de Google, y su cuota puede cambiar sin aviso.
 - El precio de los modelos está escrito en el código: si cambia, el gasto mostrado será inexacto hasta actualizarlo.
 - La base de datos no está cifrada en disco; las credenciales sí.
 - El modo limitado entiende frases habituales; con otras redacciones dirá que no lo sabe.
@@ -76,4 +78,4 @@ Solo la API del modelo que elijas, con topes de 0,25 $ al día y 3 $ al mes por 
 | 5. Multiplataforma | Parcial, con la web |
 | 6. Optimización y distribución | Parcial: pruebas y APK automáticos |
 
-**Siguiente paso recomendado:** instalar el APK en tu teléfono, probar voz, cámara y recordatorios, y conectar una clave de Claude con un tope pequeño.
+**Siguiente paso recomendado:** instalar el APK en tu teléfono, probar voz, cámara y recordatorios, y conectar una clave gratuita de Gemini.

@@ -34,6 +34,7 @@ class Diagnostics:
             ("database", "Base de datos", self._database),
             ("memory", "Memoria", self._memory),
             ("semantic", "Búsqueda semántica", self._semantic),
+            ("gemini", "Gemini", self._gemini),
             ("claude", "Claude", self._claude),
             ("compatible", "Modelo alternativo", self._compatible),
             ("limited", "Modo limitado", self._limited),
@@ -101,6 +102,9 @@ class Diagnostics:
         if ok := self.core.last_model_ok.get(name):
             return "operativa", f"{label}. Última respuesta: {clock.human(ok, self.core.settings.current.timezone)}."
         return "conectada", f"{label} responde. Todavía no ha contestado ningún mensaje desde que arrancó el servidor."
+
+    async def _gemini(self) -> Result:
+        return await self._model("gemini")
 
     async def _claude(self) -> Result:
         return await self._model("anthropic")

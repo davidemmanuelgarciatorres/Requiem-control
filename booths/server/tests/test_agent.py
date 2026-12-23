@@ -142,7 +142,13 @@ def test_budget_blocks_before_spending(chat, core, model, claude):
 
 
 def test_falls_back_when_claude_fails(chat, core, model, claude):
-    core.settings.update({"compatible_url": model.url + "/oai", "compatible_model": "local-model"})
+    core.settings.update(
+        {
+            "compatible_url": model.url + "/oai",
+            "compatible_model": "local-model",
+            "provider_order": ["anthropic", "compatible"],
+        }
+    )
     model.queue = [(401, "invalid x-api-key"), "Aquí el modelo local."]
     run = chat.send("Hola")
     assert run["provider"] == "compatible" and run["message"]["text"] == "Aquí el modelo local." and run["cost"] == 0

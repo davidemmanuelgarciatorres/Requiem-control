@@ -13,7 +13,7 @@ from booths.core.costs import Costs
 from booths.core.intent import Tier
 from booths.core.limited import LimitedProvider
 from booths.core.orchestrator import Orchestrator
-from booths.core.providers import ClaudeProvider, CompatibleProvider, Provider, ProviderError
+from booths.core.providers import ClaudeProvider, CompatibleProvider, GeminiProvider, Provider, ProviderError
 from booths.db import DB, Row, new_id
 from booths.engines.agenda import Agenda
 from booths.engines.knowledge import Knowledge
@@ -28,7 +28,7 @@ from booths.tools import builtin
 from booths.tools.registry import Registry
 
 log = logging.getLogger("booths")
-SECRET_NAMES = ("anthropic_api_key", "compatible_api_key")
+SECRET_NAMES = ("gemini_api_key", "anthropic_api_key", "compatible_api_key")
 KEEP_BACKUPS = 7
 
 
@@ -70,6 +70,11 @@ class Core:
             if not secret:
                 raise ProviderError("Falta la clave de la API de Claude.")
             key = (secret,)
+        elif name == "gemini":
+            secret = self.vault.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
+            if not secret:
+                raise ProviderError("Falta la clave de la API de Gemini.")
+            key = (secret,)
         elif name == "compatible":
             if not s.compatible_url or not s.compatible_model:
                 raise ProviderError("No hay proveedor alternativo configurado.")
@@ -80,16 +85,20 @@ class Core:
         cached = self._providers.get(name)
         if cached and cached[0] == key:
             return cached[1]
-        made: Provider = (
-            ClaudeProvider(str(secret), self.config.anthropic_base_url)
-            if name == "anthropic"
-            else CompatibleProvider(s.compatible_url, secret, vision=s.compatible_vision)
-        )
+        made: Provider
+        if name == "anthropic":
+            made = ClaudeProvider(str(secret), self.config.anthropic_base_url)
+        elif name == "gemini":
+            made = GeminiProvider(str(secret), self.config.gemini_base_url)
+        else:
+            made = CompatibleProvider(s.compatible_url, secret, vision=s.compatible_vision)
         self._providers[name] = (key, made)
         return made
 
     def model_for(self, name: str, tier: Tier) -> str:
         s = self.settings.current
+        if name == "gemini":
+            return s.gemini_model
         if name == "compatible":
             return s.compatible_model
         return {"economy": s.model_economy, "standard": s.model_standard, "advanced": s.model_advanced}[tier]

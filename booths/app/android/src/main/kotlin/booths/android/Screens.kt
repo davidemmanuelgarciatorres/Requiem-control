@@ -170,10 +170,13 @@ fun whenText(iso: String?): String = runCatching {
     OutlinedButton({ a.voice.speak("Aquí BOOTHS. Se me oye bien, supongo.") }) { Text("Probar la voz") }
 
     Section("Cerebro")
+    val context = LocalContext.current
     var secret by remember { mutableStateOf("") }
-    Muted(if ("anthropic_api_key" in s.secrets) "Hay una clave de Claude guardada y cifrada en tu servidor." else "Sin clave de Claude: BOOTHS funciona en modo limitado o con tu modelo alternativo. La API se paga aparte; la suscripción a Claude no la incluye.")
-    OutlinedTextField(secret, { secret = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Clave de la API de Claude") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-    Button({ a.attempt { saveSecret("anthropic_api_key", secret); secret = ""; reload() } }, enabled = secret.length >= 8) { Text("Guardar clave") }
+    Muted(if ("gemini_api_key" in s.secrets) "Hay una clave de Gemini guardada y cifrada en tu servidor." else "Sin clave de Gemini: BOOTHS funciona en modo limitado o con el modelo que pongas en la web. La clave es gratis y sin tarjeta.")
+    Muted("En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, y puede leerlo una persona. No le cuentes ahí nada delicado.")
+    OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }) { Text("Conseguir la clave") }
+    OutlinedTextField(secret, { secret = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Clave de la API de Gemini") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+    Button({ a.attempt { saveSecret("gemini_api_key", secret); secret = ""; reload() } }, enabled = secret.length >= 8) { Text("Guardar clave") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("economico" to "Económico", "equilibrado" to "Equilibrado", "maximo" to "Máximo").forEach { (k, v) ->
             FilterChip(s.mode == k, { a.attempt { changeSettings(mapOf("mode" to JsonPrimitive(k))); reload() } }, { Text(v) })

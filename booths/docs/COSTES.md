@@ -1,6 +1,12 @@
 # Costes
 
-Todo lo imprescindible es gratis: servidor, base de datos, app, voz de Android, OCR, búsqueda en Wikipedia, Crossref y arXiv, y los minutos de GitHub Actions incluidos en tu cuenta. **Lo único que puede cobrarte es la API del modelo que elijas.**
+Todo lo imprescindible es gratis: servidor, base de datos, app, voz de Android, OCR, búsqueda en Wikipedia, Crossref y arXiv, y los minutos de GitHub Actions incluidos en tu cuenta. **También el cerebro por defecto, Gemini Flash-Lite, mientras tu proyecto de Google no tenga facturación.** Solo cobran Claude u otro servicio de pago, si añades su clave.
+
+## Gemini
+
+En el nivel gratuito BOOTHS cuenta 0 $. El límite es la cuota: usuarios del foro de Google hablan de unas 500 peticiones al día para Flash-Lite, pero no es una cifra oficial y puede cambiar; la tuya aparece en AI Studio. Cada mensaje gasta una petición, y una más por cada paso con herramientas.
+
+Si activas la facturación, marca la casilla en Ajustes para que cuente en tus topes: 2.5 Flash-Lite, 0,10 $ de entrada y 0,40 $ de salida por millón de tokens; 3.5 Flash-Lite, 0,30 $ y 2,50 $ (consultado el 23-12-2026 en fuentes secundarias).
 
 ## Precios de Claude usados en el cálculo
 

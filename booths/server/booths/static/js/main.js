@@ -53,7 +53,7 @@ async function refresh() {
     const waiting = s.approvals + s.pending_memories;
     badge.textContent = s.approvals || "";
     badge.hidden = !s.approvals;
-    status.textContent = s.limited ? "Modo limitado, sin IA" : s.provider === "anthropic" ? "Claude" : "Modelo alternativo";
+    status.textContent = s.limited ? "Modo limitado, sin IA" : { gemini: "Gemini", anthropic: "Claude" }[s.provider] || "Modelo alternativo";
     status.className = `status ${s.limited ? "warn" : "ok"}`;
     status.title = `Hoy: $${s.spent_today.toFixed(4)} de $${s.daily_budget}`;
     navigator.setAppBadge?.(waiting).catch(() => {});

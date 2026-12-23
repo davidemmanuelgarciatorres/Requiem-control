@@ -13,7 +13,8 @@ class Config(BaseSettings):
     port: int = 8765
     # Clave maestra Fernet; si falta se genera en data_dir/master.key con permisos 0600.
     master_key: str | None = None
-    # Solo para pruebas: servidor compatible con la API de Claude.
+    # Solo para pruebas: servidores que imitan las API de Claude y Gemini.
     anthropic_base_url: str | None = None
+    gemini_base_url: str | None = None
     secure_cookie: bool = False
     scheduler_seconds: float = 20.0

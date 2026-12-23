@@ -672,6 +672,9 @@ def patch_settings(core: C, s: S, body: dict[str, Any]) -> Row:
 def set_secret(core: C, s: S, name: str, body: SecretIn) -> Row:
     found(name in SECRET_NAMES)
     core.vault.set(name, body.value)
+    order = core.settings.current.provider_order
+    if name == "gemini_api_key" and "gemini" not in order:  # instalaciones anteriores a Gemini
+        core.settings.update({"provider_order": ["gemini", *order]})
     audit(core.db, s["name"], "secret.saved", name=name)
     return {"ok": True}
 

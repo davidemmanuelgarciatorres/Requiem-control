@@ -1,10 +1,10 @@
 # BOOTHS
 
-Asistente personal con carácter propio: conversa, recuerda lo que le pides, organiza proyectos, investiga con fuentes comprobadas y actúa en tu teléfono pidiendo permiso cuando toca. Claude es su cerebro principal; sin Claude funciona con un modelo local gratuito o en modo limitado, sin IA y sin gasto.
+Asistente personal con carácter propio: conversa, recuerda lo que le pides, organiza proyectos, investiga con fuentes comprobadas y actúa en tu teléfono pidiendo permiso cuando toca. Su cerebro es Gemini Flash-Lite en el nivel gratuito; también admite un modelo local, Claude (de pago) o un modo limitado sin IA.
 
 ```
 teléfono Android ─┐
-navegador (web) ──┼── HTTPS o red privada ──► servidor BOOTHS (tu equipo) ──► Claude / Ollama / nada
+navegador (web) ──┼── HTTPS o red privada ──► servidor BOOTHS (tu equipo) ──► Gemini / Ollama / Claude / nada
 otros equipos ────┘                            SQLite, permisos, costes, memoria
 ```
 
@@ -24,7 +24,7 @@ booths serve           # muestra la dirección y un código para emparejar
 
 Abre `http://127.0.0.1:8765`, escribe el código y ya está. No hace falta ninguna clave: arranca en modo limitado.
 
-Para el teléfono, el APK, Claude, Ollama y las copias: **[docs/INSTALACION.md](docs/INSTALACION.md)**.
+Para el teléfono, el APK, Gemini, Ollama y las copias: **[docs/INSTALACION.md](docs/INSTALACION.md)**.
 
 - [docs/ESTADO.md](docs/ESTADO.md): qué está comprobado, qué no, y qué falta. Léelo antes de confiar en algo.
 - [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md): motores, decisiones y seguridad.

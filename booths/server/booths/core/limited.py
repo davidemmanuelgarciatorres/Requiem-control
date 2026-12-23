@@ -17,7 +17,7 @@ DAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"
 HELP = (
     "Ahora mismo voy sin modelo de IA, así que me limito a lo práctico: recordatorios («recuérdame llamar a Ana mañana "
     "a las 9»), alarmas, temporizadores, tareas, cálculos, tu agenda («¿qué tengo hoy?»), «recuerda que…», «busca … en "
-    "mis notas» e «investiga …». Para conversar de verdad, conecta Claude u otro modelo en Ajustes."
+    "mis notas» e «investiga …». Para conversar de verdad, conecta Gemini (gratis) u otro modelo en Ajustes."
 )
 WHEN = re.compile(
     r"\b(?:(?P<rel>en (?P<n>\d+|un|una|media) (?P<unit>minutos?|horas?|dias?))"

@@ -12,7 +12,7 @@ from booths import clock
 from booths.db import DB, Row, dumps
 from booths.settings import SettingsStore
 
-PRICES_DATE = "2026-12-10"
+PRICES_DATE = "2026-12-10 (Claude) y 2026-12-23 (Gemini)"
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,12 @@ CLAUDE_PRICES: dict[str, Price] = {
     "claude-opus-5-5": Price(4, 20, 0.40),
     "claude-fable-5-2": Price(8, 40, 0.20),
 }
+# Nivel de pago de Gemini. Sin dato fiable del precio con caché, se cuenta como entrada normal.
+GEMINI_PRICES: dict[str, Price] = {
+    "gemini-2.5-flash-lite": Price(0.10, 0.40, 0.10),
+    "gemini-3.5-flash-lite": Price(0.30, 2.50, 0.30),
+}
+FREE = Price(0, 0, 0)
 # Modelo sin precio conocido: se asume caro para que el presupuesto nunca se quede corto.
 UNKNOWN_PRICE = Price(10, 50, 1)
 
@@ -63,6 +69,8 @@ class Costs:
         s = self.settings.current
         if provider == "compatible":
             return Price(s.compatible_price_in, s.compatible_price_out, s.compatible_price_in)
+        if provider == "gemini":
+            return GEMINI_PRICES.get(model, UNKNOWN_PRICE) if s.gemini_paid else FREE
         return CLAUDE_PRICES.get(model, UNKNOWN_PRICE)
 
     def _start(self, period: str) -> str:

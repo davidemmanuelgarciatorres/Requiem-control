@@ -65,7 +65,7 @@ Cada tarea guarda su estado en la base de datos: si espera un permiso, sobrevive
 - Lo compartido con la app desde otra se queda escrito sin enviarse.
 - El micrófono solo escucha con la app en pantalla y la cámara la abre la app de cámara del sistema.
 
-**Límites conocidos.** La base de datos no está cifrada en disco: usa cifrado de disco si te preocupa el robo del equipo. Quien tenga acceso a tu usuario del servidor tiene acceso a todo. Si usas Claude u otro servicio, lo que escribes y los fragmentos necesarios de tu memoria llegan a ese proveedor.
+**Límites conocidos.** La base de datos no está cifrada en disco: usa cifrado de disco si te preocupa el robo del equipo. Quien tenga acceso a tu usuario del servidor tiene acceso a todo. Si usas Gemini, Claude u otro servicio en la nube, lo que escribes y los fragmentos necesarios de tu memoria llegan a ese proveedor.
 
 ## Añadir cosas
 

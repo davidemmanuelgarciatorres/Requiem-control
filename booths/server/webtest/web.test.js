@@ -59,11 +59,11 @@ const server = spawn(PY, ["-m", "booths.cli", "serve"], { env, stdio: "ignore" }
     if (view === "projects") { await desk.click(".project"); await desk.getByText("Obstáculos").waitFor(); }
     await shot(desk, "d-" + view);
   }
-  await desk.selectOption("[name=provider_order]", "compatible,anthropic");
+  await desk.selectOption("[name=provider_order]", "compatible,gemini,anthropic");
   await desk.locator("form", { has: desk.locator("[name=provider_order]") }).getByRole("button", { name: "Guardar" }).click();
   await desk.locator(".toast", { hasText: "Guardado." }).waitFor();
   await desk.reload();
-  assert.deepEqual(await desk.evaluate(() => fetch("/api/settings").then((r) => r.json()).then((s) => s.provider_order)), ["compatible", "anthropic"]);
+  assert.deepEqual(await desk.evaluate(() => fetch("/api/settings").then((r) => r.json()).then((s) => s.provider_order)), ["compatible", "gemini", "anthropic"]);
   for (const p of [phone, desk]) assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, "se desborda a lo ancho");
 
   // Al recargar vuelve la conversación guardada.

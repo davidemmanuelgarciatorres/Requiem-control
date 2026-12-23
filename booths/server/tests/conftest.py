@@ -191,7 +191,14 @@ def web():
 
 @pytest.fixture
 def core(tmp_path, model, web):
-    core = Core(Config(data_dir=tmp_path / "datos", anthropic_base_url=model.url, scheduler_seconds=3600))
+    core = Core(
+        Config(
+            data_dir=tmp_path / "datos",
+            anthropic_base_url=model.url,
+            gemini_base_url=model.url + "/oai",
+            scheduler_seconds=3600,
+        )
+    )
 
     async def fetcher(url):
         for prefix, content in web.items():
@@ -217,6 +224,11 @@ def client(core):
 @pytest.fixture
 def claude(core):
     core.vault.set("anthropic_api_key", "clave-de-prueba")
+
+
+@pytest.fixture
+def gemini(client):
+    assert client.put("/api/secrets/gemini_api_key", json={"value": "clave-de-prueba"}).status_code == 200
 
 
 class Chat:

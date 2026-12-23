@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from booths import clock
 from booths.db import DB, dumps
 
-ProviderName = Literal["anthropic", "compatible"]
+ProviderName = Literal["gemini", "anthropic", "compatible"]
 
 
 class UserSettings(BaseModel):
@@ -29,8 +29,12 @@ class UserSettings(BaseModel):
     model_standard: str = "claude-sonnet-5-6"
     model_advanced: str = "claude-opus-5-6"
 
+    # Gemini: el cerebro por defecto. Con facturación activada en Google deja de ser gratis y se cuenta su precio.
+    gemini_model: Literal["gemini-2.5-flash-lite", "gemini-3.5-flash-lite"] = "gemini-2.5-flash-lite"
+    gemini_paid: bool = False
+
     # Proveedor alternativo con protocolo de OpenAI: Ollama local o un nivel gratuito.
-    provider_order: list[ProviderName] = ["anthropic", "compatible"]
+    provider_order: list[ProviderName] = ["gemini", "compatible", "anthropic"]
     compatible_url: str = ""
     compatible_model: str = ""
     compatible_vision: bool = False
