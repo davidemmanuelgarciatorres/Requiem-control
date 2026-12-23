@@ -92,5 +92,5 @@ fun actionStatus(status: String) = statusNames[status] ?: status
 /** Lo que se va a hacer, legible, para que nadie autorice a ciegas. */
 fun describe(input: JsonObject): List<Pair<String, String>> = input.entries.mapNotNull { (k, v) ->
     val text = runCatching { v.jsonPrimitive.contentOrNull }.getOrElse { v.toString() }
-    if (text.isNullOrEmpty() || text == "[]") null else k.replace('_', ' ') to text
+    if (k == "id" || text.isNullOrEmpty() || text == "[]") null else k.replace('_', ' ') to text
 }

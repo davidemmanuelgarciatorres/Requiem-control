@@ -33,6 +33,10 @@ HISTORY_CHARS = {"economico": 8_000, "equilibrado": 24_000, "maximo": 60_000}
 MAX_OUTPUT = {"economy": 6000, "standard": 10000, "advanced": 16000}
 APPROVAL_TTL, DEVICE_TTL = timedelta(hours=24), timedelta(minutes=10)
 TOOL_TIMEOUT = 90
+TARGETS = {
+    "memory": ("memories", "content"), "project": ("projects", "title"), "task": ("tasks", "title"),
+    "calendar": ("events", "title"), "reminder": ("reminders", "text"), "document": ("documents", "title"),
+}  # fmt: skip
 
 
 class Conflict(Exception):
@@ -542,11 +546,19 @@ class Orchestrator:
                              allowed_urls=ctx.allowed_urls)  # fmt: skip
             row["finished_at"] = None
             row["status"] = "aprobada" if verdict.allowed else "pendiente"
-            row["reason"] = verdict.reason
+            row["reason"] = verdict.reason and verdict.reason + self._target(tool, args)
             row["decided_by"] = "política" if verdict.allowed else None
             row["expires_at"] = None if verdict.allowed else clock.iso(now + APPROVAL_TTL)
         self.db.insert("actions", row)
         self._emit(run_id, {"type": "action", "action": self.action_view(row)})
+
+    def _target(self, tool: Tool, args: Any) -> str:
+        """Sobre qué actúa, con sus palabras: nadie puede autorizar con criterio viendo solo un identificador."""
+        column = TARGETS.get(tool.name.split("_")[0])
+        if not column or not (ref := getattr(args, "id", None)):
+            return ""
+        name = self.db.value(f"SELECT {column[1]} FROM {column[0]} WHERE id=?", ref)
+        return f" «{' '.join(str(name).split())[:200]}»" if name else " No encuentro ese elemento."
 
     def _set(self, a: Row, **changes: Any) -> None:
         a.update(changes)

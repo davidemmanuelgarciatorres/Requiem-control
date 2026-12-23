@@ -50,6 +50,7 @@ def test_destructive_action_waits_and_respects_refusal(chat, core, model, claude
     run = chat.send("Borra el proyecto Robot")
     assert run["status"] == "esperando" and core.planning.project(p["id"])
     assert len(model.requests) == 1  # esperar no cuesta
+    assert run["actions"][0]["reason"] == "Esta acción borra información. «Robot»"  # no se autoriza a ciegas
     run = chat.decide(run, False)
     assert run["status"] == "terminada" and core.planning.project(p["id"])
     result = model.requests[1]["messages"][-1]["content"][0]

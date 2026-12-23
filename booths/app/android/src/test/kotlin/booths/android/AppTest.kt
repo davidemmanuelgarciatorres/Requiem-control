@@ -9,13 +9,17 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
+import booths.BoothsClient
 import java.io.File
 import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -93,6 +97,19 @@ class AppTest {
         shot("a-conversacion")
 
         tab("Memoria"); see("prefiero reuniones por la tarde"); shot("a-memoria")
+        // Un modelo pide borrar: sin el botón no pasa nada; si se rechaza, el recuerdo sigue; si se autoriza, se va.
+        runBlocking {
+            val c = with(Store(ApplicationProvider.getApplicationContext()).session!!) { BoothsClient(url, token) }
+            val id = c.memories().single().id
+            FakeModel(id).use { model ->
+                c.changeSettings(mapOf("compatible_url" to JsonPrimitive(model.url), "compatible_model" to JsonPrimitive("falso")))
+                tab("Hablar"); say("olvida lo de las reuniones"); see("Sí, borrar"); see("borra información. «prefiero reuniones por la tarde»"); shot("a-permiso")
+                assertEquals(1, c.memories().size)
+                ui.onNodeWithText("Rechazar").performClick(); see("Vale, lo dejo."); assertEquals(1, c.memories().size)
+                ui.onNodeWithText("Nueva").performClick()
+                say("bórralo de una vez"); see("Sí, borrar"); ui.onNodeWithText("Sí, borrar").performClick(); see("Vale, lo dejo."); assertEquals(0, c.memories().size)
+            }
+        }
         tab("Proyectos"); see("Nuevo proyecto")
         ui.onNode(hasSetTextAction()).performTextReplacement("Brazo robótico"); ui.onNodeWithText("Añadir").performClick()
         see("0 de 0 tareas"); ui.onNodeWithText("Brazo robótico").performClick(); see("Nueva tarea")
@@ -105,4 +122,26 @@ class AppTest {
         assertNull(Store(ApplicationProvider.getApplicationContext()).session)
         assertNotNull(server).also { assertEquals(true, it.isAlive) }
     }
+}
+
+/** Servidor mínimo con el protocolo de /chat/completions: primero pide borrar el recuerdo y, con el resultado, contesta. */
+private class FakeModel(memory: String) : AutoCloseable {
+    private val socket = ServerSocket(0)
+    val url = "http://127.0.0.1:${socket.localPort}/v1"
+    private val call = """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"x1","type":"function","function":{"name":"memory_delete","arguments":"{\"id\":\"$memory\"}"}}]},"finish_reason":"tool_calls"}]}"""
+    private val text = """{"choices":[{"index":0,"delta":{"content":"Vale, lo dejo."},"finish_reason":"stop"}]}"""
+    init {
+        Thread {
+            try { while (true) socket.accept().use { s ->
+                val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                var length = 0
+                while (true) { val l = input.readLine() ?: break; if (l.isEmpty()) break; if (l.startsWith("content-length:", true)) length = l.substringAfter(':').trim().toInt() }
+                val body = CharArray(length).also { var n = 0; while (n < length) n += input.read(it, n, length - n) }.concatToString()
+                val last = body.substringAfterLast("\"role\":").trim()
+                val out = "data: ${if (last.startsWith("\"tool\"")) text else call}\n\ndata: [DONE]\n\n".encodeToByteArray()
+                s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".encodeToByteArray() + out); flush() }
+            } } catch (_: SocketException) { /* cerrado */ }
+        }.apply { isDaemon = true }.start()
+    }
+    override fun close() = socket.close()
 }

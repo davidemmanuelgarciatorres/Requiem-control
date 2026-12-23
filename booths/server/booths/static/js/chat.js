@@ -26,7 +26,7 @@ const FIELDS = { seconds: "Segundos", time: "Hora", label: "Nombre", title: "Tí
   subject: "Tema", content: "Contenido", kind: "Tipo", goal: "Objetivo", status: "Estado", priority: "Prioridad", due: "Fecha límite",
   expression: "Operación", path: "Archivo", prompt: "Encargo", max_cost: "Tope (USD)", tags: "Etiquetas", question: "Pregunta", hour: "Hora",
   minute: "Minuto", app: "App", days: "Días", tasks: "Tareas" };
-const describe = (input) => Object.entries(input).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length))
+const describe = (input) => Object.entries(input).filter(([k, v]) => k !== "id" && v !== null && v !== "" && !(Array.isArray(v) && !v.length))
   .map(([k, v]) => h("div", {}, h("dt", {}, FIELDS[k] || k.replaceAll("_", " ")), h("dd", {}, typeof v === "object" ? JSON.stringify(v) : String(v))));
 
 export function actionCard(a, after) {

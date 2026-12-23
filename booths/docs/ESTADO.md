@@ -10,7 +10,7 @@ Actualizado: 23-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Memoria, proyectos y tareas con dependencias, agenda, recordatorios, trabajos programados, biblioteca (PDF, DOCX, CSV, HTML, OCR), copias y restauración | Las mismas pruebas |
 | Defensa ante instrucciones ocultas en webs y documentos, y bloqueo de la red privada | Las mismas pruebas, con intentos de ataque |
 | Web en móvil y escritorio | Prueba en Chromium real contra el servidor real |
-| App Android: emparejar, conversar en directo, alarma, recordatorio, memoria, proyectos, misiones, sistemas, desemparejar | Prueba de la app completa contra el servidor real en Robolectric (código de Android en un PC, **no un teléfono**) |
+| App Android: emparejar, conversar en directo, alarma, recordatorio, memoria, proyectos, misiones, sistemas, autorizar y rechazar un borrado, desemparejar | Prueba de la app completa contra el servidor real en Robolectric (código de Android en un PC, **no un teléfono**) |
 | Alarmas, temporizadores, calendario, mapas, enlaces, apps, recordatorios locales y token cifrado | Pruebas de lo que la app pide al sistema |
 | APK de depuración | Se compila y pasa lint |
 | Lectura de Crossref, arXiv y Wikipedia | Consultas reales. Wikipedia limitó varias peticiones desde la red de pruebas |
