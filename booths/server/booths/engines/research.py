@@ -1,0 +1,311 @@
+"""Investigación con fuentes abiertas y gratuitas: Wikipedia, Crossref, arXiv y, si el usuario lo aloja, SearXNG.
+
+El código —no el modelo— comprueba que cada fuente citada se leyó y que la cita textual aparece en ella.
+"""
+
+import asyncio
+import json
+import re
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import quote, unquote, urlencode, urlsplit
+
+from defusedxml import ElementTree
+
+from booths import clock
+from booths.core.costs import Costs
+from booths.core.intent import plain
+from booths.db import DB, Row, dumps, new_id
+from booths.engines.knowledge import ExtractError, extract, html_text, tidy
+from booths.net import FetchError, Page, fetch
+from booths.settings import SettingsStore
+
+ClaimType = Literal["hecho", "inferencia", "hipotesis"]
+Fetcher = Callable[[str], Awaitable[Page]]
+
+
+def credibility(url: str) -> Row:
+    """Heurística transparente según el tipo de sitio. Orienta; no certifica que el contenido sea cierto."""
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    rules: list[tuple[str, str, str]] = [
+        (r"(^|\.)(gov|gob|mil|europa|int)(\.[a-z]{2})?$|\.europa\.eu$", "alta", "Organismo oficial"),
+        (r"(^|\.)(doi\.org|nature\.com|science\.org|ieee\.org|acm\.org|pubmed\.ncbi\.nlm\.nih\.gov)$", "alta",
+         "Publicación académica revisada o su registro"),
+        (r"(^|\.)edu(\.[a-z]{2})?$|\.ac\.[a-z]{2}$", "alta", "Universidad o centro académico"),
+        (r"(^|\.)arxiv\.org$", "media", "Preprint: todavía sin revisión por pares"),
+        (r"(^|\.)wikipedia\.org$", "media", "Enciclopedia colaborativa: útil para orientarse, conviene ir a sus fuentes"),
+        (r"^(docs|developer|developers|support)\.|(^|\.)(w3\.org|ietf\.org|iso\.org|python\.org|kernel\.org)$", "alta",
+         "Documentación o norma original"),
+        (r"(^|\.)(medium\.com|substack\.com|blogspot\.com|wordpress\.com|reddit\.com|quora\.com|x\.com|facebook\.com|"
+         r"tiktok\.com|youtube\.com)$", "baja", "Contenido personal o de usuarios, sin revisión"),
+    ]  # fmt: skip
+    for pattern, level, why in rules:
+        if re.search(pattern, host):
+            return {"level": level, "why": why}
+    return {"level": "sin clasificar", "why": "Sitio no clasificado: contrasta con otra fuente"}
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.findall(r"\w+", plain(text)))
+
+
+class Research:
+    def __init__(self, db: DB, costs: Costs, settings: SettingsStore, tmp: Path, fetcher: Fetcher = fetch) -> None:
+        self.db = db
+        self.costs = costs
+        self.settings = settings
+        self.tmp = tmp
+        self.fetcher = fetcher
+
+    # --- búsqueda ---
+    async def _json(self, url: str) -> Any:
+        page = await self.fetcher(url)
+        try:
+            return json.loads(page.data)
+        except ValueError as e:
+            raise FetchError("Respuesta ilegible del buscador.") from e
+
+    async def _wikipedia(self, query: str, lang: str) -> list[Row]:
+        params = urlencode({
+            "action": "query", "format": "json", "generator": "search", "gsrsearch": query, "gsrlimit": 5,
+            "prop": "extracts", "exintro": 1, "explaintext": 1, "exlimit": 5, "exchars": 500,
+        })  # fmt: skip
+        data = await self._json(f"https://{lang}.wikipedia.org/w/api.php?{params}")
+        pages = sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
+        return [
+            {
+                "title": p["title"], "publisher": f"Wikipedia ({lang})", "snippet": p.get("extract", ""),
+                "url": f"https://{lang}.wikipedia.org/wiki/{quote(p['title'].replace(' ', '_'))}",
+            }
+            for p in pages
+        ]  # fmt: skip
+
+    async def _crossref(self, query: str) -> list[Row]:
+        params = urlencode({"query": query, "rows": 5, "select": "title,author,DOI,issued,abstract,container-title"})
+        data = await self._json(f"https://api.crossref.org/works?{params}")
+        out = []
+        for w in data["message"]["items"]:
+            authors = [f"{a.get('family', '')}, {a.get('given', '')}".strip(", ") for a in w.get("author", [])]
+            year = ((w.get("issued") or {}).get("date-parts") or [[None]])[0][0]
+            out.append({
+                "title": " ".join(w.get("title") or ["(sin título)"]), "url": f"https://doi.org/{w['DOI']}",
+                "publisher": " ".join(w.get("container-title") or []) or "Crossref",
+                "author": "; ".join(authors[:6]), "year": str(year) if year else None,
+                "snippet": html_text(w.get("abstract", ""))[1][:700],
+            })  # fmt: skip
+        return out
+
+    async def _arxiv(self, query: str) -> list[Row]:
+        params = urlencode({"search_query": f"all:{query}", "max_results": 5, "sortBy": "relevance"})
+        page = await self.fetcher(f"https://export.arxiv.org/api/query?{params}")
+        try:
+            root = ElementTree.fromstring(page.data)
+        except ElementTree.ParseError as e:
+            raise FetchError("Respuesta ilegible de arXiv.") from e
+        a = "{http://www.w3.org/2005/Atom}"
+        return [
+            {
+                "title": " ".join((e.findtext(f"{a}title") or "").split()), "publisher": "arXiv",
+                "url": (e.findtext(f"{a}id") or "").replace("http://", "https://"),
+                "author": "; ".join(n.text or "" for n in e.iter(f"{a}name")),
+                "year": (e.findtext(f"{a}published") or "")[:4], "snippet": tidy(e.findtext(f"{a}summary") or "")[:700],
+            }
+            for e in root.iter(f"{a}entry")
+        ]  # fmt: skip
+
+    async def _searxng(self, query: str) -> list[Row]:
+        import httpx2
+
+        # Dirección configurada por el usuario (suele ser local): no pasa por el filtro de red privada.
+        try:
+            async with httpx2.AsyncClient(timeout=15.0) as c:
+                r = await c.get(f"{self.settings.current.searxng_url}/search", params={"q": query, "format": "json"})
+                r.raise_for_status()
+                results = r.json()["results"][:8]
+        except (httpx2.HTTPError, ValueError, KeyError) as e:
+            raise FetchError("SearXNG no responde (¿tiene activado el formato JSON?).") from e
+        return [
+            {"title": x.get("title", ""), "url": x["url"], "publisher": urlsplit(x["url"]).hostname or "",
+             "snippet": x.get("content", "")}
+            for x in results if x.get("url")
+        ]  # fmt: skip
+
+    async def search(self, query: str, scope: str = "general") -> Row:
+        key = self.costs.key("search", query.strip().lower(), scope, self.settings.current.searxng_url)
+        if hit := self.costs.cached(key):
+            return {**hit, "cached": True}
+        jobs: dict[str, Awaitable[list[Row]]] = {}
+        if self.settings.current.searxng_url:
+            jobs["SearXNG"] = self._searxng(query)
+        if scope in ("general", "enciclopedia"):
+            jobs["Wikipedia (es)"] = self._wikipedia(query, "es")
+            jobs["Wikipedia (en)"] = self._wikipedia(query, "en")
+        if scope in ("general", "academico"):
+            jobs["Crossref"] = self._crossref(query)
+        if scope == "academico":
+            jobs["arXiv"] = self._arxiv(query)
+        done = await asyncio.gather(*jobs.values(), return_exceptions=True)
+        results, failures, seen = [], [], set()
+        for name, r in zip(jobs, done, strict=True):
+            if isinstance(r, BaseException):
+                failures.append({"source": name, "error": str(r) or type(r).__name__})
+                continue
+            for item in r:
+                if item["url"] not in seen:
+                    seen.add(item["url"])
+                    results.append({**item, "credibility": credibility(item["url"])})
+        if not results and failures:
+            raise FetchError(
+                "Ningún buscador respondió: " + "; ".join(f"{f['source']}: {f['error']}" for f in failures)
+            )
+        out = {"query": query, "results": results, "failures": failures}
+        if not failures:
+            self.costs.store(key, out, hours=24)
+        return out
+
+    # --- lectura ---
+    async def read(self, url: str) -> Row:
+        """Texto completo de una página o PDF público."""
+        key = self.costs.key("read", url)
+        if hit := self.costs.cached(key):
+            return {**hit, "cached": True}
+        wiki = re.fullmatch(r"https://([a-z-]+)\.(?:m\.)?wikipedia\.org/wiki/([^?#]+)", url)
+        if wiki:
+            params = urlencode({"action": "query", "format": "json", "prop": "extracts", "explaintext": 1,
+                                "redirects": 1, "titles": unquote(wiki[2])})  # fmt: skip
+            data = await self._json(f"https://{wiki[1]}.wikipedia.org/w/api.php?{params}")
+            p: Row = next(iter((data.get("query") or {}).get("pages", {}).values()), {})
+            title, text, final = p.get("title", ""), tidy(p.get("extract", "")), url
+        else:
+            page = await self.fetcher(url)
+            final = page.url
+            if page.mime == "application/pdf":
+                try:
+                    text = await asyncio.to_thread(extract, "pagina.pdf", page.data, self.tmp)
+                except ExtractError as e:
+                    raise FetchError(str(e)) from e
+                title = urlsplit(final).path.rsplit("/", 1)[-1]
+            else:
+                raw = page.data.decode(page.charset, errors="replace")
+                title, text = html_text(raw) if "html" in page.mime else ("", tidy(raw))
+        if len(text) < 40:
+            raise FetchError("La página no tiene texto legible (quizá necesita JavaScript o iniciar sesión).")
+        out = {"url": final, "title": title or urlsplit(final).hostname, "text": text[:400_000]}
+        self.costs.store(key, out, hours=24)
+        return out
+
+    # --- expedientes ---
+    def open(self, title: str, question: str) -> Row:
+        t = clock.iso()
+        row = {"id": new_id(), "title": title, "question": question, "report": None, "version": 0, "history": "[]",
+               "created_at": t, "updated_at": t}  # fmt: skip
+        self.db.insert("research", row)
+        return row
+
+    def add_source(self, research_id: str, page: Row, meta: Row | None = None) -> int:
+        """Guarda la fuente leída con su fecha de consulta. Devuelve su número para citarla."""
+        if not self.db.one("SELECT 1 FROM research WHERE id=?", research_id):
+            raise KeyError(research_id)
+        meta = meta or {}
+        with self.db.tx():
+            old = self.db.one("SELECT id, n FROM sources WHERE research_id=? AND url=?", research_id, page["url"])
+            if old:
+                self.db.update("sources", old["id"], {"text": page["text"], "accessed_at": clock.iso()})
+                return int(old["n"])
+            n = int(self.db.value("SELECT COALESCE(MAX(n),0)+1 FROM sources WHERE research_id=?", research_id))
+            self.db.insert("sources", {
+                "id": new_id(), "research_id": research_id, "n": n, "url": page["url"], "title": page["title"],
+                "publisher": meta.get("publisher") or urlsplit(page["url"]).hostname or "",
+                "author": meta.get("author"), "year": meta.get("year"), "accessed_at": clock.iso(),
+                "text": page["text"], "full_text": int(meta.get("full_text", True)),
+                "credibility": dumps(credibility(page["url"])),
+            })  # fmt: skip
+        return n
+
+    def save_report(
+        self, research_id: str, *, summary: str, claims: list[Row], contradictions: list[str], uncertainties: list[str]
+    ) -> Row:
+        row = self.db.one("SELECT * FROM research WHERE id=?", research_id)
+        if not row:
+            raise KeyError(research_id)
+        texts = {s["n"]: _norm(s["text"]) for s in
+                 self.db.all("SELECT n, text FROM sources WHERE research_id=?", research_id)}  # fmt: skip
+        problems, checked = [], []
+        for i, c in enumerate(claims, 1):
+            missing = [n for n in c["sources"] if n not in texts]
+            valid = [n for n in c["sources"] if n in texts]
+            quote_ = _norm(c.get("quote") or "")
+            found = bool(len(quote_) >= 12 and any(quote_ in texts[n] for n in valid))
+            if missing:
+                problems.append(f"Afirmación {i}: cita fuentes que no se leyeron ({missing}); se retiraron.")
+            if c["type"] == "hecho" and not found:
+                problems.append(f"Afirmación {i}: su cita textual no aparece en las fuentes; queda «sin verificar».")
+            checked.append({**c, "sources": valid, "verified": found})
+        report = {
+            "summary": summary, "claims": checked, "contradictions": contradictions, "uncertainties": uncertainties,
+            "created_at": clock.iso(),
+        }  # fmt: skip
+        history = json.loads(row["history"])
+        if row["report"]:
+            history.append({"version": row["version"], "report": json.loads(row["report"])})
+        self.db.update("research", research_id, {
+            "report": dumps(report), "version": row["version"] + 1, "history": dumps(history[-10:]),
+            "updated_at": clock.iso(),
+        })  # fmt: skip
+        return {"version": row["version"] + 1, "problems": problems, "verified": sum(c["verified"] for c in checked)}
+
+    def all(self) -> list[Row]:
+        return self.db.all(
+            "SELECT r.id, r.title, r.question, r.version, r.created_at, r.updated_at, "
+            "(SELECT COUNT(*) FROM sources s WHERE s.research_id=r.id) AS sources FROM research r ORDER BY updated_at DESC"
+        )
+
+    def get(self, id_: str) -> Row | None:
+        r = self.db.one("SELECT * FROM research WHERE id=?", id_)
+        if not r:
+            return None
+        sources = self.db.all(
+            "SELECT n, url, title, publisher, author, year, accessed_at, full_text, credibility, length(text) AS chars "
+            "FROM sources WHERE research_id=? ORDER BY n", id_,
+        )  # fmt: skip
+        for s in sources:
+            s["credibility"] = json.loads(s["credibility"])
+        return {
+            **r, "report": json.loads(r["report"]) if r["report"] else None, "history": json.loads(r["history"]),
+            "sources": sources, "bibliography": [self._reference(s) for s in sources],
+        }  # fmt: skip
+
+    @staticmethod
+    def _reference(s: Row) -> str:
+        who = s["author"] or s["publisher"]
+        where = f" {s['publisher']}." if s["author"] else ""
+        return f"[{s['n']}] {who} ({s['year'] or 's. f.'}). {s['title']}.{where} {s['url']} (consultado {s['accessed_at'][:10]})"
+
+    def delete(self, id_: str) -> bool:
+        return self.db.run("DELETE FROM research WHERE id=?", id_) > 0
+
+    def markdown(self, id_: str) -> str | None:
+        r = self.get(id_)
+        if not r:
+            return None
+        out = [f"# {r['title']}", "", f"**Pregunta:** {r['question']}", ""]
+        rep = r["report"]
+        if rep:
+            out += [f"_Versión {r['version']} · {rep['created_at'][:10]}_", "", rep["summary"], ""]
+            for kind, label in (("hecho", "Hechos"), ("inferencia", "Inferencias"), ("hipotesis", "Hipótesis")):
+                items = [c for c in rep["claims"] if c["type"] == kind]
+                if items:
+                    out += [f"## {label}", ""]
+                for c in items:
+                    refs = "".join(f"[{n}]" for n in c["sources"])
+                    flag = " _(sin verificar)_" if kind == "hecho" and not c["verified"] else ""
+                    out.append(f"- {c['text']} {refs}{flag}")
+                if items:
+                    out.append("")
+            for key, label in (("contradictions", "Contradicciones"), ("uncertainties", "Incertidumbres")):
+                if rep[key]:
+                    out += [f"## {label}", "", *[f"- {x}" for x in rep[key]], ""]
+        else:
+            out += ["_Todavía no hay informe._", ""]
+        return "\n".join([*out, "## Fuentes", "", *[f"- {b}" for b in r["bibliography"]], ""])

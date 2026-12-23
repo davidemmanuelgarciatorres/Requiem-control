@@ -1,0 +1,81 @@
+"""Preferencias del usuario, validadas y guardadas en la base de datos."""
+
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from booths import clock
+from booths.db import DB, dumps
+
+ProviderName = Literal["anthropic", "compatible"]
+
+
+class UserSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_name: str = Field("", max_length=60)
+    timezone: str = "UTC"
+    humor: Literal["bajo", "normal", "alto"] = "normal"
+
+    # Coste. En dólares; 0 = no gastar nada.
+    daily_budget: float = Field(0.25, ge=0, le=1000)
+    monthly_budget: float = Field(3.0, ge=0, le=10000)
+    run_budget: float = Field(0.10, ge=0, le=100)
+    mode: Literal["economico", "equilibrado", "maximo"] = "economico"
+
+    # Modelos de Claude por nivel.
+    model_economy: str = "claude-haiku-5-5"
+    model_standard: str = "claude-sonnet-5-6"
+    model_advanced: str = "claude-opus-5-6"
+
+    # Proveedor alternativo con protocolo de OpenAI: Ollama local o un nivel gratuito.
+    provider_order: list[ProviderName] = ["anthropic", "compatible"]
+    compatible_url: str = ""
+    compatible_model: str = ""
+    compatible_vision: bool = False
+    compatible_embeddings: str = ""
+    compatible_price_in: float = Field(0, ge=0)
+    compatible_price_out: float = Field(0, ge=0)
+
+    # Límites de ejecución.
+    max_steps: int = Field(12, ge=1, le=40)
+    max_run_seconds: int = Field(300, ge=30, le=3600)
+
+    # Herramientas de riesgo medio que el usuario ha decidido no confirmar cada vez.
+    trusted_tools: list[str] = []
+
+    # Buscador propio opcional (SearXNG), p. ej. http://localhost:8080
+    searxng_url: str = ""
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        if not clock.valid_zone(v):
+            raise ValueError("Zona horaria desconocida")
+        return v
+
+    @field_validator("compatible_url", "searxng_url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v and not v.startswith(("http://", "https://")):
+            raise ValueError("Debe empezar por http:// o https://")
+        return v
+
+
+class SettingsStore:
+    def __init__(self, db: DB) -> None:
+        self.db = db
+        raw = db.value("SELECT value FROM settings WHERE key='user'")
+        known = {k: v for k, v in json.loads(raw).items() if k in UserSettings.model_fields} if raw else {}
+        self.current = UserSettings(**known)
+
+    def update(self, changes: dict[str, object]) -> UserSettings:
+        new = UserSettings.model_validate({**self.current.model_dump(), **changes})
+        self.db.run(
+            "INSERT INTO settings(key, value) VALUES('user', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            dumps(new.model_dump()),
+        )
+        self.current = new
+        return new
