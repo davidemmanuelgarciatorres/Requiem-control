@@ -45,7 +45,7 @@ CLAUDE_PRICES: dict[str, Price] = {
     "claude-opus-5-5": Price(4, 20, 0.40),
     "claude-fable-5-2": Price(8, 40, 0.20),
 }
-# Nivel de pago de Gemini. Sin dato fiable del precio con caché, se cuenta como entrada normal.
+# Nivel de pago de Gemini. La respuesta no separa lo leído de caché, así que se cuenta todo como entrada normal.
 GEMINI_PRICES: dict[str, Price] = {
     "gemini-2.5-flash-lite": Price(0.10, 0.40, 0.10),
     "gemini-3.5-flash-lite": Price(0.30, 2.50, 0.30),

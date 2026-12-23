@@ -14,10 +14,11 @@ DAY = 'quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" "retryDelay"
 def test_gemini_goes_first_and_is_free(chat, client, core, model, claude, gemini):
     model.queue = [[use("calculate", expression="2+2")], "Cuatro."]
     run = chat.send("suma")
-    assert (run["provider"], run["model"], run["cost"]) == ("gemini", "gemini-2.5-flash-lite", 0)
+    assert (run["provider"], run["model"], run["cost"]) == ("gemini", "gemini-3.5-flash-lite", 0)
     assert run["message"]["text"] == "Cuatro."
     assert model.requests[1]["messages"][-2]["tool_calls"][0]["extra_content"]["google"]["thought_signature"] == "firma"
     assert client.get("/api/status").json()["provider"] == "gemini"
+    assert model.requests[0]["reasoning_effort"] == "medium"
 
 
 def test_free_even_with_zero_budget_but_paid_counts(chat, core, model, gemini):

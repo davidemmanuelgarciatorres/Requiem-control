@@ -173,7 +173,7 @@ fun whenText(iso: String?): String = runCatching {
     val context = LocalContext.current
     var secret by remember { mutableStateOf("") }
     Muted(if ("gemini_api_key" in s.secrets) "Hay una clave de Gemini guardada y cifrada en tu servidor." else "Sin clave de Gemini: BOOTHS funciona en modo limitado o con el modelo que pongas en la web. La clave es gratis y sin tarjeta.")
-    Muted("En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, y puede leerlo una persona. No le cuentes ahí nada delicado.")
+    Muted("En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, puede leerlo una persona, y pide no enviar información personal, confidencial ni delicada. BOOTHS envía tus mensajes y los recuerdos y documentos que hagan falta.")
     OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }) { Text("Conseguir la clave") }
     OutlinedTextField(secret, { secret = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Clave de la API de Gemini") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
     Button({ a.attempt { saveSecret("gemini_api_key", secret); secret = ""; reload() } }, enabled = secret.length >= 8) { Text("Guardar clave") }

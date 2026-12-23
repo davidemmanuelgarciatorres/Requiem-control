@@ -30,7 +30,8 @@ class UserSettings(BaseModel):
     model_advanced: str = "claude-opus-5-6"
 
     # Gemini: el cerebro por defecto. Con facturación activada en Google deja de ser gratis y se cuenta su precio.
-    gemini_model: Literal["gemini-2.5-flash-lite", "gemini-3.5-flash-lite"] = "gemini-2.5-flash-lite"
+    # 2.5 Flash-Lite solo está abierto a quien ya usaba modelos 2.5.
+    gemini_model: Literal["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"] = "gemini-3.5-flash-lite"
     gemini_paid: bool = False
 
     # Proveedor alternativo con protocolo de OpenAI: Ollama local o un nivel gratuito.

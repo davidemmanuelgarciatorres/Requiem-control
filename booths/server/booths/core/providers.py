@@ -217,6 +217,9 @@ class CompatibleProvider:
     def _schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         return schema
 
+    def _options(self, req: TurnRequest) -> dict[str, Any]:
+        return {}
+
     async def _lines(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         async with self.client.stream("POST", f"{self.url}/chat/completions", json=body) as r:
             if r.status_code >= 400:
@@ -229,7 +232,7 @@ class CompatibleProvider:
     async def turn(self, req: TurnRequest, on_text: OnText) -> Turn:
         body: dict[str, Any] = {
             "model": req.model, "messages": self._messages(req), "max_tokens": req.max_tokens,
-            "stream": True, "stream_options": {"include_usage": True},
+            "stream": True, "stream_options": {"include_usage": True}, **self._options(req),
         }  # fmt: skip
         if req.tools and not req.answer_only:
             body["tools"] = [
@@ -344,6 +347,10 @@ class GeminiProvider(CompatibleProvider):
 
     def _schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         return simple_schema(schema)
+
+    def _options(self, req: TurnRequest) -> dict[str, Any]:
+        # Google recomienda «medium» con herramientas: con el mínimo, que trae de serie, puede dejar tareas a medias.
+        return {"reasoning_effort": "medium"} if req.tools and req.model.startswith("gemini-3") else {}
 
     def _failure(self, status: int, detail: str) -> ProviderError:
         if status == 429:

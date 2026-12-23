@@ -54,10 +54,10 @@ Al abrirla escribe la dirección y el código (`booths pair` crea otro). Despué
 **Gemini, gratis y por defecto.** Entra en [aistudio.google.com/apikey](https://aistudio.google.com/apikey) con tu cuenta de Google, crea una clave y pégala en **Ajustes → Cerebro** (web) o en **Sistemas → Cerebro** (app). No actives la facturación en ese proyecto y no podrá cobrarte.
 
 Antes de usarlo:
-- En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, y puede leerlo una persona. BOOTHS envía tus mensajes, fotos y los recuerdos y fragmentos de documentos que hagan falta.
+- En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, puede leerlo una persona, y sus [condiciones](https://aistudio.google.com/docs/terms) piden no enviar información personal, confidencial ni delicada. Exigen también ser mayor de edad. BOOTHS envía tus mensajes, fotos y los recuerdos y fragmentos de documentos que hagan falta.
 - Tiene cuota por minuto y por día. BOOTHS espera si es la del minuto; si se agota la del día, lo dice y pasa a la reserva o al modo limitado.
-- Según las condiciones consultadas, en el Espacio Económico Europeo, Suiza y Reino Unido hace falta el servicio de pago.
-- Viene con `gemini-2.5-flash-lite`. Si tu clave no tiene acceso, elige 3.5 Flash-Lite en Ajustes.
+- En el Espacio Económico Europeo, Suiza y Reino Unido, Google exige el servicio de pago para ofrecer la app a usuarios.
+- Viene con `gemini-3.5-flash-lite`. El 2.5 Flash-Lite se puede elegir, pero Google solo lo abre a quien ya usaba modelos 2.5.
 
 **Claude, de pago.** Crea una clave en platform.claude.com y pégala en Ajustes. Se paga por uso; la suscripción a Claude.ai **no** incluye la API. Se guarda cifrada en tu servidor y nunca vuelve a la app. Antes de nada, mira los topes en [COSTES.md](COSTES.md).
 

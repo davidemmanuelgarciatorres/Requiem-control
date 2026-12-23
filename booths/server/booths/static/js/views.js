@@ -236,8 +236,8 @@ export async function settings(render, ctx) {
   if (!orders.some(([v]) => v === s.provider_order.join())) orders.unshift([s.provider_order.join(), "Como está ahora"]);
   return page("Ajustes",
     block("Cerebro", secret("gemini_api_key", "Clave de la API de Gemini", "Gratis y sin tarjeta en aistudio.google.com/apikey. Se guarda cifrada en tu servidor."),
-      h("p", { class: "muted" }, "En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, y puede leerlo una persona. BOOTHS envía tus mensajes y los recuerdos y documentos que hagan falta: no le cuentes ahí nada delicado."),
-      h("form", { onsubmit: save }, pick("gemini_model", "Modelo de Gemini", { "gemini-2.5-flash-lite": "2.5 Flash-Lite", "gemini-3.5-flash-lite": "3.5 Flash-Lite, más nuevo" }),
+      h("p", { class: "muted" }, "En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, puede leerlo una persona, y pide no enviar información personal, confidencial ni delicada. BOOTHS envía tus mensajes y los recuerdos y documentos que hagan falta. Para lo privado, usa un modelo propio."),
+      h("form", { onsubmit: save }, pick("gemini_model", "Modelo de Gemini", { "gemini-3.5-flash-lite": "3.5 Flash-Lite", "gemini-2.5-flash-lite": "2.5 Flash-Lite, solo si ya usabas Gemini 2.5" }),
         h("label", { class: "check" }, h("input", { type: "checkbox", name: "gemini_paid", checked: s.gemini_paid }), "Mi proyecto de Google tiene la facturación activada (contar su coste)"),
         field("Quién responde", h("select", { name: "provider_order", "data-list": "1" }, orders.map(([v, t]) => h("option", { value: v, selected: s.provider_order.join() === v }, t))), "Los que no tengan clave o dirección se saltan. Claude siempre cobra, dentro de tus topes."),
         h("button", { type: "submit", class: "primary" }, "Guardar"))),
