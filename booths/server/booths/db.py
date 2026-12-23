@@ -88,6 +88,8 @@ MIGRATIONS: list[str] = [
     CREATE TABLE jobs(id TEXT PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, next_run TEXT, repeat TEXT,
       enabled INTEGER NOT NULL, max_cost REAL NOT NULL, last_run_id TEXT, created_at TEXT NOT NULL);
     """,
+    # 2: qué dispositivo pidió cada tarea; solo ese ejecuta sus acciones locales.
+    "ALTER TABLE runs ADD COLUMN device TEXT;",
 ]
 
 

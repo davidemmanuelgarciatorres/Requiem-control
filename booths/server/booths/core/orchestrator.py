@@ -78,12 +78,12 @@ class Orchestrator:
                     self._subs.pop(run_id, None)
 
     # --- vistas ---
-    @staticmethod
-    def action_view(a: Row) -> Row:
+    def action_view(self, a: Row) -> Row:
         return {
             **{k: a[k] for k in ("id", "run_id", "tool", "status", "risk", "runs_on", "reason", "created_at",
                                  "expires_at", "finished_at")},
             "input": json.loads(a["input"]), "result": json.loads(a["result"]) if a["result"] else None,
+            "device": self.db.value("SELECT device FROM runs WHERE id=?", a["run_id"]),
         }  # fmt: skip
 
     def public(self, run_id: str) -> Row:
@@ -103,6 +103,7 @@ class Orchestrator:
         self, text: str, *, conversation_id: str | None = None, images: list[str] | None = None,
         capabilities: set[str] | None = None, tier: Tier | None = None, client_key: str | None = None,
         kind: str = "chat", actor: str = "usuario", max_cost: float | None = None, title: str | None = None,
+        device: str | None = None,
     ) -> Row:  # fmt: skip
         images = images or []
         if client_key and (old := self.db.value("SELECT id FROM runs WHERE client_key=?", client_key)):
@@ -137,7 +138,7 @@ class Orchestrator:
             self.db.insert("runs", {
                 "id": run_id, "conversation_id": conversation_id, "kind": kind, "title": label, "status": "en_marcha",
                 "provider": None, "model": None, "tier": level, "state": dumps(state), "client_key": client_key,
-                "created_at": t, "updated_at": t, "finished_at": None, "error": None,
+                "created_at": t, "updated_at": t, "finished_at": None, "error": None, "device": device,
             })  # fmt: skip
             self.db.insert("messages", {
                 "conversation_id": conversation_id, "run_id": run_id, "role": "user", "text": text,
@@ -193,13 +194,17 @@ class Orchestrator:
         if not changed:
             raise Conflict("Esa petición ya se resolvió o caducó.")
         audit(self.db, actor, "action." + status, action=action_id, tool=a["tool"])
+        self._announce(action_id)
         self._resume_if_ready(a["run_id"])
         return self.public(a["run_id"])
 
-    def device_result(self, action_id: str, ok: bool, detail: str, actor: str) -> Row:
+    def device_result(self, action_id: str, ok: bool, detail: str, actor: str, device: str | None = None) -> Row:
         a = self.db.one("SELECT * FROM actions WHERE id=?", action_id)
         if not a:
             raise KeyError(action_id)
+        owner = self.db.value("SELECT device FROM runs WHERE id=?", a["run_id"])
+        if owner and owner != device:
+            raise Conflict("Esa acción le toca al dispositivo que la pidió.")
         content = {"ok": ok, "detail": detail[:1000]}
         changed = self.db.run(
             "UPDATE actions SET status=?, result=?, finished_at=? WHERE id=? AND status='dispositivo'",
@@ -208,6 +213,7 @@ class Orchestrator:
         if not changed:
             raise Conflict("Esa acción ya no espera respuesta del dispositivo.")
         audit(self.db, actor, "device.result", action=action_id, tool=a["tool"], ok=ok)
+        self._announce(action_id)
         self._resume_if_ready(a["run_id"])
         return self.public(a["run_id"])
 
@@ -215,7 +221,12 @@ class Orchestrator:
         for a in self.db.all("SELECT * FROM actions WHERE status IN ('pendiente','dispositivo') AND expires_at<?",
                              clock.iso()):  # fmt: skip
             self.db.update("actions", a["id"], {"status": "caducada", "finished_at": clock.iso()})
+            self._announce(a["id"])
             self._resume_if_ready(a["run_id"])
+
+    def _announce(self, action_id: str) -> None:
+        if a := self.db.one("SELECT * FROM actions WHERE id=?", action_id):
+            self._emit(a["run_id"], {"type": "action", "action": self.action_view(a)})
 
     def _resume_if_ready(self, run_id: str) -> None:
         left = self.db.value(

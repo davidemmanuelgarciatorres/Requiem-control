@@ -271,7 +271,7 @@ async def chat(core: C, s: S, body: ChatIn) -> Row:
             raise HTTPException(422, "La imagen adjunta ya no existe.")
     return await core.orchestrator.start(
         body.text, conversation_id=body.conversation_id, images=body.images, capabilities=set(body.capabilities),
-        tier=body.tier, client_key=body.client_key, actor=s["name"],
+        tier=body.tier, client_key=body.client_key, actor=s["name"], device=s["id"],
     )  # fmt: skip
 
 
@@ -303,7 +303,7 @@ async def decision(core: C, s: S, id_: str, body: DecisionIn) -> Row:
 
 @api.post("/actions/{id_}/result")
 async def device_result(core: C, s: S, id_: str, body: DeviceIn) -> Row:
-    return core.orchestrator.device_result(id_, body.ok, body.detail, s["name"])
+    return core.orchestrator.device_result(id_, body.ok, body.detail, s["name"], s["id"])
 
 
 @api.get("/missions")
@@ -626,6 +626,7 @@ def status(core: C) -> Row:
         "provider": configured[0], "limited": configured[0] == "limitado",
         "active": core.db.value("SELECT COUNT(*) FROM runs WHERE status='en_marcha'"),
         "approvals": core.db.value("SELECT COUNT(*) FROM actions WHERE status='pendiente'"),
+        "last_notification": core.db.value("SELECT COALESCE(MAX(id), 0) FROM notifications"),
         "unread": core.db.value("SELECT COUNT(*) FROM notifications WHERE read_at IS NULL"),
         "spent_today": core.costs.spent("day"), "daily_budget": core.settings.current.daily_budget,
         "pending_memories": core.db.value("SELECT COUNT(*) FROM memories WHERE status='pendiente'"),

@@ -149,3 +149,38 @@ def test_backup_and_restore(client, core, tmp_path):
 def test_malformed_json(client, bad):
     assert client.post("/api/chat", content=bad, headers={"content-type": "application/json"}).status_code == 422
     assert json.loads(client.get("/api/health").text)["name"] == "BOOTHS"
+
+
+def test_only_the_device_that_asked_runs_its_local_action(core):
+    with TestClient(create_app(core=core)) as c:
+        phone, web = (
+            {
+                "Authorization": "Bearer "
+                + c.post("/api/pair", json={"code": core.sessions.new_code(), "name": n}).json()["token"]
+            }
+            for n in ("Móvil", "Web")
+        )
+        body = {"text": "temporizador de 5 minutos", "capabilities": ["device_timer"]}
+        run = c.post("/api/chat", json=body, headers=phone).json()
+        while (run := c.get(f"/api/runs/{run['id']}", headers=phone).json())["status"] == "en_marcha":
+            pass
+        action = run["actions"][0]
+        assert action["status"] == "dispositivo" and action["device"] == c.get("/api/me", headers=phone).json()["id"]
+
+        url = f"/api/actions/{action['id']}/result"
+        assert c.post(url, json={"ok": True}, headers=web).status_code == 409
+        sent = []
+        emit, core.orchestrator._emit = core.orchestrator._emit, lambda r, e: (sent.append(e), emit(r, e))
+        assert c.post(url, json={"ok": True, "detail": "Puesto"}, headers=phone).status_code == 200
+        # La pantalla tiene que enterarse: si no, la tarjeta se queda en «Ejecutando…».
+        assert [e["action"]["status"] for e in sent if e["type"] == "action"] == ["hecha"]
+
+
+def test_old_databases_are_upgraded(tmp_path):
+    from booths.db import DB, MIGRATIONS
+
+    path = tmp_path / "vieja.db"
+    old = sqlite3.connect(path)
+    old.executescript(MIGRATIONS[0] + "; PRAGMA user_version=1;")
+    old.close()
+    assert "device" in DB(path).conn.execute("SELECT * FROM runs").description[-1][0]
