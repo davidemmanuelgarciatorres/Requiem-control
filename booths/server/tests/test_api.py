@@ -184,3 +184,10 @@ def test_old_databases_are_upgraded(tmp_path):
     old.executescript(MIGRATIONS[0] + "; PRAGMA user_version=1;")
     old.close()
     assert "device" in DB(path).conn.execute("SELECT * FROM runs").description[-1][0]
+
+
+def test_patch_can_travel_as_post(client):
+    p = client.post("/api/projects", json={"title": "x"}).json()
+    r = client.post(f"/api/projects/{p['id']}", json={"title": "y"}, headers={"X-HTTP-Method-Override": "PATCH"})
+    assert r.json()["title"] == "y"
+    assert client.post(f"/api/projects/{p['id']}", headers={"X-HTTP-Method-Override": "DELETE"}).status_code == 405

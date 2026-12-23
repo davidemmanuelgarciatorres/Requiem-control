@@ -79,6 +79,8 @@ async def fetch(url: str) -> Page:
                     if r.is_redirect:
                         url = urljoin(url, r.headers.get("location", ""))
                         continue
+                    if r.status_code == 429:
+                        raise FetchError(f"{host} limita las peticiones desde esta red. Prueba dentro de un rato.")
                     if r.status_code >= 400:
                         raise FetchError(f"{host} respondió {r.status_code}.")
                     mime = r.headers.get("content-type", "text/html").split(";")[0].strip().lower()

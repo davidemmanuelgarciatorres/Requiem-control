@@ -218,7 +218,7 @@ export async function settings(render, ctx) {
   const [s, sessions, me, tools] = await Promise.all([api("GET", "/settings"), api("GET", "/sessions"), api("GET", "/me"), api("GET", "/tools")]);
   const save = act(async (e) => {
     const f = e.currentTarget, out = {};
-    for (const el of f.elements) if (el.name) out[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+    for (const el of f.elements) if (el.name) out[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.dataset.list ? el.value.split(",") : el.value;
     await api("PATCH", "/settings", out);
     toast("Guardado.");
     ctx.refresh();
@@ -240,6 +240,8 @@ export async function settings(render, ctx) {
     block("Modelo alternativo gratuito", h("p", { class: "muted" }, "Ollama en tu equipo (http://localhost:11434/v1) no cuesta nada ni saca tus datos. También vale cualquier servicio compatible con /chat/completions; en los niveles gratuitos en la nube, el proveedor puede usar lo que envíes."),
       h("form", { onsubmit: save }, text("compatible_url", "Dirección"), text("compatible_model", "Modelo"), text("compatible_embeddings", "Modelo de embeddings", "Opcional. Activa la búsqueda por significado, p. ej. nomic-embed-text"),
         h("label", { class: "check" }, h("input", { type: "checkbox", name: "compatible_vision", checked: s.compatible_vision }), "Este modelo entiende imágenes"),
+        field("Qué modelo va primero", h("select", { name: "provider_order", "data-list": "1" }, [["anthropic,compatible", "Claude, y este de reserva"], ["compatible,anthropic", "Este, y Claude de reserva"], ["compatible", "Solo este"]]
+          .map(([v, t]) => h("option", { value: v, selected: s.provider_order.join() === v }, t)))),
         num("compatible_price_in", "Precio de entrada (USD por millón de tokens)", 0.01), num("compatible_price_out", "Precio de salida", 0.01),
         h("button", { type: "submit", class: "primary" }, "Guardar")), secret("compatible_api_key", "Clave", "Solo si el servicio la pide.")),
     block("Trato", h("form", { onsubmit: save }, text("user_name", "Cómo te llamo"), text("timezone", "Zona horaria"), pick("humor", "Humor", { bajo: "Bajo", normal: "Normal", alto: "Alto" }),

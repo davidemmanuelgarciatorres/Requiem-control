@@ -723,6 +723,9 @@ def create_app(config: Config | None = None, core: Core | None = None) -> FastAP
         length = request.headers.get("content-length")
         if length and (not length.isdigit() or int(length) > MAX_BODY):
             return JSONResponse({"detail": "Demasiado grande."}, 413)
+        # HttpURLConnection (cliente Java de escritorio) no sabe enviar PATCH.
+        if request.method == "POST" and request.headers.get("x-http-method-override") == "PATCH":
+            request.scope["method"] = "PATCH"
         response: Response = await call_next(request)
         response.headers.update({
             "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",

@@ -1,0 +1,27 @@
+# Costes
+
+Todo lo imprescindible es gratis: servidor, base de datos, app, voz de Android, OCR, búsqueda en Wikipedia, Crossref y arXiv, y los minutos de GitHub Actions incluidos en tu cuenta. **Lo único que puede cobrarte es la API del modelo que elijas.**
+
+## Precios de Claude usados en el cálculo
+
+Dólares por millón de tokens, precio de lista a 10-12-2026:
+
+| Nivel | Modelo | Entrada | Salida |
+|---|---|---|---|
+| Económico | `claude-haiku-5-5` | 0,10 (0,50 si la petición supera 100 000 tokens) | 0,50 (2,50) |
+| Estándar | `claude-sonnet-5-6` | 2 | 10 |
+| Avanzado | `claude-opus-5-6` | 4 | 20 |
+
+Estimación, **no medida con una cuenta real**: un mensaje corto en modo económico ronda entre 0,001 y 0,002 $, porque el carácter y las 45 herramientas suman unos 6 000–7 000 tokens por petición. La caché del proveedor abarata los pasos siguientes. Con el tope mensual de 3 $ saldrían del orden de 1 500 a 3 000 mensajes así. Las tareas largas con Sonnet u Opus cuestan muchas veces más.
+
+Los precios viven en `server/booths/core/costs.py`. Si cambian, hay que actualizarlos ahí; un modelo sin precio conocido se cuenta como caro para que el tope no falle por abajo.
+
+## Cómo se limita
+
+- **Topes comprobados antes de cada llamada:** 0,25 $ al día, 3 $ al mes y 0,10 $ por tarea. Al alcanzarlos usa el modelo alternativo o el modo limitado, y te lo dice. Con 0 no gasta nada.
+- **Sin bucles:** máximo 12 pasos y 5 minutos por tarea, y no se repite la misma llamada más de dos veces.
+- **Sin pagos dobles:** reenviar un mensaje por un corte no lo ejecuta otra vez.
+- **Menos tokens:** historial acotado, resúmenes de conversaciones largas, caché de respuestas auxiliares y fotos reducidas.
+- **A la vista:** gasto del día y del mes, por modelo y en cada respuesta.
+
+El cálculo es propio. **Manda la factura de tu proveedor:** pon también allí un límite de gasto.
