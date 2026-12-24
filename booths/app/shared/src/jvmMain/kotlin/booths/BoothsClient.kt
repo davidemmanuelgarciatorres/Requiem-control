@@ -58,7 +58,7 @@ class BoothsClient(val base: String, private val token: String?) {
             }
             c.check()
             c.inputStream.use { it.readBytes() }
-        } catch (e: ApiException) { throw e } catch (e: IOException) { throw ApiException(0, "No llego al servidor de BOOTHS.") } finally { c.disconnect() }
+        } catch (e: ApiException) { throw e } catch (e: IOException) { throw ApiException(0, Address.unreachable(url)) } finally { c.disconnect() }
     }
 
     private suspend inline fun <reified T> get(path: String): T = boothsJson.decodeFromString(raw("GET", path).decodeToString())

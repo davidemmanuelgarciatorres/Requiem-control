@@ -82,3 +82,15 @@ jobs:
           path: booths/app/android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
+
+  # El servidor en el propio teléfono: el instalador real dentro de Termux, en un procesador ARM como el de un móvil.
+  telefono:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -s bash booths/telefono/*.sh
+      - run: >
+          docker run --rm --privileged -v "$PWD:/repo:ro"
+          -e BOOTHS_FUENTE="https://github.com/${{ github.repository }}/archive/${{ github.sha }}.tar.gz"
+          termux/termux-docker:aarch64 bash /repo/booths/telefono/prueba.sh

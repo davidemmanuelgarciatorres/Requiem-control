@@ -22,6 +22,10 @@ sealed interface Address {
             return if (guess) Ok("https://$end", true) else Bad("Fuera de tu red hace falta https. Con Tailscale es gratis y va cifrado.")
         }
 
+        fun unreachable(url: String): String =
+            if (Regex("^http://(127\\.|localhost)").containsMatchIn(url)) "BOOTHS está apagado en este teléfono. Abre Termux y escribe: booths"
+            else "No llego al servidor de BOOTHS."
+
         fun isPrivate(host: String): Boolean {
             if (host == "localhost" || host.endsWith(".local") || host.endsWith(".ts.net")) return true
             if (host.startsWith("[")) {
