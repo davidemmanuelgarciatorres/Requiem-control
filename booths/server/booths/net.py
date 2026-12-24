@@ -18,6 +18,10 @@ class FetchError(Exception):
     pass
 
 
+class Unreadable(FetchError):
+    """La página es pública, pero no se deja leer desde aquí: rechaza a los programas o necesita JavaScript."""
+
+
 @dataclass
 class Page:
     url: str
@@ -80,9 +84,9 @@ async def fetch(url: str) -> Page:
                         url = urljoin(url, r.headers.get("location", ""))
                         continue
                     if r.status_code == 429:
-                        raise FetchError(f"{host} limita las peticiones desde esta red. Prueba dentro de un rato.")
+                        raise Unreadable(f"{host} limita las peticiones desde esta red. Prueba dentro de un rato.")
                     if r.status_code >= 400:
-                        raise FetchError(f"{host} respondió {r.status_code}.")
+                        raise Unreadable(f"{host} respondió {r.status_code}.")
                     mime = r.headers.get("content-type", "text/html").split(";")[0].strip().lower()
                     if not mime.startswith(TEXTUAL):
                         raise FetchError(f"No es una página legible ({mime}).")

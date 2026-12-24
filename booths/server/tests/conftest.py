@@ -60,6 +60,9 @@ class FakeModel:
                 if isinstance(item, tuple):
                     self._json(item[0], {"type": "error", "error": {"type": "api_error", "message": item[1]}})
                     return
+                if isinstance(item, dict) and "hang" in item:
+                    time.sleep(item["hang"])
+                    return
                 if isinstance(item, dict) and "raw" in item:
                     self.send_response(200)
                     self.send_header("content-type", "text/event-stream")
@@ -206,6 +209,8 @@ def core(tmp_path, model, web):
             data_dir=tmp_path / "datos",
             anthropic_base_url=model.url,
             gemini_base_url=model.url + "/oai",
+            gemini_live_url="ws://127.0.0.1:9/nadie",
+            tavily_url="http://127.0.0.1:9",
             scheduler_seconds=3600,
         )
     )

@@ -4,7 +4,6 @@ El formato interno de mensajes es el de Claude (bloques text / image / tool_use 
 proveedor es escribir una clase con `turn` y `probe`.
 """
 
-import asyncio
 import base64
 import json
 import re
@@ -16,19 +15,22 @@ from typing import Any, Protocol
 import anthropic
 import httpx2
 
+from booths.core.models import effort_for
+
 Block = dict[str, Any]
 Message = dict[str, Any]
 OnText = Callable[[str], Awaitable[None]]
 
 
 class ProviderError(Exception):
-    """`usable_elsewhere`: tiene sentido probar otro proveedor. `billed`: pudo consumir tokens."""
+    """`billed`: pudo consumir tokens. `whole`: falla el proveedor entero, no solo ese modelo.
+    `rest`: segundos durante los que no conviene volver a llamar a ese modelo."""
 
-    def __init__(self, message: str, *, usable_elsewhere: bool = True, billed: bool = False) -> None:
+    def __init__(self, message: str, *, billed: bool = False, whole: bool = False, rest: float = 0.0) -> None:
         super().__init__(message)
-        self.usable_elsewhere = usable_elsewhere
         self.billed = billed
-        self.retry_after: float | None = None  # segundos, si basta con esperar
+        self.whole = whole
+        self.rest = rest
 
 
 @dataclass
@@ -220,8 +222,13 @@ class CompatibleProvider:
     def _options(self, req: TurnRequest) -> dict[str, Any]:
         return {}
 
-    async def _lines(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
-        async with self.client.stream("POST", f"{self.url}/chat/completions", json=body) as r:
+    def _patience(self, req: TurnRequest) -> float:
+        """Segundos sin recibir nada antes de darlo por perdido. Un modelo en tu equipo puede tardar minutos."""
+        return 300.0
+
+    async def _lines(self, body: dict[str, Any], patience: float) -> AsyncIterator[dict[str, Any]]:
+        timeout = httpx2.Timeout(patience, connect=10.0)
+        async with self.client.stream("POST", f"{self.url}/chat/completions", json=body, timeout=timeout) as r:
             if r.status_code >= 400:
                 detail = (await r.aread()).decode(errors="replace")
                 raise self._failure(r.status_code, detail)
@@ -249,7 +256,7 @@ class CompatibleProvider:
         text, finish, usage = "", "stop", None
         calls: dict[int, dict[str, Any]] = {}
         try:
-            async for chunk in self._lines(body):
+            async for chunk in self._lines(body, self._patience(req)):
                 usage = chunk.get("usage") or usage
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
@@ -265,8 +272,10 @@ class CompatibleProvider:
                         if c.get("extra_content"):  # firma de razonamiento de Gemini: hay que devolverla intacta
                             slot["extra"] = {"extra_content": c["extra_content"]}
                     finish = choice.get("finish_reason") or finish
+        except httpx2.ReadTimeout as e:
+            raise ProviderError(f"{self.label} tardó demasiado en contestar.", billed=True, rest=60) from e
         except httpx2.HTTPError as e:
-            raise ProviderError(f"No hay conexión: {self.label} no contesta.", billed=bool(text)) from e
+            raise ProviderError(f"No hay conexión: {self.label} no contesta.", billed=bool(text), whole=True) from e
         except json.JSONDecodeError as e:
             raise ProviderError(f"{self.label} envió una respuesta ilegible.", billed=True) from e
         content: list[Block] = [{"type": "text", "text": text}] if text else []
@@ -342,58 +351,60 @@ def simple_schema(schema: dict[str, Any], defs: dict[str, Any] | None = None) ->
 
 
 class GeminiProvider(CompatibleProvider):
-    """API de Gemini. Su nivel gratuito tiene límite por minuto (se espera) y por día (se avisa)."""
+    """API de Gemini. Cada fallo dice cuánto debe descansar ese modelo; quién lo sustituye lo decide el orquestador."""
 
     name = "gemini"
     label = "Gemini"
-    MAX_WAIT = 40.0
 
     def __init__(self, api_key: str, url: str | None = None) -> None:
         super().__init__(url or GEMINI_URL, api_key, vision=True)
         # La API propia de Google lleva la clave en otra cabecera; con «Authorization» la tomaría por una de OAuth.
-        self.native = httpx2.AsyncClient(
-            headers={"x-goog-api-key": api_key}, timeout=httpx2.Timeout(20.0, connect=10.0)
-        )
+        self.native = httpx2.AsyncClient(headers={"x-goog-api-key": api_key}, timeout=httpx2.Timeout(8.0, connect=6.0))
 
     def _schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         return simple_schema(schema)
 
     def _options(self, req: TurnRequest) -> dict[str, Any]:
-        # Google recomienda «medium» con herramientas: con el mínimo, que trae de serie, puede dejar tareas a medias.
-        return {"reasoning_effort": "medium"} if req.tools and req.model.startswith("gemini-3") else {}
+        level = effort_for(req.model, req.effort)
+        return {"reasoning_effort": level} if level else {}
+
+    def _patience(self, req: TurnRequest) -> float:
+        return {"minimal": 15.0, "low": 20.0, "medium": 45.0, "high": 90.0}.get(req.effort, 180.0)
 
     def _failure(self, status: int, detail: str) -> ProviderError:
         if status == 429:
-            if "PerDay" in detail:
+            if re.search(r"limit: 0\b", detail):
+                return ProviderError("Tu clave gratuita no incluye ese modelo de Gemini.", rest=6 * 3600)
+            if "PerDay" in detail:  # se vuelve a probar cada hora, por si Google la repone antes
                 return ProviderError(
-                    "Se agotó la cuota diaria gratuita de Gemini. Vuelve a medianoche, hora del Pacífico."
+                    "Se agotó la cuota diaria gratuita de Gemini. Vuelve a medianoche, hora del Pacífico.", rest=3600
                 )
             found = re.search(r"retryDelay\W+([\d.]+)s", detail)
-            error = ProviderError("Gemini está limitando las solicitudes por minuto. Prueba dentro de un momento.")
-            error.retry_after = float(found[1]) if found else 10.0
-            return error
-        if status in (401, 403) or "API key" in detail or "API_KEY" in detail:
-            return ProviderError("La clave de Gemini no es válida o no tiene permiso.")
-        if status == 404:
-            return ProviderError("Tu clave no tiene acceso a ese modelo de Gemini. Elige otro en Ajustes.")
-        if status in (500, 503):
-            error = ProviderError("Gemini está saturado ahora mismo.")
-            error.retry_after = 3.0
-            return error
+            return ProviderError("Gemini está limitando las solicitudes por minuto. Prueba dentro de un momento.",
+                                 rest=min(float(found[1]), 120.0) if found else 30.0)  # fmt: skip
+        if status == 401 or "API key" in detail or "API_KEY" in detail:
+            return ProviderError("La clave de Gemini no es válida o no tiene permiso.", whole=True)
+        if status in (403, 404):
+            return ProviderError("Tu clave no tiene acceso a ese modelo de Gemini.", rest=6 * 3600)
+        if status in (500, 502, 503, 504):
+            return ProviderError("Gemini está saturado ahora mismo.", rest=20)
         return super()._failure(status, detail)
 
     async def transcribe(self, model: str, wav: bytes) -> tuple[str, int, int]:
         audio = {"data": base64.b64encode(wav).decode(), "format": "wav"}
         content = [{"type": "text", "text": TRANSCRIBE}, {"type": "input_audio", "input_audio": audio}]
-        body = {"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": content}]}
+        body = {"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": content}],
+                "reasoning_effort": "minimal"}  # fmt: skip
         try:
-            r = await self.client.post(f"{self.url}/chat/completions", json=body, timeout=20.0)
+            r = await self.client.post(f"{self.url}/chat/completions", json=body, timeout=12.0)
             if r.status_code >= 400:
                 raise self._failure(r.status_code, r.text)
             data = r.json()
             text = str(data["choices"][0]["message"].get("content") or "").strip().strip('"«»')
+        except httpx2.TimeoutException as e:
+            raise ProviderError("Gemini tardó demasiado en escuchar.", rest=60) from e
         except httpx2.HTTPError as e:
-            raise ProviderError("No hay conexión con Gemini.") from e
+            raise ProviderError("No hay conexión con Gemini.", whole=True) from e
         except (ValueError, KeyError, IndexError, AttributeError) as e:
             raise ProviderError("Gemini envió una respuesta ilegible.", billed=True) from e
         usage = data.get("usage") or {}
@@ -402,11 +413,12 @@ class GeminiProvider(CompatibleProvider):
 
     async def speak(self, model: str, text: str, voice: str, style: str) -> AsyncIterator[bytes | tuple[int, int]]:
         """Lee un texto. Da PCM de 24 kHz, mono y 16 bits según llega, y al final los tokens usados si vienen."""
-        note = {"type": "speech_metadata", "style": style}
+        # Los modelos de voz anteriores al 3.8 no admiten el estilo aparte y lo leerían en voz alta.
+        style_note = {"annotations": [{"type": "speech_metadata", "style": style}]} if "3.8" in model else {}
         body = {
             "model": model, "stream": True, "store": False, "response_format": {"type": "audio"},
             "generation_config": {"speech_config": [{"voice": voice}]},
-            "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [note]}]}],
+            "input": [{"type": "user_input", "content": [{"type": "text", "text": text, **style_note}]}],
         }  # fmt: skip
         try:
             async with self.native.stream("POST", f"{self.url.rsplit('/', 1)[0]}/interactions", json=body) as r:
@@ -424,21 +436,12 @@ class GeminiProvider(CompatibleProvider):
                         yield usage.get("total_input_tokens", 0), usage.get("total_output_tokens", 0)
                     elif event.get("event_type") == "error":
                         raise ProviderError("Gemini no pudo leer el texto.", billed=True)
+        except httpx2.ReadTimeout as e:
+            raise ProviderError("La voz de Gemini tardó demasiado.", billed=True, rest=60) from e
         except httpx2.HTTPError as e:
-            raise ProviderError("No hay conexión con Gemini.") from e
+            raise ProviderError("No hay conexión con Gemini.", whole=True) from e
         except (ValueError, AttributeError) as e:
             raise ProviderError("Gemini envió un audio ilegible.", billed=True) from e
-
-    async def turn(self, req: TurnRequest, on_text: OnText) -> Turn:
-        for _ in range(2):
-            try:
-                return await super().turn(req, on_text)
-            except ProviderError as e:
-                # Estos fallos llegan antes del primer texto: repetir no duplica nada.
-                if e.retry_after is None or e.retry_after > self.MAX_WAIT:
-                    raise
-                await asyncio.sleep(e.retry_after)
-        return await super().turn(req, on_text)
 
     async def probe(self, model: str) -> str:
         try:

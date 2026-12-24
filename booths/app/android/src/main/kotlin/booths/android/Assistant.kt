@@ -123,6 +123,8 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
     // --- ciclo de vida ---
     fun resume(a: Activity) {
         activity = a
+        Hands.checkLost(a)
+        if (Hands.lost(a) && !store.handsTold) { store.handsTold = true; notice = "Se apagó «Usar apps por ti». En Sistemas te digo por qué y cómo evitarlo." }
         WakeService.start(a)
         runLocal()
         polling?.cancel()

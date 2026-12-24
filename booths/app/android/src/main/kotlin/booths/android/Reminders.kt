@@ -42,6 +42,7 @@ class BoothsApp : Application(), Configuration.Provider {
         manager.createNotificationChannel(NotificationChannel(Notices.GENERAL, "Avisos de BOOTHS", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(Notices.LISTENING, "Escuchando «Booths»", NotificationManager.IMPORTANCE_LOW))
         if (Store(this).session != null) SyncWorker.schedule(this)
+        Hands.checkLost(this) // tras un cierre forzado, esta es la primera ocasión de enterarse
     }
 }
 
@@ -53,9 +54,9 @@ object Notices {
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
     /** false si el usuario tiene las notificaciones apagadas: quien llama debe decirlo, no fingir que avisó. */
-    fun show(c: Context, channel: String, id: Int, title: String, body: String): Boolean {
+    fun show(c: Context, channel: String, id: Int, title: String, body: String, target: Intent = Intent(c, MainActivity::class.java)): Boolean {
         if (!allowed(c)) return false
-        val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(c, 0, target, PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_notice).setColor(0xFF4FD8EB.toInt()).setContentTitle(title)
             .setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true)
             .setPriority(if (channel == REMINDERS) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).build()
@@ -131,6 +132,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val store = Store(applicationContext)
         val s = store.session ?: return Result.success()
+        Hands.checkLost(applicationContext)
         val client = BoothsClient(s.url, s.token)
         return try {
             Reminders.sync(applicationContext, store, client.agenda().reminders)

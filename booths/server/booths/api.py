@@ -308,7 +308,7 @@ async def speech(core: C, body: SpeechIn) -> Response:
     """
     if core.settings.current.voice == "telefono":
         return Response(status_code=204)
-    audio = core.speech(body.text)
+    audio = core.voice.speak(body.text)
     try:
         first = await anext(audio)
     except (ProviderError, BudgetExceeded) as e:
@@ -697,9 +697,9 @@ def costs(core: C) -> Row:
 @api.get("/status")
 def status(core: C) -> Row:
     """Indicador ligero para la cabecera; no hace comprobaciones de red."""
-    configured = [p.name for p, _ in core.candidates("economy")]
+    provider = core.configured()
     return {
-        "provider": configured[0], "limited": configured[0] == "limitado",
+        "provider": provider, "limited": provider == "limitado",
         "active": core.db.value("SELECT COUNT(*) FROM runs WHERE status='en_marcha'"),
         "approvals": core.db.value("SELECT COUNT(*) FROM actions WHERE status='pendiente'"),
         "last_notification": core.db.value("SELECT COALESCE(MAX(id), 0) FROM notifications"),
@@ -748,6 +748,10 @@ def patch_settings(core: C, s: S, body: dict[str, Any]) -> Row:
 def set_secret(core: C, s: S, name: str, body: SecretIn) -> Row:
     found(name in SECRET_NAMES)
     core.vault.set(name, body.value)
+    if name == "gemini_api_key":
+        core.rests.clear()  # clave nueva, cuota nueva
+    if name == "tavily_api_key":
+        core.research.wake()
     order = core.settings.current.provider_order
     if name == "gemini_api_key" and "gemini" not in order:  # instalaciones anteriores a Gemini
         core.settings.update({"provider_order": ["gemini", *order]})

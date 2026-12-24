@@ -35,6 +35,41 @@ def choose_tier(text: str, mode: str, requested: Tier | None = None) -> Tier:
     return "advanced" if deep or hard else "standard"
 
 
+# Problemas y decisiones: no hacen falta más palabras, hace falta pensarlos.
+PROBLEM = re.compile(
+    r"\b(solucion\w*|resuelv\w*|resolver|arregl\w*|repar\w*|problema\w*|error\w*|falla\w*|no (me )?(funciona|sirve|jala|deja|"
+    r"abre|carga|enciende|prende)|como (le hago|puedo|podria|hago|consigo|logro)|que (hago|harias|me recomiendas|opinas|me "
+    r"conviene)|recomiend\w*|conviene|decid\w*|opcion\w*|alternativa\w*|idea\w*|mejorar|negocio\w*|ganar dinero|inviert\w*|"
+    r"presupuesto|ahorrar)\b"
+)
+ORDER = re.compile(
+    r"^(pon|ponme|reproduce|toca|pausa|quita|sigue|continua|siguiente|anterior|sube|subele|baja|bajale|cambia|salta|abre|"
+    r"alarma|despiertame|temporizador|recuerdame|avisame|que hora|que dia es|que suena|que cancion|cuanto (es|son))\b"
+)
+# Señales de que hay más de una cosa que hacer, o de que toca elegir.
+MORE = re.compile(
+    r"[,;:]| y | luego | despues | entonces |\b(algo|algun\w*|cualquier\w*|gust\w*|video\w*|busca\w*|entra|metete|si)\b"
+)
+
+
+def is_order(text: str) -> bool:
+    """Una orden corta de una sola acción. Ante la duda, no: que lo piense el modelo bueno."""
+    t = re.sub(r"^(oye |hey )?booths[ ,]*|[¿?¡!.]|\bpor favor\b", "", plain(text)).strip()
+    return len(t) <= 80 and bool(ORDER.match(t)) and not MORE.search(t)
+
+
+def choose_effort(text: str, *, voice: bool = False) -> str:
+    """Cuánto razonar. Pensar de más hace esperar, y pensar de menos es lo que da respuestas flojas."""
+    t = plain(text)
+    if any(d in t for d in DEEP):
+        return "xhigh"
+    if is_order(text) or (len(t) <= 25 and "?" not in t and not PROBLEM.search(t)):
+        return "low"
+    if is_complex(text) or PROBLEM.search(t):
+        return "medium" if voice else "high"
+    return "low" if voice else "medium"
+
+
 def asks_to_remember(text: str) -> bool:
     """¿El usuario pide expresamente guardar algo? Lo decide el código, no el modelo."""
     t = plain(text)

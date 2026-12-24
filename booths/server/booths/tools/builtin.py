@@ -607,11 +607,14 @@ def register(reg: Registry) -> None:
         Tool("document_link", "Relaciona dos documentos.", LinkArgs, W, document_link, category="conocimiento"),
         Tool("document_delete", "Borra un documento de la biblioteca.", IdArgs, D, document_delete,
              category="conocimiento"),
-        Tool("research_search", "Busca en fuentes abiertas (Wikipedia, artículos académicos y buscador propio).",
+        Tool("research_search", "Busca en internet: la web, Wikipedia y, con scope academico, artículos. Úsala para "
+             "problemas, compras, noticias o cualquier dato que pueda haber cambiado. La consulta sale a un buscador "
+             "externo: sin datos personales del usuario.",
              ResearchSearchArgs, R, research_search, external=True, category="investigacion"),
         Tool("research_open", "Abre un expediente para una investigación con informe y bibliografía.",
              ResearchOpenArgs, W, research_open, contained=True, category="investigacion"),
-        Tool("web_read", "Lee una página o PDF público. Con research_id la guarda como fuente citable.", WebReadArgs,
+        Tool("web_read", "Lee entera una página o PDF público, por ejemplo la mejor de una búsqueda. Con research_id la "
+             "guarda como fuente citable.", WebReadArgs,
              R, web_read, external=True, category="investigacion"),
         Tool("research_report", "Guarda el informe de un expediente separando hechos, inferencias e hipótesis. El "
              "sistema comprueba las citas literales; si devuelve problemas, corrígelos o cuéntalos.", ReportArgs, W,

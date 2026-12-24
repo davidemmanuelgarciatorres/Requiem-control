@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from booths import clock
 from booths.core.costs import BudgetExceeded
-from booths.core.intent import Tier, choose_tier, is_complex, yes_no
+from booths.core.intent import Tier, choose_effort, choose_tier, is_complex, is_order, yes_no
+from booths.core.limited import LimitedProvider
 from booths.core.personality import SUMMARY_PROMPT, system_prompt
 from booths.core.providers import Block, Message, Provider, ProviderError, Turn, TurnRequest, estimate_tokens
 from booths.db import Row, dumps, new_id
@@ -30,10 +31,19 @@ log = logging.getLogger("booths.orchestrator")
 ACTIVE = ("en_marcha", "esperando")
 MAX_RESULT = 9000
 HISTORY_CHARS = {"economico": 8_000, "equilibrado": 24_000, "maximo": 60_000}
+FREE_HISTORY = 40_000  # sin coste, recordar más de la conversación solo da mejores respuestas
 MAX_OUTPUT = {"economy": 6000, "standard": 10000, "advanced": 16000}
+THINKING = {"low": 4000, "medium": 8000, "high": 20000, "xhigh": 40000}  # en Gemini lo que razona también cuenta
+RUSH = 20.0  # si ya se esperó esto por un modelo que no contestó, el siguiente razona lo mínimo
+LONG_WAIT = 90.0  # y pasado esto solo se prueba uno más: luego se dice que no se pudo
+SHORT_WAIT = 15.0  # si todos los modelos están ocupados pero uno vuelve ya, se le espera
 APPROVAL_TTL, DEVICE_TTL = timedelta(hours=24), timedelta(minutes=10)
 TOOL_TIMEOUT = 90
 SCREEN_STEPS = 18  # manejar una app necesita más pasos que una consulta
+HARD_STEPS = 8  # y resolver un problema, probar más de un camino
+# Tras una orden suelta, lo que contesta el teléfono ya es la respuesta: otra vuelta al modelo solo haría esperar.
+ONE_STEP = {"device_media_play", "device_media_control", "device_alarm", "device_timer", "device_open_app",
+            "device_map"}  # fmt: skip
 # Con el teléfono bloqueado puede estar hablando cualquiera: nada que lea datos del usuario ni los cambie.
 LOCKED_TOOLS = {"calculate", "reminder_add", "research_search", "device_alarm", "device_timer", "device_media_play",
                 "device_media_control", "device_screen", "device_screen_confirm"}  # fmt: skip
@@ -140,7 +150,9 @@ class Orchestrator:
         run_id = new_id()
         state: Row = {
             "user_text": text, "images": images, "capabilities": sorted(capabilities or ()), "tier": level,
-            "effort": "medium" if is_complex(text) or level != "economy" else "low",
+            "effort": choose_effort(text, voice=voice), "hard": is_complex(text) or level != "economy",
+            "quick": not images and is_order(text),
+            "instant": not images and "device_media_control" in (capabilities or ()) and LimitedProvider.instant(text),
             "max_cost": s.run_budget if max_cost is None else min(max_cost, s.run_budget), "actor": actor,
             "voice": voice, "locked": locked, "allowed_urls": [], "pending": [], "messages": None, "seconds": 0.0, "repeats": {},
             "used": [],
@@ -284,6 +296,10 @@ class Orchestrator:
         row = self.db.one("SELECT * FROM runs WHERE id=?", run_id)
         assert row
         st: Row = json.loads(row["state"])
+        if "base" not in st and st["messages"]:  # empezada con una versión anterior y a la espera de una respuesta
+            st |= {"quick": False, "instant": False, "hard": True, "base": 1 + max(
+                i for i, m in enumerate(st["messages"])
+                if m["role"] == "user" and any(b.get("text", "").startswith("<contexto>") for b in m["content"]))}  # fmt: skip
         steps, cost, tainted = int(row["steps"]), float(row["cost"]), bool(row["tainted"])
         limits = self.core.settings.current
         started = time.monotonic() - st["seconds"]
@@ -298,7 +314,8 @@ class Orchestrator:
             })  # fmt: skip
 
         if st["messages"] is None:
-            st["messages"], cost = await self._prepare(run_id, row["conversation_id"], st)
+            prepared, cost = await self._prepare(run_id, row["conversation_id"], st)
+            st["messages"], st["base"] = prepared, len(prepared)
             st["system"] = system_prompt(limits.humor, "" if st["locked"] else limits.profile)
             tainted = bool(st["images"])  # una imagen también puede traer órdenes escritas
             st["tools"] = [
@@ -317,11 +334,19 @@ class Orchestrator:
                         self.core.agenda.notify("permiso", "BOOTHS necesita tu permiso", row["title"], run_id)
                     self._emit(run_id, {"type": "status", "status": "esperando"})
                     return
+                calls, st["pending"] = st["pending"], []
                 st["messages"].append({"role": "user", "content": done})
-                st["pending"] = []
                 save()
+                if st["quick"] or st["instant"]:
+                    if said := self._told(calls, done):
+                        self._finish(run_id, "terminada", None, said)
+                        return
+                    # No salió a la primera: que busque otra vía el modelo bueno, con lo que ya se sabe.
+                    if any(r.get("is_error") for r in done) and len(self.core.candidates(st["tier"])) > 1:
+                        provider, st["quick"], st["instant"], st["effort"] = None, False, False, "medium"
 
             extra = SCREEN_STEPS if any(k.startswith("device_screen") for k in st["used"]) else 0
+            extra = extra or (HARD_STEPS if st["effort"] in ("high", "xhigh") else 0)
             last = steps >= limits.max_steps + extra - 1 or time.monotonic() - started > limits.max_run_seconds
             if last and st["messages"][-1]["role"] == "user" and steps:
                 st["messages"][-1]["content"].append({
@@ -332,11 +357,8 @@ class Orchestrator:
                 model="", system=st["system"], messages=st["messages"], tools=st["tools"],
                 max_tokens=MAX_OUTPUT[st["tier"]], effort=st["effort"], answer_only=last and steps > 0,
             )  # fmt: skip
-            if provider is None:
-                provider, model, turn, spent = await self._first_call(run_id, st, req, st["max_cost"] - cost)
-                save(provider=provider.name, model=model)
-            else:
-                turn, spent = await self._call(provider, model, req, run_id, st["max_cost"] - cost, "conversación")
+            provider, model, turn, spent = await self._ask(run_id, st, req, st["max_cost"] - cost, provider, model)
+            save(provider=provider.name, model=model)
             steps, cost = steps + 1, cost + spent
             st["messages"].append({"role": "assistant", "content": turn.content})
 
@@ -345,6 +367,10 @@ class Orchestrator:
                     self._emit(run_id, {"type": "progress", "text": turn.text})
                 self._text[run_id] = ""
                 self._emit(run_id, {"type": "reset"})
+                # Dos modelos seguidos pueden numerar igual, y sería dar por hecha una acción nueva.
+                for call in turn.calls:
+                    if self.db.one("SELECT 1 FROM actions WHERE run_id=? AND tool_use_id=?", run_id, call["id"]):
+                        call["id"] += f"_{steps}"
                 st["pending"] = turn.calls
                 save()
                 continue
@@ -366,6 +392,8 @@ class Orchestrator:
         rows = self.db.all("SELECT * FROM messages WHERE conversation_id=? AND id>? AND run_id!=? ORDER BY id",
                            conversation_id, conv["summary_upto"], run_id)  # fmt: skip
         budget = HISTORY_CHARS[s.mode]
+        if self.core.configured() == "gemini" and not s.gemini_paid:
+            budget = max(budget, FREE_HISTORY)
         if sum(len(m["text"]) for m in rows) > budget:
             budget //= 2  # al resumir se deja sitio libre, para no pagar un resumen en cada mensaje
         keep: list[Row] = []
@@ -394,7 +422,10 @@ class Orchestrator:
         local = clock.now().astimezone(clock.zone(s.timezone))
         context = [f"Ahora: {local:%Y-%m-%dT%H:%M} ({s.timezone}, día {local:%u} de la semana, 1=lunes)."]
         if st["voice"]:
-            context.append("Te hablan por voz y no miran la pantalla: contesta en una o dos frases, sin listas.")
+            context.append(
+                "Te hablan por voz y no miran la pantalla: contesta en una o dos frases, sin listas, salvo que "
+                "pidan que lo expliques."
+            )
         if st["locked"]:
             context.append("El teléfono está bloqueado: no tienes acceso a datos personales. Si hacen falta, pide "
                            "que lo desbloqueen.")  # fmt: skip
@@ -427,7 +458,7 @@ class Orchestrator:
         async def silent(_: str) -> None:
             return None
 
-        for provider, model in self.core.candidates("economy"):
+        for provider, model in self.core.candidates("economy", quick=True):
             if provider.name == "limitado":
                 break
             try:
@@ -442,27 +473,104 @@ class Orchestrator:
         return f"{previous} {said}".strip()[-2500:], 0.0
 
     # --- llamadas al modelo ---
-    async def _first_call(
-        self, run_id: str, st: Row, req: TurnRequest, left: float
+    async def _ask(
+        self, run_id: str, st: Row, req: TurnRequest, left: float, provider: Provider | None, model: str
     ) -> tuple[Provider, str, Turn, float]:
-        """Prueba los proveedores en orden. Una vez que uno responde, la tarea sigue con él hasta el final."""
-        problems: list[str] = []
-        lost = 0.0
-        for provider, model in self.core.candidates(st["tier"]):
-            try:
-                turn, cost = await self._call(provider, model, req, run_id, left - lost, "conversación")
-            except (ProviderError, BudgetExceeded) as e:
-                problems.append(str(e))
-                log_error(self.db, provider.name, str(e))
-                lost += getattr(e, "cost", 0.0)
-                self._text[run_id] = ""
-                self._emit(run_id, {"type": "reset"})
-                self._emit(run_id, {"type": "notice", "text": str(e)})
-                continue
-            st["notices"] = problems
-            self.db.update("runs", run_id, {"provider": provider.name, "model": model})
-            return provider, model, turn, cost + lost
-        raise ProviderError("; ".join(problems) or "No hay ningún modelo disponible.")
+        """Contesta quien ya llevaba la tarea. Si falla o se le acaba la cuota, el siguiente la sigue donde iba."""
+        problems: dict[str, list[str]] = {}
+        lost, begun, rushed, since = 0.0, len(st["messages"]) > st["base"], False, time.monotonic()
+        spare = self.core.gemini_models(st["tier"], st["quick"]) if self.core.configured() == "gemini" else []
+        for again in (False, True):
+            options = self.core.candidates(st["tier"], st["quick"])
+            limited = options.pop()
+            if st["instant"] and not begun:
+                options = [limited]
+            elif provider and provider.name != "limitado":
+                rested = provider.name != "gemini" or self.core.rests.awake([model])
+                first = [(provider, model)] if rested and not again else []
+                options = first + [o for o in options if (o[0].name, o[1]) != (provider.name, model)]
+            elif provider:
+                options = [limited]
+            down: set[str] = set()
+            for who, which in options:
+                waited = time.monotonic() - since
+                if who.name in down or (waited > LONG_WAIT and rushed):
+                    continue
+                rushed = waited > RUSH
+                if begun and (who.name, which) != (provider and provider.name, model):
+                    self._condense(st)
+                    req.messages = st["messages"]
+                req.effort = "low" if rushed else st["effort"]
+                if who.name == "anthropic":  # se paga: su esfuerzo no sube con el de Gemini
+                    req.effort = "medium" if st["hard"] else "low"
+                try:
+                    turn, cost = await self._call(who, which, req, run_id, left - lost, "conversación")
+                except (ProviderError, BudgetExceeded) as e:
+                    log_error(self.db, f"{who.name}:{which}", str(e))
+                    lost += getattr(e, "cost", 0.0)
+                    if getattr(e, "whole", False):
+                        down.add(who.name)
+                    told = problems.setdefault(who.name, [])
+                    if str(e) not in told:
+                        told.append(str(e))
+                    self._text[run_id] = ""
+                    self._emit(run_id, {"type": "reset"})
+                    continue
+                # Que a un modelo de Gemini lo sustituya otro no merece aviso; que conteste otro proveedor, sí.
+                st["notices"] = [t for name, texts in problems.items() if name != who.name for t in texts]
+                return who, which, turn, cost + lost
+            wait = self.core.rests.back(spare)
+            if again or wait is None or wait > SHORT_WAIT:
+                break
+            await asyncio.sleep(wait)
+        if spare and "gemini" not in problems and (why := self.core.rests.why(spare)):
+            problems["gemini"] = [why]
+        notices = [t for texts in problems.values() for t in texts]
+        if begun:
+            raise ProviderError("; ".join(notices) or "No hay ningún modelo disponible.")
+        for text in notices:
+            self._emit(run_id, {"type": "notice", "text": text})
+        st["notices"] = notices
+        turn, cost = await self._call(*limited, req, run_id, left, "conversación")
+        return *limited, turn, cost + lost
+
+    @staticmethod
+    def _condense(st: Row) -> None:
+        """Cuenta como texto lo que ya se hizo en esta tarea: otro modelo no entiende las llamadas ni las firmas del
+        anterior. Los resultados siguen dentro de <contenido_externo>, como estaban."""
+        base: int = st["base"]
+        steps: list[str] = []
+        rest: list[Block] = []
+        names: dict[str, str] = {}
+        for m in st["messages"][base:]:
+            for b in m["content"]:
+                if b["type"] == "tool_use":
+                    names[b["id"]] = f"{b['name']}({dumps(b['input'])})"
+                elif b["type"] == "tool_result":
+                    failed = " [falló]" if b.get("is_error") else ""
+                    steps.append(f"{len(steps) + 1}. {names.get(b['tool_use_id'], '?')}{failed} → {b['content']}")
+                elif m["role"] == "user" and b["type"] == "text":
+                    rest.append(b)
+        if not steps:
+            return
+        done = {
+            "type": "text",
+            "text": "<pasos_ya_dados>\nEsto ya se hizo en esta misma tarea. No lo repitas: sigue desde aquí.\n"
+            + "\n".join(steps) + "\n</pasos_ya_dados>",
+        }  # fmt: skip
+        asked = st["messages"][base - 1]
+        st["messages"] = [*st["messages"][: base - 1], {**asked, "content": [*asked["content"], done, *rest]}]
+
+    @staticmethod
+    def _told(calls: list[Block], results: list[Block]) -> str | None:
+        """La respuesta del teléfono a una orden suelta, si salió bien y no queda nada que pensar."""
+        if len(calls) != 1 or calls[0]["name"] not in ONE_STEP or results[0].get("is_error"):
+            return None
+        said = LimitedProvider.render(calls[0]["name"], results[0])
+        if calls[0]["name"] == "device_open_app":
+            return said.split(". ")[0].rstrip(".") + "."
+        action = calls[0]["input"].get("action")
+        return "Listo." if action in ("pause", "play", "next", "previous") else said
 
     async def _call(
         self, provider: Provider, model: str, req: TurnRequest, run_id: str, left: float, purpose: str, on_text: Any = None
@@ -470,13 +578,16 @@ class Orchestrator:
         costs = self.core.costs
         if provider.name == "limitado":
             return await provider.turn(req, on_text or self._writer(run_id)), 0.0
-        tokens = estimate_tokens(req)
-        allowed = costs.affordable_output(provider.name, model, tokens, req.max_tokens, left)
+        tokens, gemini = estimate_tokens(req), provider.name == "gemini"
+        wanted = req.max_tokens + (THINKING.get(req.effort, 0) if gemini else 0)
+        allowed = costs.affordable_output(provider.name, model, tokens, wanted, left)
         req = TurnRequest(**{**req.__dict__, "model": model, "max_tokens": allowed})
         with costs.reserve(provider.name, model, tokens, allowed):
             try:
                 turn = await provider.turn(req, on_text or self._writer(run_id))
             except ProviderError as e:
+                if gemini:
+                    self.core.rests.note(model, e)
                 if e.billed:
                     e.cost = costs.record(  # type: ignore[attr-defined]
                         provider=provider.name, model=model, purpose=purpose, run_id=run_id, input_tokens=tokens,

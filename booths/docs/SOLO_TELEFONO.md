@@ -43,9 +43,28 @@ En **Sistemas**:
 
 Lo que se diga en una plática pasa por Google. Pregunta antes a los demás y no lo uses en temas privados.
 
+## Si «Usar apps por ti» se apaga solo
+
+Android le quita ese permiso a cualquier app que se cierre a la fuerza, y Xiaomi las cierra así para ahorrar batería. BOOTHS te avisará cuando pase, pero volver a encenderlo solo puedes hacerlo tú. Para que no se repita:
+
+1. Mantén pulsado el icono de BOOTHS → **Información de la aplicación** → **Ahorro de batería** → **Sin restricciones**.
+2. En esa misma pantalla, enciende **Inicio automático**.
+3. Abre la vista de apps recientes, deja pulsado BOOTHS y toca el **candado**. No uses «Limpiar» ni la cierres deslizando.
+4. No uses «Forzar detención» con BOOTHS.
+
+Si aun así dura poco, mira en Ajustes → Seguridad y privacidad si tienes encendida la **Protección avanzada**. Desde Android 17 apaga este permiso en las apps que no son de accesibilidad. Protege de verdad contra apps maliciosas: decide tú qué te importa más.
+
+## Si Play Protect no deja instalar la app
+
+BOOTHS pide accesibilidad y acceso a notificaciones, y no viene de Play Store: es justo lo que Play Protect bloquea. Si confías en este APK, en Play Store → tu foto → **Play Protect** → engrane, apaga el análisis, instala y **vuelve a encenderlo enseguida**: es lo que te protege de las demás.
+
+## Si oyes la voz del teléfono en vez de la mía
+
+La voz propia es gratis con cuota. BOOTHS prueba cuatro modelos con la misma voz antes de rendirse. En **Sistemas → Comprobar todo**, «Voz propia» dice cuál usa o por qué no puede.
+
 ## Si un permiso sale en gris
 
-Ajustes → Aplicaciones → BOOTHS → tres puntos → **Permitir ajustes restringidos**. En Xiaomi, permite también «Abrir ventanas nuevas en segundo plano», «Mostrar en pantalla de bloqueo» e «Inicio automático».
+Ajustes → Aplicaciones → BOOTHS → tres puntos → **Permitir ajustes restringidos**. En Xiaomi, permite también «Abrir ventanas nuevas en segundo plano» y «Mostrar en pantalla de bloqueo».
 
 Tras reiniciar el teléfono, enciende el servidor y abre BOOTHS una vez.
 

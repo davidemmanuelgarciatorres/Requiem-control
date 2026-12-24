@@ -44,6 +44,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -166,6 +167,7 @@ class WakeService : Service() {
     private var conversation: String? = null
     private var talked = 0L
     private var spoken: CompletableDeferred<Unit>? = null
+    private var excused = false
     private val voice by lazy {
         Voice(this, object : Voice.Listener {
             override fun onState(state: VoiceState) = Unit
@@ -174,6 +176,7 @@ class WakeService : Service() {
             override fun onSilence() = Unit
             override fun onLevel(level: Float) = Unit
             override fun onSpoken() { spoken?.complete(Unit) }
+            override fun onPlainVoice(reason: String) { if (!excused) { excused = true; Notices.show(this@WakeService, Notices.GENERAL, VOICE, "Hablo con la voz del teléfono", reason) } }
             override fun onVoiceError(message: String) { Log.w("booths", message); spoken?.complete(Unit) }
         }) { text -> client()?.speech(text) ?: throw IOException("Sin servidor.") }.also { it.rate = store.rate }
     }
@@ -401,14 +404,21 @@ class WakeService : Service() {
             conversation = run.conversationId
             var live = LiveRun(Run(run.id, status = "en_marcha"))
             val asked = mutableSetOf<String>()
-            c.events(run.id).takeWhile { e ->
-                live = live.apply(e)
-                for (a in live.run.actions) {
-                    if (a.isFor(store.session?.id) && DeviceTools.claim(a.id)) DeviceTools.carryOut(this, c, a)
-                    if (a.needsApproval && asked.add(a.id)) confirm(model, c, a)
-                }
-                live.run.active && e !is RunEvent.Done
-            }.collect { }
+            coroutineScope {
+                val free = AtomicBoolean(true)
+                val filler = launch { delay(FILLER); if (free.compareAndSet(true, false)) say("Dame un momento.") }
+                // Antes de hacer o preguntar algo: ya no hace falta decirlo, y si se está diciendo, que termine.
+                suspend fun settle() { if (free.compareAndSet(true, false)) filler.cancel(); filler.join() }
+                c.events(run.id).takeWhile { e ->
+                    live = live.apply(e)
+                    for (a in live.run.actions) {
+                        if (a.isFor(store.session?.id) && DeviceTools.claim(a.id)) { settle(); DeviceTools.carryOut(this@WakeService, c, a) }
+                        if (a.needsApproval && asked.add(a.id)) { settle(); confirm(model, c, a) }
+                    }
+                    live.run.active && e !is RunEvent.Done
+                }.collect { }
+                settle()
+            }
             talked = SystemClock.elapsedRealtime()
             live.run.message?.text ?: if (live.run.status == "cancelada") "Cancelado." else "No pude terminar."
         } catch (e: ApiException) { e.message ?: "Algo falló." }
@@ -447,6 +457,9 @@ class WakeService : Service() {
         private const val HELLO = "Qué tal. Soy Booths, una inteligencia artificial. Voy a escuchar la plática y me meto si puedo aportar. Si alguien prefiere que no, díganlo y me voy."
         private const val ID = 7001
         private const val RESUME = 7002
+        private const val VOICE = 7004
+        /** Si tarda, se dice algo: en silencio no se sabe si oyó. */
+        private const val FILLER = 5_000L
         /** La propia app está usando el micrófono o hablando: el servicio se aparta. */
         @Volatile var hold = false
         /** Se cambia en las pruebas del emulador, que no tiene a nadie que le hable. */

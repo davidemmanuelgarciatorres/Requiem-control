@@ -8,6 +8,10 @@ import pytest
 from fake_live import TONE, FakeLive, speech
 from starlette.websockets import WebSocketDisconnect
 
+from booths.core.models import VOICES
+from booths.core.providers import ProviderError
+from booths.core.voice import READER
+
 VOICE = b"\x00\x20\x00\xe0" * 800  # 100 ms fuertes a 16 kHz
 SILENCE = bytes(3200)
 
@@ -108,13 +112,45 @@ def test_own_voice(client, core, model, gemini):
     assert core.db.one("SELECT * FROM usage WHERE purpose='voz propia'")["output_tokens"] == 50
 
 
-def test_without_quota_the_phone_speaks_and_is_not_kept_waiting(client, model, gemini):
-    model.queue = [(429, "quota PerDay")]
-    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
-    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
-    assert len(model.requests) == 1  # la segunda ni lo intenta
+def test_another_model_speaks_with_the_same_voice(client, core, model, gemini):
+    model.queue = [(429, "quota PerDay"), {"raw": sse(audio_event(b"\1\0" * 50), DONE)}]
+    assert client.post("/api/speech", json={"text": "Hecho."}).content == b"\1\0" * 50
+    assert [r["model"] for r in model.requests] == list(VOICES[:2])
+    assert {r["generation_config"]["speech_config"][0]["voice"] for r in model.requests} == {"Algenib"}
+    assert client.post("/api/speech", json={"text": "Hecho."}).content == b"\1\0" * 50
+    assert len(model.requests) == 2  # lo corto y repetido no vuelve a gastar cuota
     voice = next(d for d in client.post("/api/diagnostics").json() if d["id"] == "voice")
-    assert voice["level"] == "error" and "cuota" in voice["detail"]
+    assert voice["level"] == "operativa" and "Descansan 1 de sus 4" in voice["detail"]
+
+
+def test_old_voice_model_does_not_read_the_style_aloud(client, core, model, gemini):
+    for m in VOICES[:2]:
+        core.rests.note(m, ProviderError("x", rest=60))
+    model.queue = [{"raw": sse(audio_event(b"\1\0" * 50), DONE)}]
+    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 200
+    assert model.requests[0]["input"][0]["content"] == [{"type": "text", "text": "Hola"}]
+
+
+def test_live_voice_is_the_last_resort_and_only_if_it_reads(client, core, model, gemini, live):
+    model.queue = [(429, "quota PerDay")] * len(VOICES)
+    live.reads = True
+    assert client.post("/api/speech", json={"text": "¿Cuánto es dos más dos?"}).content == TONE
+    setup = live.setups[0]
+    assert "no un asistente" in setup["systemInstruction"]["parts"][0]["text"] and "tools" not in setup
+    assert setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Algenib"
+    assert core.voice.using == READER
+    live.reads = False  # contesta en vez de leer: no llega a oírse
+    r = client.post("/api/speech", json={"text": "¿Quién ganó el mundial de futbol de mil novecientos setenta?"})
+    assert r.status_code == 503 and "contestó en vez de leer" in r.json()["detail"]
+
+
+def test_without_quota_the_phone_speaks_and_is_not_kept_waiting(client, model, gemini):
+    model.queue = [(429, "quota PerDay")] * len(VOICES)
+    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
+    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
+    assert len(model.requests) == len(VOICES)  # la segunda ni lo intenta
+    voice = next(d for d in client.post("/api/diagnostics").json() if d["id"] == "voice")
+    assert voice["level"] == "error" and "Descansan 4 de sus 4" in voice["detail"]
 
 
 def test_phone_voice_by_choice_and_without_key(client, model):

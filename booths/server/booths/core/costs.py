@@ -48,10 +48,18 @@ CLAUDE_PRICES: dict[str, Price] = {
 # Nivel de pago de Gemini. La respuesta no separa lo leído de caché, así que se cuenta todo como entrada normal.
 GEMINI_PRICES: dict[str, Price] = {
     "gemini-2.5-flash-lite": Price(0.10, 0.40, 0.10),
+    "gemini-3.1-flash-lite": Price(0.50, 1.50, 0.50),
     "gemini-3.5-flash-lite": Price(0.30, 2.50, 0.30),
+    # Precio desde el 1 de enero de 2027; hasta entonces 3.8 y 3.6 Flash cuestan la mitad.
+    "gemini-3.6-flash": Price(1.50, 7.50, 1.50),
+    "gemini-3.8-flash": Price(1.50, 7.50, 1.50),
+    "gemini-4-hydrogen": Price(1.50, 7.50, 1.50),
+    "gemini-helium": Price(1.50, 7.50, 1.50),
     # Voz. El texto cuesta menos que el audio, pero se cuenta todo como audio para no quedarse corto.
     "gemini-4-live": Price(3, 12, 3),
-    "gemini-3.8-flash-lite-tts": Price(1, 12, 1),  # precio desde el 1 de enero de 2027; antes, la mitad
+    "gemini-3.8-flash-lite-tts": Price(1, 12, 1),  # estos dos, también desde 2027
+    "gemini-3.8-flash-tts": Price(1, 18, 1),
+    "gemini-3.1-flash-tts-preview": Price(1, 20, 1),
 }
 FREE = Price(0, 0, 0)
 # Modelo sin precio conocido: se asume caro para que el presupuesto nunca se quede corto.

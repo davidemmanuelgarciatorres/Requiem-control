@@ -89,20 +89,37 @@ import kotlinx.coroutines.launch
     Title("3. Usar apps por ti")
     val hands = remember(turn) { Hands.enabled(c) }
     if (!Hands.included(c)) Soft("No viene en la versión ligera. Es la que lleva los permisos que Play Protect no deja instalar.")
-    else UseApps(a, hands, turn) { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), details) }
+    else UseApps(a, hands, turn, { go(*it) }) { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), details) }
 
     if (Media.included(c) && !media || Hands.included(c) && !hands) {
         Soft("¿Sale en gris o dice «configuración restringida»? Abre la ficha de BOOTHS, toca los tres puntos de arriba, «Permitir ajustes restringidos», y vuelve aquí.")
         OutlinedButton({ go(details) }) { Text("Abrir la ficha de BOOTHS") }
     }
     if (Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")) {
-        Soft("En Xiaomi, además: permite «Abrir ventanas nuevas en segundo plano» y «Mostrar en pantalla de bloqueo», y activa «Inicio automático».")
+        Soft("En Xiaomi, además: permite «Abrir ventanas nuevas en segundo plano» y «Mostrar en pantalla de bloqueo».")
         OutlinedButton({ go(Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", c.packageName), details) }) { Text("Permisos de Xiaomi") }
     }
 }
 
-@Composable private fun UseApps(a: Assistant, hands: Boolean, turn: Int, settings: () -> Unit) {
+/** Por qué se apaga solo y qué lo evita. Los pasos los da el usuario: BOOTHS no puede cambiar esos ajustes. */
+@Composable private fun StayOn(lost: Boolean, go: (Array<Intent>) -> Unit) {
     val c = LocalContext.current
+    val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}"))
+    if (lost) Text("Estaba activado y se apagó. Cuando el ahorro de batería o «Limpiar» cierran BOOTHS a la fuerza, Android le quita este permiso.", color = C.amber)
+    if (Hands.shielded(c)) Text("Tienes encendida la Protección avanzada de Android. Desde Android 17 apaga este permiso en todas las apps que no son de accesibilidad, y mientras siga encendida no durará. Protege más que esta función: decide tú cuál prefieres.", color = C.amber)
+    val xiaomi = Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")
+    Soft("Para que no se apague solo:\n" + (if (xiaomi) "1. En la ficha de BOOTHS: «Ahorro de batería», «Sin restricciones».\n2. Enciende su «Inicio automático».\n3. En recientes, deja pulsado BOOTHS y ponle el candado. No lo cierres con «Limpiar» ni deslizándolo.\n"
+        else "1. En la ficha de BOOTHS: «Batería», «Sin restricciones».\n2. No lo cierres desde recientes.\n") + "${if (xiaomi) 4 else 3}. No uses «Forzar detención»: siempre lo apaga.")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ go(arrayOf(details)) }) { Text("Batería") }
+        if (xiaomi) OutlinedButton({ go(arrayOf(Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT), details)) }) { Text("Inicio automático") }
+    }
+}
+
+@Composable private fun UseApps(a: Assistant, hands: Boolean, turn: Int, go: (Array<Intent>) -> Unit, settings: () -> Unit) {
+    val c = LocalContext.current
+    val lost = remember(turn) { Hands.lost(c) }
+    StayOn(lost, go)
     if (hands) Good("Activado.") else {
         Soft("Permiso de accesibilidad: deja a BOOTHS leer la pantalla, tocar y escribir. Solo lo hace en las apps que marques y cuando se lo pides. Lo que lea ahí se manda a Gemini, que en su plan gratis puede usarlo para mejorar sus productos: no marques apps con cosas privadas.")
         OutlinedButton({ settings() }) { Text("Activar uso de apps") }

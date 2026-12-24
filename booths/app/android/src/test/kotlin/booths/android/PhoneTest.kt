@@ -128,6 +128,21 @@ class PhoneTest {
         assertEquals("BOOTHS no está escuchando", shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.last().extras.getString("android.title"))
     }
 
+    @Test fun `avisa una vez si Android apaga el permiso y nunca lo enciende solo`() {
+        val manager = shadowOf(app.getSystemService(NotificationManager::class.java))
+        fun told() = manager.allNotifications.count { it.extras.getString("android.title") == "Se apagó «Usar apps por ti»" }
+        fun why() = assertFailsWith<DeviceError> { Hands.require(app) }.message!!
+        val key = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        fun set(v: String) = android.provider.Settings.Secure.putString(app.contentResolver, key, v)
+        set(""); Hands.checkLost(app); assertEquals(0, told()); assertTrue("falta activar" in why()) // nunca lo activó: no hay nada que avisar
+        set("${app.packageName}/booths.android.Hands"); Hands.checkLost(app); assertTrue(store.handsOn); assertTrue("no lo ha arrancado" in why())
+        set("otra.app/.Lector"); Hands.checkLost(app)
+        assertEquals(1, told()); assertTrue(Hands.lost(app)); assertTrue("Android apagó el permiso" in why())
+        manager.setNotificationsEnabled(true); app.getSystemService(NotificationManager::class.java).cancelAll(); Hands.checkLost(app); assertEquals(0, told())
+        assertEquals("otra.app/.Lector", android.provider.Settings.Secure.getString(app.contentResolver, key))
+        set("${app.packageName}/booths.android.Hands"); Hands.checkLost(app); set(""); Hands.checkLost(app); assertEquals(1, told()) // otro apagón, otro aviso
+    }
+
     @Test fun `el permiso en notificacion no deja borrar y exige desbloquear`() {
         val manager = shadowOf(app.getSystemService(NotificationManager::class.java))
         fun action(risk: String) = Action("x$risk", "r", "device_screen_confirm", "pendiente", risk = risk, input = boothsJson.parseToJsonElement("""{"label":"Enviar","purpose":"Mandar «hola» a Ana"}""").jsonObject)

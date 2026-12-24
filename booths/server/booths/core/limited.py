@@ -83,13 +83,19 @@ class LimitedProvider:
     def __init__(self, settings: SettingsStore) -> None:
         self.settings = settings
 
+    @staticmethod
+    def instant(text: str) -> bool:
+        """«Pausa», «siguiente», «sube el volumen»: no hay nada que pensar, así que no se espera a ningún modelo."""
+        t = plain(text).strip("¿?¡!. ")
+        return any(re.fullmatch(pattern, t) for pattern in MEDIA)
+
     async def turn(self, req: TurnRequest, on_text: OnText) -> Turn:
         last = req.messages[-1]["content"]
         blocks = last if isinstance(last, list) else [{"type": "text", "text": last}]
         results = [b for b in blocks if b["type"] == "tool_result"]
         if results:
             call = next(b for b in req.messages[-2]["content"] if b["type"] == "tool_use")
-            return await self._say(self._render(call["name"], results[0]), on_text)
+            return await self._say(self.render(call["name"], results[0]), on_text)
         images = [b for b in blocks if b["type"] == "image_file"]
         if images:
             try:
@@ -177,7 +183,7 @@ class LimitedProvider:
         return HELP
 
     @staticmethod
-    def _render(tool: str, result: dict[str, Any]) -> str:
+    def render(tool: str, result: dict[str, Any]) -> str:
         raw = result["content"]
         if result.get("is_error"):
             return f"No ha salido. {raw}"

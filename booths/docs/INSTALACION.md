@@ -57,9 +57,11 @@ Al abrirla escribe la dirección y el código (`booths pair` crea otro). Despué
 
 Antes de usarlo:
 - En el nivel gratuito, Google puede usar lo que envías para mejorar sus productos, puede leerlo una persona, y sus [condiciones](https://aistudio.google.com/docs/terms) piden no enviar información personal, confidencial ni delicada. Exigen también ser mayor de edad. BOOTHS envía tus mensajes, fotos y los recuerdos y fragmentos de documentos que hagan falta.
-- Tiene cuota por minuto y por día. BOOTHS espera si es la del minuto; si se agota la del día, lo dice y pasa a la reserva o al modo limitado.
+- Tiene cuota por minuto y por día. Si un modelo la agota o está saturado, BOOTHS sigue con otro sin hacerte esperar; si se agotan todos, lo dice y pasa a la reserva o al modo limitado.
 - En el Espacio Económico Europeo, Suiza y Reino Unido, Google exige el servicio de pago para ofrecer la app a usuarios.
-- Viene con `gemini-3.5-flash-lite`. El 2.5 Flash-Lite se puede elegir, pero Google solo lo abre a quien ya usaba modelos 2.5.
+- Viene en automático: el modelo más capaz que tu cuota permita, y uno ligero para órdenes sueltas. Puedes fijar uno en **Ajustes → Modelo de Gemini**. El 2.5 Flash-Lite Google solo lo abre a quien ya usaba modelos 2.5.
+
+**Buscar en internet** funciona sin configurar nada, con Tavily y Wikipedia. Tavily recibe lo que se busca. Si te dice que llegó al límite, una clave gratuita de [tavily.com](https://app.tavily.com) da 1000 búsquedas al mes, sin tarjeta: pégala en **Ajustes → Búsqueda en internet** (web) o en **Sistemas** (app).
 
 **Claude, de pago.** Crea una clave en platform.claude.com y pégala en Ajustes. Se paga por uso; la suscripción a Claude.ai **no** incluye la API. Se guarda cifrada en tu servidor y nunca vuelve a la app. Antes de nada, mira los topes en [COSTES.md](COSTES.md).
 

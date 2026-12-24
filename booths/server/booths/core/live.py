@@ -21,6 +21,8 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 from booths import clock
 from booths.core.personality import talk_prompt
 from booths.core.providers import ProviderError, simple_schema
+from booths.core.voice import LIVE_URL
+from booths.core.voice import READER as MODEL
 from booths.security import audit, log_error
 from booths.tools.registry import Risk, ToolContext, ToolError, decide
 
@@ -28,8 +30,6 @@ if TYPE_CHECKING:
     from booths.core.app import Core
 
 log = logging.getLogger("booths")
-MODEL = "gemini-4-live"  # sin tope diario publicado en el plan gratis; gemini-live-1 solo deja 20 al día
-URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 LONGEST = 3 * 3600  # nadie quiere descubrir mañana que el micrófono seguía abierto
 QUIET = 15 * 60  # sin que nadie hable
 LEAVE = "salir_de_la_platica"
@@ -146,7 +146,7 @@ class Talk:
         }}  # fmt: skip
 
     async def _with_google(self, secret: str) -> None:
-        url = f"{self.core.config.gemini_live_url or URL}?key={quote(secret)}"
+        url = f"{self.core.config.gemini_live_url or LIVE_URL}?key={quote(secret)}"
         fails = 0
         while True:
             began, self.leaving, self.speaking = time.monotonic(), False, False

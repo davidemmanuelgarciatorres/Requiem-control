@@ -1,6 +1,6 @@
 # BOOTHS
 
-Asistente personal con carácter propio: conversa, recuerda lo que le pides, organiza proyectos, investiga con fuentes comprobadas y actúa en tu teléfono pidiendo permiso cuando toca. Su cerebro es Gemini Flash-Lite en el nivel gratuito; también admite un modelo local, Claude (de pago) o un modo limitado sin IA.
+Asistente personal con carácter propio: conversa, recuerda lo que le pides, organiza proyectos, investiga con fuentes comprobadas y actúa en tu teléfono pidiendo permiso cuando toca. Su cerebro es Gemini en el nivel gratuito; también admite un modelo local, Claude (de pago) o un modo limitado sin IA.
 
 ```
 teléfono Android ─┐

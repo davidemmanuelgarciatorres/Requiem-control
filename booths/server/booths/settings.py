@@ -36,8 +36,10 @@ class UserSettings(BaseModel):
     model_advanced: str = "claude-opus-5-6"
 
     # Gemini: el cerebro por defecto. Con facturación activada en Google deja de ser gratis y se cuenta su precio.
+    # «auto»: el más capaz para pensar y uno ligero para órdenes sueltas; si a uno se le acaba la cuota, sigue otro.
     # 2.5 Flash-Lite solo está abierto a quien ya usaba modelos 2.5.
-    gemini_model: Literal["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"] = "gemini-3.5-flash-lite"
+    gemini_brain: Literal["auto", "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash",
+                          "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"] = "auto"  # fmt: skip
     gemini_paid: bool = False
 
     # Proveedor alternativo con protocolo de OpenAI: Ollama local o un nivel gratuito.
@@ -79,7 +81,11 @@ class SettingsStore:
     def __init__(self, db: DB) -> None:
         self.db = db
         raw = db.value("SELECT value FROM settings WHERE key='user'")
-        known = {k: v for k, v in json.loads(raw).items() if k in UserSettings.model_fields} if raw else {}
+        saved = json.loads(raw) if raw else {}
+        known = {k: v for k, v in saved.items() if k in UserSettings.model_fields}
+        # Hasta la 0.3 solo había Flash-Lite. El 3.5 venía puesto; el 2.5 había que elegirlo, y esa elección se respeta.
+        if saved.get("gemini_model") == "gemini-2.5-flash-lite":
+            known.setdefault("gemini_brain", "gemini-2.5-flash-lite")
         self.current = UserSettings(**known)
 
     def update(self, changes: dict[str, object]) -> UserSettings:

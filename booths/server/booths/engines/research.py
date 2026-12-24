@@ -1,4 +1,5 @@
-"""Investigación con fuentes abiertas y gratuitas: Wikipedia, Crossref, arXiv y, si el usuario lo aloja, SearXNG.
+"""Investigación con fuentes gratuitas: la web (Tavily, con o sin clave), Wikipedia, Crossref, arXiv y, si el usuario lo
+aloja, SearXNG.
 
 El código —no el modelo— comprueba que cada fuente citada se leyó y que la cita textual aparece en ella.
 """
@@ -6,6 +7,7 @@ El código —no el modelo— comprueba que cada fuente citada se leyó y que la
 import asyncio
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -18,7 +20,7 @@ from booths.core.costs import Costs
 from booths.core.intent import plain
 from booths.db import DB, Row, dumps, new_id
 from booths.engines.knowledge import ExtractError, extract, html_text, tidy
-from booths.net import FetchError, Page, fetch
+from booths.net import FetchError, Page, Unreadable, fetch
 from booths.settings import SettingsStore
 
 ClaimType = Literal["hecho", "inferencia", "hipotesis"]
@@ -51,14 +53,60 @@ def _norm(text: str) -> str:
 
 
 class Research:
-    def __init__(self, db: DB, costs: Costs, settings: SettingsStore, tmp: Path, fetcher: Fetcher = fetch) -> None:
+    def __init__(
+        self, db: DB, costs: Costs, settings: SettingsStore, tmp: Path, fetcher: Fetcher = fetch, *,
+        web_url: str, web_key: Callable[[], str | None],
+    ) -> None:  # fmt: skip
         self.db = db
         self.costs = costs
         self.settings = settings
         self.tmp = tmp
         self.fetcher = fetcher
+        self.web_url, self.web_key = web_url, web_key
+        self._web_rest = 0.0
+        self._found: set[str] = set()
 
     # --- búsqueda ---
+    async def _tavily(self, path: str, body: Row) -> Row:
+        """Tavily permite buscar y leer páginas sin registrarse, con un límite que no publica. Con clave gratuita, más."""
+        import httpx2
+
+        if time.monotonic() < self._web_rest:
+            raise FetchError("descansando: se llegó al límite gratuito")
+        key = self.web_key()
+        who = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
+        try:
+            async with httpx2.AsyncClient(timeout=httpx2.Timeout(12.0, connect=6.0)) as c:
+                r = await c.post(f"{self.web_url}/{path}", json=body, headers={**who, "X-Client-Source": "booths"})
+            data = r.json() if r.status_code < 500 else {}
+        except (httpx2.HTTPError, ValueError) as e:
+            raise FetchError("el buscador web no contesta") from e
+        if r.status_code == 200 and isinstance(data, dict):
+            return data
+        if r.status_code == 401 and key:
+            raise FetchError("la clave de Tavily no es válida")
+        if r.status_code in (401, 403, 429, 432, 433):
+            error = data.get("error") if isinstance(data, dict) else None
+            after = error.get("retry_after_seconds") if isinstance(error, dict) else None
+            self._web_rest = time.monotonic() + min(max(float(after or 600), 30), 6 * 3600)
+            hint = "" if key else ". Con una clave gratuita de Tavily en Ajustes hay más"
+            raise FetchError(f"se llegó al límite gratuito de búsquedas{hint}")
+        raise FetchError(f"el buscador web respondió {r.status_code}")
+
+    def wake(self) -> None:
+        """Hay clave nueva: vale la pena volver a probar ya."""
+        self._web_rest = 0.0
+
+    async def _web(self, query: str) -> list[Row]:
+        data = await self._tavily("search", {"query": query[:380], "search_depth": "basic", "max_results": 6})
+        rows = [
+            {"title": str(x.get("title") or x["url"]), "url": x["url"], "publisher": urlsplit(x["url"]).hostname or "",
+             "snippet": " ".join(str(x.get("content") or "").split())[:900]}
+            for x in data.get("results") or [] if str(x.get("url", "")).startswith(("http://", "https://"))
+        ]  # fmt: skip
+        self._found |= {str(r["url"]) for r in rows}
+        return rows
+
     async def _json(self, url: str) -> Any:
         page = await self.fetcher(url)
         try:
@@ -68,8 +116,8 @@ class Research:
 
     async def _wikipedia(self, query: str, lang: str) -> list[Row]:
         params = urlencode({
-            "action": "query", "format": "json", "generator": "search", "gsrsearch": query, "gsrlimit": 5,
-            "prop": "extracts", "exintro": 1, "explaintext": 1, "exlimit": 5, "exchars": 500,
+            "action": "query", "format": "json", "generator": "search", "gsrsearch": query, "gsrlimit": 3,
+            "prop": "extracts", "exintro": 1, "explaintext": 1, "exlimit": 3, "exchars": 500,
         })  # fmt: skip
         data = await self._json(f"https://{lang}.wikipedia.org/w/api.php?{params}")
         pages = sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
@@ -138,23 +186,31 @@ class Research:
         jobs: dict[str, Awaitable[list[Row]]] = {}
         if self.settings.current.searxng_url:
             jobs["SearXNG"] = self._searxng(query)
+        if scope == "general":
+            jobs["Web"] = self._web(query)
         if scope in ("general", "enciclopedia"):
             jobs["Wikipedia (es)"] = self._wikipedia(query, "es")
             jobs["Wikipedia (en)"] = self._wikipedia(query, "en")
-        if scope in ("general", "academico"):
-            jobs["Crossref"] = self._crossref(query)
         if scope == "academico":
+            jobs["Crossref"] = self._crossref(query)
             jobs["arXiv"] = self._arxiv(query)
-        done = await asyncio.gather(*jobs.values(), return_exceptions=True)
-        results, failures, seen = [], [], set()
-        for name, r in zip(jobs, done, strict=True):
-            if isinstance(r, BaseException):
-                failures.append({"source": name, "error": str(r) or type(r).__name__})
-                continue
-            for item in r:
-                if item["url"] not in seen:
-                    seen.add(item["url"])
-                    results.append({**item, "credibility": credibility(item["url"])})
+        results: list[Row] = []
+        failures: list[Row] = []
+        seen: set[str] = set()
+
+        async def gather(jobs: dict[str, Awaitable[list[Row]]]) -> None:
+            for name, r in zip(jobs, await asyncio.gather(*jobs.values(), return_exceptions=True), strict=True):
+                if isinstance(r, BaseException):
+                    failures.append({"source": name, "error": str(r) or type(r).__name__})
+                    continue
+                for item in r:
+                    if item["url"] not in seen:
+                        seen.add(item["url"])
+                        results.append({**item, "credibility": credibility(item["url"])})
+
+        await gather(jobs)
+        if scope == "general" and any(f["source"] == "Web" for f in failures):
+            await gather({"Crossref": self._crossref(query)})  # sin la web, al menos lo académico
         if not results and failures:
             raise FetchError(
                 "Ningún buscador respondió: " + "; ".join(f"{f['source']}: {f['error']}" for f in failures)
@@ -177,23 +233,45 @@ class Research:
             data = await self._json(f"https://{wiki[1]}.wikipedia.org/w/api.php?{params}")
             p: Row = next(iter((data.get("query") or {}).get("pages", {}).values()), {})
             title, text, final = p.get("title", ""), tidy(p.get("extract", "")), url
+            if len(text) < 40:
+                raise FetchError("Wikipedia no tiene texto en esa página.")
         else:
-            page = await self.fetcher(url)
-            final = page.url
-            if page.mime == "application/pdf":
-                try:
-                    text = await asyncio.to_thread(extract, "pagina.pdf", page.data, self.tmp)
-                except ExtractError as e:
-                    raise FetchError(str(e)) from e
-                title = urlsplit(final).path.rsplit("/", 1)[-1]
-            else:
-                raw = page.data.decode(page.charset, errors="replace")
-                title, text = html_text(raw) if "html" in page.mime else ("", tidy(raw))
-        if len(text) < 40:
-            raise FetchError("La página no tiene texto legible (quizá necesita JavaScript o iniciar sesión).")
+            try:
+                final, title, text = await self._page(url)
+            except Unreadable as e:
+                final, title, text = url, "", await self._through_web(url, e)
         out = {"url": final, "title": title or urlsplit(final).hostname, "text": text[:400_000]}
         self.costs.store(key, out, hours=24)
         return out
+
+    async def _page(self, url: str) -> tuple[str, str, str]:
+        page = await self.fetcher(url)
+        if page.mime == "application/pdf":
+            try:
+                text = await asyncio.to_thread(extract, "pagina.pdf", page.data, self.tmp)
+            except ExtractError as e:
+                raise FetchError(str(e)) from e
+            title = urlsplit(page.url).path.rsplit("/", 1)[-1]
+        else:
+            raw = page.data.decode(page.charset, errors="replace")
+            title, text = html_text(raw) if "html" in page.mime else ("", tidy(raw))
+        if len(text) < 40:
+            raise Unreadable("La página no tiene texto legible (quizá necesita JavaScript o iniciar sesión).")
+        return page.url, title, text
+
+    async def _through_web(self, url: str, problem: FetchError) -> str:
+        """Lo que no se deja leer desde aquí se le pide al buscador, solo si fue él quien dio esa dirección: un enlace
+        privado del usuario no se le enseña a nadie."""
+        if url not in self._found:
+            raise problem
+        try:
+            results = (await self._tavily("extract", {"urls": [url]})).get("results") or []
+        except FetchError:
+            raise problem from None
+        text = tidy(str(results[0].get("raw_content") or "")) if results else ""
+        if len(text) < 40:
+            raise problem
+        return text
 
     # --- expedientes ---
     def open(self, title: str, question: str) -> Row:

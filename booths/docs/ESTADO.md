@@ -6,8 +6,10 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 
 | Qué | Cómo se comprobó |
 |---|---|
-| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 102 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
+| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 118 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
 | Memoria, proyectos y tareas con dependencias, agenda, recordatorios, trabajos programados, biblioteca (PDF, DOCX, CSV, HTML, OCR), copias y restauración | Las mismas pruebas |
+| Cambio de modelo cuando uno se agota, se satura o tarda, a mitad de tarea y sin repetir lo hecho; más razonamiento cuanto más difícil es lo que pides | Las mismas pruebas, con un Gemini de mentira que se agota a propósito. **No se ha medido la mejora con Gemini de verdad** |
+| Aviso cuando Android apaga «Usar apps por ti» | Robolectric. Falta verlo en un Xiaomi |
 | Defensa ante instrucciones ocultas en webs y documentos, y bloqueo de la red privada | Las mismas pruebas, con intentos de ataque |
 | Web en móvil y escritorio | Prueba en Chromium real contra el servidor real |
 | App Android: emparejar, conversar en directo, alarma, recordatorio, memoria, proyectos, misiones, sistemas, autorizar y rechazar un borrado, desemparejar | Prueba de la app completa contra el servidor real en Robolectric (código de Android en un PC, **no un teléfono**) |
@@ -27,12 +29,11 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 |---|---|
 | Gemini como cerebro | Tu clave gratuita. Aquí solo se prueba contra un servidor simulado; el usuario lo usó en su teléfono y dijo que iba bien |
 | Pasar tu voz a texto con Gemini, y que Gemini maneje apps paso a paso | Tu clave gratuita. **Solo probado contra un servidor simulado** |
-| Voz propia y pláticas en vivo | Tu clave gratuita. **No se ha probado con Gemini de verdad:** falta comprobar cómo suena la voz, cuánto tarda en contestar, si acierta cuándo callar y cuánto dura la cuota |
+| Voz propia, sus tres reservas y pláticas en vivo | Tu clave gratuita. **No se ha probado con Gemini de verdad:** falta comprobar cómo suena cada voz, cuánto tarda en contestar, si acierta cuándo callar y cuánto dura la cuota |
 | Música en Trebel, Spotify, YouTube Music y demás | Activar el permiso en Sistemas. **No probado con ninguna app real:** cada una decide si deja que otra le pida canciones |
 | Claude, opcional | Una clave de pago. Tampoco se ha hecho una llamada real |
 | Modelo local o gratuito | Ollama u otro servicio. Tampoco se ha probado con uno real |
 | Búsqueda por significado | Un modelo de embeddings |
-| Búsqueda en la web abierta | Un SearXNG propio |
 
 Sin nada de esto, BOOTHS trabaja en modo limitado: órdenes frecuentes en español, no conversación abierta. La personalidad solo se nota de verdad con un modelo.
 
@@ -64,6 +65,7 @@ Sin nada de esto, BOOTHS trabaja en modo limitado: órdenes frecuentes en españ
 - Poner música sin abrir la app depende de esa app. Si no lo admite, BOOTHS lo dice y ofrece abrirla.
 - Con contraseña, huella o patrón, manejar una app en pantalla exige que la desbloquees tú. BOOTHS no puede saltárselo.
 - YouTube solo suena con la pantalla apagada si pagas Premium.
+- Android apaga la accesibilidad de cualquier app que se cierre a la fuerza, y algunos fabricantes, Xiaomi entre ellos, cierran apps así para ahorrar batería. Desde Android 17, la Protección avanzada se la quita a las apps que no son de accesibilidad. BOOTHS avisa y dice cómo evitarlo; encenderla de nuevo solo puede hacerlo el usuario.
 - Algunas apps no dejan leer su contenido, y las que cambian de diseño pueden despistar a BOOTHS.
 - La alarma la crea la app de reloj del teléfono: BOOTHS sabe que la pidió, no que quedó puesta. En el calendario tienes que pulsar Guardar.
 - Sin el permiso de alarmas exactas, los recordatorios pueden retrasarse. Algunos fabricantes también cierran apps para ahorrar batería.
@@ -81,7 +83,8 @@ Gemini gratuito: 0 $. Si añades Claude u otro servicio de pago, hay topes de 0,
 - El precio de los modelos está escrito en el código: si cambia, el gasto mostrado será inexacto hasta actualizarlo.
 - La base de datos no está cifrada en disco; las credenciales sí.
 - El modo limitado entiende frases habituales; con otras redacciones dirá que no lo sabe.
-- Wikipedia puede limitar las peticiones. BOOTHS lo dice y sigue con las demás fuentes.
+- Wikipedia y Tavily pueden limitar las peticiones. BOOTHS lo dice y sigue con las demás fuentes.
+- Los modelos más capaces de Gemini tienen cuota gratuita, pero Google no publica cuánta. Cuando se acaba, BOOTHS sigue con otro más sencillo y se nota en las respuestas difíciles.
 - El APK ocupa unos 77 MB por el OCR y el oído, que funcionan sin conexión. El modelo de voz son 39 MB más, que se bajan al activarlo.
 
 ## Etapas
@@ -96,4 +99,4 @@ Gemini gratuito: 0 $. Si añades Claude u otro servicio de pago, hay topes de 0,
 | 5. Multiplataforma | Parcial, con la web |
 | 6. Optimización y distribución | Parcial: pruebas y APK automáticos |
 
-**Siguiente paso recomendado:** probar en tu teléfono la voz nueva y una plática corta, además del oído, la música con tu app y el manejo de YouTube, y contar qué falla.
+**Siguiente paso recomendado:** usar unos días en tu teléfono las respuestas, la voz y el permiso de apps, y contar qué falla. Si vuelve la voz del teléfono, **Sistemas → Comprobar todo** dice por qué.

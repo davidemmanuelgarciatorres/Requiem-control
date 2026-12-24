@@ -45,6 +45,14 @@ class Store(context: Context) {
     var handsApps: Set<String>
         get() = prefs.getStringSet("hands", emptySet()).orEmpty().toSet()
         set(v) = prefs.edit { putStringSet("hands", v) }
+    /** El permiso «Usar apps por ti» llegó a estar activo. Si deja de estarlo, alguien lo apagó. */
+    var handsOn: Boolean
+        get() = prefs.getBoolean("hands_on", false)
+        set(v) = prefs.edit { putBoolean("hands_on", v) }
+    /** De ese apagón ya se avisó: una vez basta. */
+    var handsTold: Boolean
+        get() = prefs.getBoolean("hands_told", false)
+        set(v) = prefs.edit { putBoolean("hands_told", v) }
     var wake: Boolean
         get() = prefs.getBoolean("wake", false)
         set(v) = prefs.edit { putBoolean("wake", v) }

@@ -1,18 +1,21 @@
 import asyncio
 import io
+import json
 import shutil
+import threading
 import zipfile
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from booths import clock
-from booths.core.intent import asks_to_remember, choose_tier
+from booths.core.intent import asks_to_remember, choose_effort, choose_tier, is_order
 from booths.core.limited import parse_when
 from booths.engines.calc import CalcError, calculate
 from booths.engines.planning import PlanError
 from booths.engines.workspace import WorkspaceError
-from booths.net import FetchError, check_url, public_address
+from booths.net import FetchError, Unreadable, check_url, public_address
 
 run = asyncio.run
 
@@ -171,7 +174,8 @@ def test_research_verifies_quotes(core, web):
         "query": {"pages": {"1": {"title": "Alan Turing", "index": 1, "extract": "Matemático británico."}}}
     }
     r = run(core.research.search("Turing"))
-    assert r["results"][0]["url"] == "https://es.wikipedia.org/wiki/Alan_Turing" and len(r["failures"]) == 2
+    assert r["results"][0]["url"] == "https://es.wikipedia.org/wiki/Alan_Turing"
+    assert [f["source"] for f in r["failures"]] == ["Web", "Wikipedia (en)", "Crossref"]
     web["https://museo.gob.mx/"] = "<title>Museo</title><p>Alan Turing nació en Londres el 23 de junio de 1912.</p>"
     rid = core.research.open("Turing", "¿Cuándo nació?")["id"]
     n = core.research.add_source(rid, run(core.research.read("https://museo.gob.mx/turing")))
@@ -195,3 +199,94 @@ def test_no_access_to_private_network():
     for url in ("file:///etc/passwd", "http://u:p@a.com", "http://a.com:8080/", "ftp://a.com"):
         with pytest.raises(FetchError):
             check_url(url)
+
+
+def test_quick_orders_and_effort():
+    for order in (
+        "pon Bohemian Rhapsody en Trebel",
+        "Booths, sube el volumen",
+        "pon una alarma a las 7",
+        "¿Cuánto es 5*5?",
+    ):
+        assert is_order(order), order
+    for more in ("pon un vídeo que me guste en YouTube", "abre YouTube y pon un vídeo", "pon algo tranquilo",
+                 "entra a TikTok", "¿cómo puedo ganar dinero?"):  # fmt: skip
+        assert not is_order(more), more
+    assert choose_effort("pausa") == choose_effort("hola") == "low"
+    assert choose_effort("¿Qué tiempo hace en la sierra en diciembre?") == "medium"
+    assert choose_effort("mi celular no carga, ¿qué hago?") == "high"
+    assert choose_effort("mi celular no carga, ¿qué hago?", voice=True) == "medium"
+    assert choose_effort("piénsalo bien: ¿vendo la moto?") == "xhigh"
+
+
+class FakeWeb:
+    """Imita la API de Tavily: guarda lo que recibe y contesta lo que haya en la cola."""
+
+    def __init__(self):
+        self.seen, self.queue = [], []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                fake.seen.append((self.path, body, {k.lower(): v for k, v in self.headers.items()}))
+                status, answer = fake.queue.pop(0)
+                data = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def tavily(core):
+    fake = FakeWeb()
+    core.research.web_url = f"http://127.0.0.1:{fake.server.server_port}"
+    yield fake
+    fake.server.shutdown()
+
+
+def test_searches_the_whole_web_without_a_key(core, tavily):
+    page = {"title": "Mi Redmi no carga", "url": "https://foro.mx/redmi", "content": "Limpia  el puerto.", "score": 0.9}
+    tavily.queue = [(200, {"results": [page, {"url": "javascript:alert(1)"}]})]
+    r = run(core.research.search("redmi no carga"))
+    assert [x["url"] for x in r["results"]] == ["https://foro.mx/redmi"]
+    assert r["results"][0]["snippet"] == "Limpia el puerto." and "Crossref" not in str(r["failures"])
+    path, body, headers = tavily.seen[0]
+    assert path == "/search" and body["query"] == "redmi no carga"
+    assert headers["x-tavily-access-mode"] == "keyless" and "authorization" not in headers
+
+
+def test_web_search_limit_is_told_and_a_key_is_used(core, tavily):
+    limit = {"error": {"code": "keyless_limit", "message": "x", "retry_after_seconds": 3600}}
+    tavily.queue = [(429, limit), (200, {"results": []})]
+    with pytest.raises(FetchError, match="clave gratuita de Tavily"):
+        run(core.research.search("uno"))
+    with pytest.raises(FetchError, match="descansando"):
+        run(core.research.search("dos"))
+    assert len(tavily.seen) == 1
+    core.vault.set("tavily_api_key", "tvly-prueba")
+    core.research.wake()
+    run(core.research._web("tres"))
+    assert tavily.seen[1][2]["authorization"] == "Bearer tvly-prueba"
+
+
+def test_unreadable_pages_go_through_the_search_engine_only_if_it_found_them(core, tavily):
+    async def refuses(url):
+        raise Unreadable("foro.mx respondió 403.")
+
+    core.research.fetcher = refuses
+    tavily.queue = [(200, {"results": [{"title": "Foro", "url": "https://foro.mx/redmi", "content": "x"}]}),
+                    (200, {"results": [{"raw_content": "Limpia el puerto con un palillo de madera y prueba otro cable."}]})]  # fmt: skip
+    run(core.research._web("redmi no carga"))
+    assert "palillo" in run(core.research.read("https://foro.mx/redmi"))["text"]
+    assert tavily.seen[1][:2] == ("/extract", {"urls": ["https://foro.mx/redmi"]})
+    with pytest.raises(FetchError, match="403"):
+        run(core.research.read("https://drive.mx/privado?token=1"))
+    assert len(tavily.seen) == 2  # el enlace privado no salió de aquí

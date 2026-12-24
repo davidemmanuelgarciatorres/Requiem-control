@@ -4,18 +4,18 @@ import asyncio
 import contextlib
 import logging
 import os
-import time
-from collections.abc import AsyncGenerator
 from datetime import timedelta
 from pathlib import Path
 
 from booths import clock
 from booths.config import Config
-from booths.core.costs import BudgetExceeded, Costs
+from booths.core.costs import GEMINI_PRICES, Costs
 from booths.core.intent import Tier
 from booths.core.limited import LimitedProvider
+from booths.core.models import EARS, FAST, SMART, Rests
 from booths.core.orchestrator import Orchestrator
 from booths.core.providers import ClaudeProvider, CompatibleProvider, GeminiProvider, Provider, ProviderError
+from booths.core.voice import Voice
 from booths.db import DB, Row, new_id
 from booths.engines.agenda import Agenda
 from booths.engines.knowledge import Knowledge
@@ -30,10 +30,8 @@ from booths.tools import builtin
 from booths.tools.registry import Registry
 
 log = logging.getLogger("booths")
-SECRET_NAMES = ("gemini_api_key", "anthropic_api_key", "compatible_api_key")
+SECRET_NAMES = ("gemini_api_key", "anthropic_api_key", "compatible_api_key", "tavily_api_key")
 KEEP_BACKUPS = 7
-TTS_MODEL = "gemini-3.8-flash-lite-tts"
-VOICE_STYLE = "Español de México. Voz tranquila, segura y directa, relajada, con humor seco. Sin tono de locutor."
 
 
 class Core:
@@ -54,7 +52,8 @@ class Core:
         self.knowledge = Knowledge(self.db, self.vectors, config.data_dir / "documents")
         self.planning = Planning(self.db)
         self.agenda = Agenda(self.db)
-        self.research = Research(self.db, self.costs, self.settings, config.data_dir)
+        self.research = Research(self.db, self.costs, self.settings, config.data_dir, web_url=config.tavily_url,
+                                 web_key=lambda: self.vault.get("tavily_api_key"))  # fmt: skip
         self.workspace = Workspace(config.data_dir / "workspace")
         self.tools = Registry()
         builtin.register(self.tools)
@@ -62,7 +61,8 @@ class Core:
         self.last_model_ok: dict[str, str] = {}
         self.heartbeat: str | None = None
         self.last_trouble: dict[str, str] = {}
-        self._voice_rest = 0.0
+        self.rests = Rests()
+        self.voice = Voice(self)
         self.orchestrator = Orchestrator(self)
         self._scheduler: asyncio.Task[None] | None = None
 
@@ -105,71 +105,65 @@ class Core:
         self._providers[name] = (key, made)
         return made
 
-    def model_for(self, name: str, tier: Tier) -> str:
+    def gemini_models(self, tier: Tier, quick: bool = False) -> list[str]:
+        """Los modelos que valen para esto, por orden de preferencia, descansen o no."""
+        s = self.settings.current
+        if s.gemini_brain != "auto":
+            order = [s.gemini_brain, *SMART]
+        elif quick or (s.gemini_paid and s.mode == "economico" and tier == "economy"):
+            order = [*FAST]
+        else:
+            order = [*SMART]
+        if s.gemini_paid:  # pagando, un cambio automático nunca sale más caro que lo elegido
+            top = GEMINI_PRICES[order[0]]
+            order = [m for m in order if (p := GEMINI_PRICES[m]).input <= top.input and p.output <= top.output]
+        return list(dict.fromkeys(order))
+
+    def models_for(self, name: str, tier: Tier, quick: bool = False) -> list[str]:
         s = self.settings.current
         if name == "gemini":
-            return s.gemini_model
+            return self.rests.awake(self.gemini_models(tier, quick))
         if name == "compatible":
-            return s.compatible_model
-        return {"economy": s.model_economy, "standard": s.model_standard, "advanced": s.model_advanced}[tier]
+            return [s.compatible_model]
+        return [{"economy": s.model_economy, "standard": s.model_standard, "advanced": s.model_advanced}[tier]]
 
-    def candidates(self, tier: Tier) -> list[tuple[Provider, str]]:
-        """Proveedores configurados en el orden del usuario; el modo limitado cierra siempre la lista."""
+    def candidates(self, tier: Tier, quick: bool = False) -> list[tuple[Provider, str]]:
+        """Modelos disponibles ahora, en el orden del usuario; el modo limitado cierra siempre la lista."""
         out: list[tuple[Provider, str]] = []
         for name in dict.fromkeys(self.settings.current.provider_order):
             with contextlib.suppress(ProviderError):
-                out.append((self.provider(name), self.model_for(name, tier)))
+                provider = self.provider(name)
+                out += [(provider, m) for m in self.models_for(name, tier, quick)]
         return [*out, (LimitedProvider(self.settings), "reglas locales")]
+
+    def configured(self) -> str:
+        """Quién contestaría, tenga o no cuota en este momento."""
+        for name in self.settings.current.provider_order:
+            with contextlib.suppress(ProviderError):
+                return self.provider(name).name
+        return "limitado"
 
     async def transcribe(self, wav: bytes) -> str:
         """Con Gemini. Sin él, el teléfono usa su reconocedor local."""
         provider = self.provider("gemini")
         assert isinstance(provider, GeminiProvider)
-        model = self.settings.current.gemini_model
-        tokens = 32 * len(wav) // 32_000 + 200  # Gemini cuenta 32 tokens por segundo; el WAV son 32 kB/s
-        self.costs.affordable_output("gemini", model, tokens, 300, self.settings.current.run_budget)
-        text, used_in, used_out = await provider.transcribe(model, wav)
-        self.costs.record(provider="gemini", model=model, purpose="voz", run_id=None, input_tokens=used_in or tokens,
-                          output_tokens=used_out, estimated=not used_in)  # fmt: skip
-        return text
-
-    async def speech(self, text: str) -> AsyncGenerator[bytes]:
-        """Lee un texto con la voz de BOOTHS. Si no se puede, el teléfono usa la suya."""
-        s = self.settings.current
-        if s.voice == "telefono":
-            raise ProviderError("Se usa la voz del teléfono.")
-        if time.monotonic() < self._voice_rest:  # agotada la cuota, no se hace esperar al usuario en cada frase
-            raise ProviderError("La voz propia está descansando: se acabó su cuota por ahora.")
-        provider = self.provider("gemini")
-        assert isinstance(provider, GeminiProvider)
-        # Medido por arriba: se habla a unas 14 letras por segundo y Gemini cuenta 25 tokens por segundo.
-        tokens_in, tokens_out = len(text) // 3 + 60, len(text) * 25 // 10 + 50
-        if self.costs.affordable_output("gemini", TTS_MODEL, tokens_in, tokens_out, s.run_budget) < tokens_out:
-            raise BudgetExceeded("El presupuesto no alcanza para leerlo con voz propia.")
-        used, started = None, False
-        try:
-            async for piece in provider.speak(TTS_MODEL, text, s.voice, VOICE_STYLE):
-                if isinstance(piece, tuple):
-                    used = piece
-                elif piece:
-                    if not started:
-                        started, self.last_model_ok["voz"] = True, clock.iso()
-                        self.last_trouble.pop("voz", None)
-                    yield piece
-        except ProviderError as e:
-            self.last_trouble["voz"] = str(e)
-            if not started and e.retry_after is not None:
-                self._voice_rest = time.monotonic() + max(e.retry_after, 60)
-            elif not started and "cuota diaria" in str(e):
-                self._voice_rest = time.monotonic() + 3600
-            raise
-        finally:
-            if started:  # aunque el usuario lo calle a mitad, lo generado se cobra
-                a, b = used if used and any(used) else (tokens_in, tokens_out)
-                self.costs.record(provider="gemini", model=TTS_MODEL, purpose="voz propia", run_id=None, input_tokens=a,
-                                  output_tokens=b, estimated=not (used and any(used)))  # fmt: skip
-        if not started:
-            raise ProviderError("Gemini no devolvió audio.")
+        ears = EARS[:1] if self.settings.current.gemini_paid else EARS
+        problem = ProviderError(self.rests.why(ears) or "Gemini no pudo escuchar.")
+        for model in self.rests.awake(ears):
+            tokens = 32 * len(wav) // 32_000 + 200  # Gemini cuenta 32 tokens por segundo; el WAV son 32 kB/s
+            self.costs.affordable_output("gemini", model, tokens, 300, self.settings.current.run_budget)
+            try:
+                text, used_in, used_out = await provider.transcribe(model, wav)
+            except ProviderError as e:
+                self.rests.note(model, e)
+                problem = e
+                if e.whole:
+                    break
+                continue
+            self.costs.record(provider="gemini", model=model, purpose="voz", run_id=None,
+                              input_tokens=used_in or tokens, output_tokens=used_out, estimated=not used_in)  # fmt: skip
+            return text
+        raise problem
 
     def _embedder(self) -> tuple[CompatibleProvider, str] | None:
         s = self.settings.current

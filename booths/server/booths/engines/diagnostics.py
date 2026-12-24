@@ -12,7 +12,9 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from booths import clock
+from booths.core.models import VOICES
 from booths.core.providers import ProviderError
+from booths.core.voice import READER
 from booths.db import Row
 from booths.engines.calc import calculate
 from booths.engines.knowledge import tesseract, tesseract_langs
@@ -96,13 +98,20 @@ class Diagnostics:
             provider = self.core.provider(name)
         except ProviderError as e:
             return "implementada", str(e)
-        model = self.core.model_for(name, "economy")
+        core = self.core
+        order = core.gemini_models("economy") if name == "gemini" else core.models_for(name, "economy")
+        awake = core.models_for(name, "economy")
+        if not awake:
+            return "error", f"Sin cuota por ahora en ninguno de sus {len(order)} modelos. {core.rests.why(order)}"
+        model = awake[0]
         try:
             label = await provider.probe(model)  # type: ignore[attr-defined]
         except ProviderError as e:
             return "error", str(e)
-        if ok := self.core.last_model_ok.get(name):
-            return "operativa", f"{label}. Última respuesta: {clock.human(ok, self.core.settings.current.timezone)}."
+        if resting := [m for m in order if m not in awake]:
+            label += f" (descansan {', '.join(resting)}: {core.rests.why(resting)})"
+        if ok := core.last_model_ok.get(name):
+            return "operativa", f"{label}. Última respuesta: {clock.human(ok, core.settings.current.timezone)}."
         return "conectada", f"{label} responde. Todavía no ha contestado ningún mensaje desde que arrancó el servidor."
 
     async def _gemini(self) -> Result:
@@ -123,7 +132,11 @@ class Diagnostics:
     async def _voice(self) -> Result:
         if self.core.settings.current.voice == "telefono":
             return "implementada", "Elegiste la voz del teléfono."
-        return self._spoken("voz", "Lista. No ha hablado desde que arrancó el servidor.")
+        level, detail = self._spoken("voz", "Lista. No ha hablado desde que arrancó el servidor.")
+        rests, models = self.core.rests, (*VOICES, READER)
+        if resting := [m for m in models if m not in rests.awake(models)]:
+            detail += f" Descansan {len(resting)} de sus {len(models)} modelos de voz: {rests.why(resting)}"
+        return level, detail
 
     async def _talk(self) -> Result:
         return self._spoken("plática", "Lista. No ha entrado en ninguna plática desde que arrancó el servidor.")

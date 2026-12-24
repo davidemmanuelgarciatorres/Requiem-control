@@ -23,8 +23,9 @@ object Player {
     private const val PIECE = RATE / 10 * 2 // 100 ms
     val SPEECH: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
-    /** Vuelve cuando se ha oído todo. Falla si el primer sonido tarda más de `patience` ms o si algo se corta. */
-    suspend fun play(pcm: Flow<ByteArray>, speed: Float = 1f, patience: Long = 8_000) = withContext(Dispatchers.IO) { coroutineScope {
+    /** Vuelve cuando se ha oído todo. Falla si el primer sonido tarda más de `patience` ms o si algo se corta.
+     *  El margen da tiempo a que el servidor pruebe sus voces de reserva antes de pasar a la del teléfono. */
+    suspend fun play(pcm: Flow<ByteArray>, speed: Float = 1f, patience: Long = 15_000) = withContext(Dispatchers.IO) { coroutineScope {
         val pieces = pcm.produceIn(this)
         var piece: ByteArray? = (withTimeoutOrNull(patience) { pieces.receiveCatching() } ?: throw IOException("La voz tardó demasiado.")).getOrNull() ?: throw NoSound()
         val format = AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()

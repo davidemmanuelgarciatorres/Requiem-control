@@ -40,6 +40,7 @@ class FakeLive:
     def __init__(self, port=0):
         self.setups, self.answers, self.keys, self.heard, self.script, self.refuse = [], [], [], 0, [], []
         self.default = []
+        self.reads = True  # si le mandan texto, ¿lo lee o lo contesta?
         self.loop = asyncio.new_event_loop()
         started = threading.Event()
 
@@ -68,6 +69,10 @@ class FakeLive:
                 self.answers += m["toolResponse"]["functionResponses"]
                 for out in speech("Listo."):
                     await ws.send(json.dumps(out))
+                continue
+            if text := m["realtimeInput"].get("text"):
+                for out in speech(text if self.reads else "Brasil, claro, y fue un partidazo."):
+                    await ws.send(json.dumps(out).encode())
                 continue
             audio = m["realtimeInput"]["audio"]
             assert audio["mimeType"] == "audio/pcm;rate=16000"

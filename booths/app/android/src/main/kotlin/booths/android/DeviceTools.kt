@@ -92,8 +92,8 @@ object DeviceTools {
             }
             "device_media_play" -> Media.play(a, Store(a), text("query"), text("app"), flag("may_open"))
             "device_media_control" -> Media.control(a, text("action"))
-            "device_screen" -> Hands.require().act(text("action"), text("app"), action.input["ref"]?.jsonPrimitive?.intOrNull, text("text"), flag("submit"))
-            "device_screen_confirm" -> Hands.require().confirmed(int("ref"), text("label"))
+            "device_screen" -> Hands.require(a).act(text("action"), text("app"), action.input["ref"]?.jsonPrimitive?.intOrNull, text("text"), flag("submit"))
+            "device_screen_confirm" -> Hands.require(a).confirmed(int("ref"), text("label"))
             "device_share" -> {
                 start(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text("text")), null), "No hay con qué compartir.")
                 "Menú de compartir abierto. El usuario decide a quién."

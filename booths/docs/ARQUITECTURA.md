@@ -22,7 +22,7 @@
 ## Cómo viaja una petición
 
 1. El cliente envía el texto, las imágenes y **qué sabe hacer ese dispositivo**.
-2. El orquestador elige nivel y proveedor, reserva presupuesto y llama al modelo.
+2. El orquestador elige nivel, modelo y cuánto razonar, reserva presupuesto y llama al modelo. Si falla, sigue otro.
 3. El modelo solo *pide* herramientas. `decide()` permite, o crea una petición de permiso y la tarea se detiene.
 4. Las herramientas del servidor se ejecutan allí. Las del teléfono se envían al dispositivo que lo pidió, y solo ese puede contestar.
 5. El modelo recibe el resultado real y sigue, hasta responder o tocar un límite.
@@ -47,6 +47,11 @@ El servidor hace de puente: la clave no sale de él y él decide las herramienta
 | SSE en vez de WebSockets | Atraviesa proxies y se reconecta con una foto completa del estado, sin perder ni repetir texto |
 | WebSocket solo para las pláticas | Es audio continuo en los dos sentidos; lo demás sigue en SSE |
 | `gemini-4-live` | Gratis y sin tope diario publicado. `gemini-live-1` solo deja 20 sesiones al día; `gemini-live-duplex-1` está pensado para inglés |
+| El modelo más capaz primero y varios de reserva (`core/models.py`) | En el nivel gratuito cada modelo tiene su cuota. Esperar a que vuelva uno hacía esperar al usuario; cambiar, no. Con facturación no sube solo de precio |
+| Al cambiar de modelo, lo hecho se cuenta como texto | Las llamadas a herramientas llevan una firma que solo entiende el modelo que las hizo |
+| «Pausa», «siguiente» y similares no pasan por ningún modelo; en las órdenes sueltas contesta el teléfono | No hay nada que pensar, y la segunda vuelta al modelo doblaba la espera |
+| Tavily para buscar en la web | Es gratis sin cuenta. La búsqueda de Google dentro de Gemini se cobra; un SearXNG exige otro servidor |
+| `gemini-4-live` también como última voz de reserva | Está hecho para conversar: se comprueba con la transcripción que lea el texto y no lo conteste, antes de que suene nada |
 | Callar el micrófono mientras BOOTHS habla | Si no, se oiría a sí mismo y se contestaría |
 | Bucle propio en vez de un framework de agentes | El permiso, el presupuesto y la pausa se comprueban en cada paso |
 | Sin modelo de respaldo automático de Claude cuando rechaza una petición | Podría encarecer sin avisar. El rechazo se muestra tal cual |
@@ -74,6 +79,7 @@ El servidor hace de puente: la clave no sale de él y él decide las herramienta
 - Token del teléfono cifrado con Android Keystore. En la web, cookie `HttpOnly` y `SameSite=Strict`.
 - Claves de API cifradas (Fernet) y nunca devueltas por la API.
 - El lector de webs no accede a tu red privada, ni siquiera con trucos de DNS o redirecciones.
+- **Búsquedas.** Lo que se busca llega a Tavily. El modelo tiene orden de no poner datos personales, pero es una instrucción, no una garantía. Si una página no se deja leer desde aquí, se le pide a Tavily solo cuando fue su buscador quien la encontró: tus enlaces no salen.
 - Archivos de trabajo encerrados en su carpeta. **No existe** ninguna herramienta que ejecute código o comandos.
 - Registro de operaciones, exportación y borrado de tus datos.
 - Lo compartido con la app desde otra se queda escrito sin enviarse.
@@ -82,6 +88,7 @@ El servidor hace de puente: la clave no sale de él y él decide las herramienta
 - **Perfil.** Texto del usuario que orienta el trato. Los permisos los decide el código, diga lo que diga el perfil.
 - **Teléfono bloqueado.** Puede hablarle cualquiera: el servidor quita las herramientas que leen o cambian tus datos y no incluye tu perfil, tu memoria ni la conversación anterior. Los permisos no se dan de viva voz.
 - **Otras apps.** Solo las que marques, comprobado en el teléfono antes de leer nada. Bancos, pagos, contraseñas, ajustes, Play Store y Termux están excluidos siempre. Los botones que envían, publican, compran, llaman, siguen o borran pasan por una herramienta que pide permiso, y el texto debe coincidir con el que viste. Se reconocen por su nombre, en español e inglés: es una barrera, no una garantía. Lo leído en pantalla cuenta como texto de terceros.
+- **Accesibilidad apagada.** Si Android la quita, BOOTHS avisa una vez y explica cómo evitarlo. No la vuelve a encender ni se hace pasar por una herramienta de accesibilidad: ese permiso es del usuario.
 - **Acceso a notificaciones.** Android lo exige para manejar la música de otras apps. El código no lee ninguna.
 - La cámara no se activa sola: la abre la app de cámara del sistema.
 
