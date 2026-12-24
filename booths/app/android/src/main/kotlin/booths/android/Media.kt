@@ -49,8 +49,10 @@ object Media {
         val label = Apps.label(c, pkg)
         val current = sessions(c).firstOrNull { it.packageName == pkg }
         val before = current?.metadata?.let(::title)
-        if (current != null) ask(current, query)?.let { return done(store, pkg, it, label, query, before) }
-        services(c)[pkg]?.let { service -> viaBrowser(c, service, query)?.let { return done(store, pkg, it, label, query, before) } }
+        // Android congela los reproductores que llevan rato en pausa: conectarse a ellos los despierta; pedírselo a su sesión, no.
+        val session: suspend () -> MediaController? = { current?.let { ask(it, query) } }
+        val browser: suspend () -> MediaController? = { services(c)[pkg]?.let { viaBrowser(c, it, query) } }
+        for (way in if (current?.isPlaying() == true) listOf(session, browser) else listOf(browser, session)) way()?.let { return done(store, pkg, it, label, query, before) }
         if (!mayOpen) throw DeviceError(
             if (query.isEmpty()) "$label no responde sin abrirla." else "$label no deja que otra app le ponga una canción concreta sin abrirla. Con permiso del usuario se puede abrir y manejar.")
         Unlock.ensure(c)

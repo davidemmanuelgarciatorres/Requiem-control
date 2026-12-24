@@ -88,11 +88,11 @@ class EmulatorTest {
         val p = runBlocking { BoothsClient(url, null).pair(args.getString("codigo")!!, "Emulador", "America/Mexico_City") }
         store.session = Session(url, p.id, p.name, p.token); store.wake = true
         val frames = ArrayDeque(List(20) { ShortArray(Sound.FRAME) } + wav("orden.wav").toList().chunked(Sound.FRAME) { it.toShortArray() }.filter { it.size == Sound.FRAME })
-        var next = SystemClock.elapsedRealtime()
+        var next = SystemClock.elapsedRealtime(); var heard = 0L
         val real = WakeService.microphone
         val opened = java.util.concurrent.atomic.AtomicBoolean()
         WakeService.microphone = { real()?.also { it.release(); opened.set(true) }?.let { object : Mic { // el micrófono de verdad también se abre
-            override fun frame(): ShortArray { next = maxOf(next + 100, SystemClock.elapsedRealtime()); SystemClock.sleep((next - SystemClock.elapsedRealtime()).coerceAtLeast(0)); return if (screenOff()) frames.removeFirstOrNull() ?: ShortArray(Sound.FRAME) else ShortArray(Sound.FRAME) }
+            override fun frame(): ShortArray { next = maxOf(next + 100, SystemClock.elapsedRealtime()); SystemClock.sleep((next - SystemClock.elapsedRealtime()).coerceAtLeast(0)); return if (screenOff()) frames.removeFirstOrNull()?.also { heard = next } ?: ShortArray(Sound.FRAME) else ShortArray(Sound.FRAME) }
             override fun release() = Unit
         } } }
         try {
@@ -102,7 +102,7 @@ class EmulatorTest {
             until("el micrófono abierto") { opened.get().takeIf { it } }
             until("la pantalla apagada por emulador.sh", 90) { screenOff().takeIf { it } }
             val playing = until("la canción", 60) { runCatching { Media.control(app, "what") }.getOrNull()?.takeIf { APP in it } }
-            android.util.Log.i("prueba", playing)
+            android.util.Log.i("prueba", "$playing ${(SystemClock.elapsedRealtime() - heard) / 1000.0} s después de acabar la orden")
             assertTrue("cielito lindo" in playing.lowercase(), playing); assertTrue(screenOff())
         } finally { WakeService.microphone = real; store.wake = false; WakeService.stop(app); Media.control(app, "pause") }
     }
