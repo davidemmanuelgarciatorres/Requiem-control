@@ -79,7 +79,8 @@ import kotlinx.coroutines.launch
     // --- 2. música ---
     Title("2. Música sin abrir apps")
     val media = remember(turn) { Media.allowed(c) }
-    if (media) Good("Activado.") else {
+    if (!Media.included(c)) Soft("En la versión ligera no hace falta permiso: pide la canción y dime en qué app. No todas lo aceptan. No puedo ver qué está sonando.")
+    else if (media) Good("Activado.") else {
         Soft("Android llama a este permiso «acceso a notificaciones». BOOTHS lo usa solo para manejar la música: no lee tus notificaciones.")
         OutlinedButton({ go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), details) }) { Text("Activar música") }
     }
@@ -87,18 +88,10 @@ import kotlinx.coroutines.launch
     // --- 3. usar apps ---
     Title("3. Usar apps por ti")
     val hands = remember(turn) { Hands.enabled(c) }
-    if (hands) Good("Activado.") else {
-        Soft("Permiso de accesibilidad: deja a BOOTHS leer la pantalla, tocar y escribir. Solo lo hace en las apps que marques y cuando se lo pides. Lo que lea ahí se manda a Gemini, que en su plan gratis puede usarlo para mejorar sus productos: no marques apps con cosas privadas.")
-        OutlinedButton({ go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), details) }) { Text("Activar uso de apps") }
-    }
-    var choosing by remember { mutableStateOf(false) }
-    val chosen = remember(turn, choosing) { a.store.handsApps }
-    val names = remember(chosen) { Apps.installed(c).filterValues { it in chosen }.keys.sorted() }
-    Soft(if (names.isEmpty()) "Ninguna app marcada todavía." else "Puedo usar: ${names.joinToString()}.")
-    OutlinedButton({ choosing = true }) { Text("Elegir apps") }
-    if (choosing) AppChooser(a.store) { choosing = false }
+    if (!Hands.included(c)) Soft("No viene en la versión ligera. Es la que lleva los permisos que Play Protect no deja instalar.")
+    else UseApps(a, hands, turn) { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), details) }
 
-    if (!media || !hands) {
+    if (Media.included(c) && !media || Hands.included(c) && !hands) {
         Soft("¿Sale en gris o dice «configuración restringida»? Abre la ficha de BOOTHS, toca los tres puntos de arriba, «Permitir ajustes restringidos», y vuelve aquí.")
         OutlinedButton({ go(details) }) { Text("Abrir la ficha de BOOTHS") }
     }
@@ -106,6 +99,20 @@ import kotlinx.coroutines.launch
         Soft("En Xiaomi, además: permite «Abrir ventanas nuevas en segundo plano» y «Mostrar en pantalla de bloqueo», y activa «Inicio automático».")
         OutlinedButton({ go(Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", c.packageName), details) }) { Text("Permisos de Xiaomi") }
     }
+}
+
+@Composable private fun UseApps(a: Assistant, hands: Boolean, turn: Int, settings: () -> Unit) {
+    val c = LocalContext.current
+    if (hands) Good("Activado.") else {
+        Soft("Permiso de accesibilidad: deja a BOOTHS leer la pantalla, tocar y escribir. Solo lo hace en las apps que marques y cuando se lo pides. Lo que lea ahí se manda a Gemini, que en su plan gratis puede usarlo para mejorar sus productos: no marques apps con cosas privadas.")
+        OutlinedButton({ settings() }) { Text("Activar uso de apps") }
+    }
+    var choosing by remember { mutableStateOf(false) }
+    val chosen = remember(turn, choosing) { a.store.handsApps }
+    val names = remember(chosen) { Apps.installed(c).filterValues { it in chosen }.keys.sorted() }
+    Soft(if (names.isEmpty()) "Ninguna app marcada todavía." else "Puedo usar: ${names.joinToString()}.")
+    OutlinedButton({ choosing = true }) { Text("Elegir apps") }
+    if (choosing) AppChooser(a.store) { choosing = false }
 }
 
 private fun granted(c: Context) = ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

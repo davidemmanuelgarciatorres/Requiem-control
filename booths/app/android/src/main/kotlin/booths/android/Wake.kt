@@ -397,7 +397,7 @@ class WakeService : Service() {
         val c = client() ?: return "Este teléfono ya no está emparejado. Abre BOOTHS."
         if (SystemClock.elapsedRealtime() - talked > 600_000) conversation = null
         return try {
-            val run = c.chat(text, conversation, emptyList(), DeviceTools.names, voice = true, locked = Unlock.secured(this))
+            val run = c.chat(text, conversation, emptyList(), DeviceTools.offered(this), voice = true, locked = Unlock.secured(this))
             conversation = run.conversationId
             var live = LiveRun(Run(run.id, status = "en_marcha"))
             val asked = mutableSetOf<String>()

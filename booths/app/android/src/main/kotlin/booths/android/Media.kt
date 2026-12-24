@@ -27,7 +27,9 @@ class MediaAccess : NotificationListenerService()
 
 /** Pone y controla música como lo hace un coche con Android Auto: hablando con la app, sin abrirla en pantalla. */
 object Media {
-    fun allowed(c: Context) = c.packageName in NotificationManagerCompat.getEnabledListenerPackages(c)
+    /** La versión ligera no trae este servicio: pone música igual, pero no ve lo que suena en otras apps. */
+    fun included(c: Context) = Apps.hasService(c, MediaAccess::class.java)
+    fun allowed(c: Context) = included(c) && c.packageName in NotificationManagerCompat.getEnabledListenerPackages(c)
 
     private fun services(c: Context): Map<String, ComponentName> =
         c.packageManager.queryIntentServices(Intent(MediaBrowserService.SERVICE_INTERFACE), 0).filter { it.serviceInfo.exported }
@@ -57,7 +59,7 @@ object Media {
             if (query.isEmpty()) "$label no responde sin abrirla." else "$label no deja que otra app le ponga una canción concreta sin abrirla. Con permiso del usuario se puede abrir y manejar.")
         Unlock.ensure(c)
         val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(pkg).putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").putExtra(SearchManager.QUERY, query)
-        if (i.resolveActivity(c.packageManager) == null) throw DeviceError("$label no acepta que le pidan canciones. Hay que manejarla con device_screen.")
+        if (i.resolveActivity(c.packageManager) == null) throw DeviceError("$label no acepta que le pidan canciones." + if (Hands.included(c)) " Hay que manejarla con device_screen." else "")
         Apps.launch(c, i, "$label no se pudo abrir.")
         val playing = withTimeoutOrNull(12_000) { while (true) { sessions(c).firstOrNull { it.packageName == pkg && it.isPlaying() }?.let { return@withTimeoutOrNull it }; delay(400) }; @Suppress("UNREACHABLE_CODE") null }
         return playing?.let { done(store, pkg, it, label, query, before) } ?: "$label abierta con la búsqueda «$query», pero no consta que esté sonando."
@@ -124,6 +126,7 @@ object Media {
                 return "Volumen al ${100 * audio.getStreamVolume(AudioManager.STREAM_MUSIC) / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} %."
             }
             "what" -> {
+                if (!included(c)) throw DeviceError("La versión ligera de BOOTHS no puede ver qué suena.")
                 if (!allowed(c)) throw DeviceError("Falta activar «Música sin abrir apps» en Sistemas.")
                 if (m == null || !m.isPlaying()) return "No suena nada."
                 return m.metadata?.let(::title)?.let { "Suena $it en ${Apps.label(c, m.packageName)}." } ?: "Suena algo en ${Apps.label(c, m.packageName)}, pero no dice qué."
@@ -139,6 +142,8 @@ object Media {
 }
 
 object Apps {
+    fun hasService(c: Context, service: Class<*>) = try { c.packageManager.getServiceInfo(ComponentName(c, service), 0); true } catch (_: PackageManager.NameNotFoundException) { false }
+
     /** Nombre visible → paquete. */
     fun installed(c: Context): Map<String, String> {
         val pm = c.packageManager
@@ -148,7 +153,8 @@ object Apps {
 
     /** Android solo deja abrir pantallas desde el fondo a quien tiene el permiso de accesibilidad activado. */
     fun launch(c: Context, i: Intent, missing: String) {
-        val from: Context = c as? android.app.Activity ?: Hands.active ?: throw DeviceError("Con BOOTHS cerrado, Android no me deja abrir nada si no activas «Usar apps por ti» en Sistemas.")
+        val from: Context = c as? android.app.Activity ?: Hands.active ?: throw DeviceError(
+            if (Hands.included(c)) "Con BOOTHS cerrado, Android no me deja abrir nada si no activas «Usar apps por ti» en Sistemas." else "Con BOOTHS cerrado, la versión ligera no puede abrir nada.")
         try { from.startActivity(if (from is android.app.Activity) i else i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: android.content.ActivityNotFoundException) { throw DeviceError(missing) }
     }
 }

@@ -175,6 +175,8 @@ open class Hands : AccessibilityService() {
         @Volatile var active: Hands? = null; private set
         fun enabled(c: Context) = active != null || Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(c, Hands::class.java) }
+        /** La versión ligera no trae este servicio. */
+        fun included(c: Context) = Apps.hasService(c, Hands::class.java)
         fun require() = active ?: throw DeviceError("Para usar apps falta activar «Usar apps por ti» en Sistemas.")
     }
 }

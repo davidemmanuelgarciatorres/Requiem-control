@@ -12,10 +12,14 @@ android {
         // Con 37, Android 17 bloquea la red local salvo permiso ACCESS_LOCAL_NETWORK, y el servidor suele estar en ella.
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
         // ML Kit trae librerías nativas para cada procesador: solo las de teléfonos reales y el emulador.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+    buildTypes {
+        // La misma app, con la misma firma, sin los dos permisos que Play Protect bloquea al instalar un APK descargado.
+        create("ligera") { initWith(getByName("debug")); versionNameSuffix = "-ligera" }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

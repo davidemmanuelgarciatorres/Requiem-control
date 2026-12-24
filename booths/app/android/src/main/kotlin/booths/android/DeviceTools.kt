@@ -29,6 +29,9 @@ object DeviceTools {
     val names = listOf("device_alarm", "device_timer", "device_calendar", "device_map", "device_open_url", "device_open_app", "device_share", "device_notify",
         "device_media_play", "device_media_control", "device_screen", "device_screen_confirm")
 
+    /** Lo que se ofrece al servidor: sin el servicio de accesibilidad, usar apps ni se menciona. */
+    fun offered(c: Context) = if (Hands.included(c)) names else names.filterNot { it.startsWith("device_screen") }
+
     /** Una acción se hace una sola vez, aunque la vean a la vez la app y el servicio que escucha. */
     private val claimed = mutableSetOf<String>()
     fun claim(id: String) = synchronized(claimed) { claimed.add(id) }

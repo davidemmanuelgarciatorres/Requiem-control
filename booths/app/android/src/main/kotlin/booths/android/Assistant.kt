@@ -171,7 +171,7 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
         viewModelScope.launch {
             try {
                 val c = client ?: return@launch
-                val run = c.chat(text, conversation, names, DeviceTools.names, key)
+                val run = c.chat(text, conversation, names, DeviceTools.offered(getApplication()), key)
                 spoken = byVoice
                 draft = ""; photos.clear()
                 items += Item.Said(Message(role = "user", text = text, meta = Meta(images = names)))
