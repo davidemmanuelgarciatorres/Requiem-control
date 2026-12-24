@@ -231,12 +231,14 @@ class WakeService : Service() {
     /** Graba la orden hasta que hay silencio. null si nadie dijo nada. */
     private suspend fun record(mic: Mic, before: List<ShortArray>, gate: NoiseGate): ShortArray? = withContext(Dispatchers.IO) {
         beep(ToneGenerator.TONE_PROP_BEEP)
-        val all = before.toMutableList(); val end = Endpointer()
+        // «Booths, pausa» puede haber terminado antes de reconocer el nombre: entonces ya está grabado y no hay que esperar más.
+        val whole = before.count { gate.isLoud(Sound.rms(it)) } * Sound.MS >= 900
+        val all = before.toMutableList(); val end = Endpointer(patience = if (whole) 1500 else 5000)
         while (isActive && !hold) {
             val f = mic.frame() ?: return@withContext null
             all += f
             val state = end.feed(gate.isLoud(Sound.rms(f)), Sound.MS)
-            if (state == Endpointer.State.DONE) return@withContext all.fold(ShortArray(0)) { a, b -> a + b }
+            if (state == Endpointer.State.DONE || state == Endpointer.State.NOTHING && whole) return@withContext all.fold(ShortArray(0)) { a, b -> a + b }
             if (state == Endpointer.State.NOTHING) { beep(ToneGenerator.TONE_PROP_NACK); return@withContext null }
         }
         null

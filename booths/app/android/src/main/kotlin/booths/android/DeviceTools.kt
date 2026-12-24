@@ -13,8 +13,10 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -34,7 +36,7 @@ object DeviceTools {
     /** De una en una y en orden: dos toques a la vez en la misma pantalla no acaban bien. */
     private val turn = Mutex()
     suspend fun carryOut(a: Context, c: BoothsClient, action: Action) {
-        val (ok, detail) = try { true to turn.withLock { run(a, action) } } catch (e: CancellationException) { throw e } catch (e: Exception) { false to (e.message ?: "No se pudo.") }
+        val (ok, detail) = try { true to turn.withLock { withContext(Dispatchers.Main) { run(a, action) } } } catch (e: CancellationException) { throw e } catch (e: Exception) { false to (e.message ?: "No se pudo.") }
         c.deviceResult(action.id, ok, detail)
     }
 
