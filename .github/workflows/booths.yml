@@ -71,10 +71,12 @@ jobs:
           java-version: 21
           cache: gradle
       - run: pip install ./booths/server
+      - run: mkdir -p ~/.gradle/init.d && cp booths/app/gradle/espejo.gradle ~/.gradle/init.d/
       - name: Pruebas, lint y APK
         working-directory: booths/app
         env:
           BOOTHS_PYTHON: python
+          ROBOLECTRIC_REPO: https://maven-central.storage-download.googleapis.com/maven2
         run: ./gradlew --console=plain :shared:jvmTest :android:testDebugUnitTest :android:lintDebug :android:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -98,6 +100,7 @@ jobs:
           java-version: 21
           cache: gradle
       - run: pip install ./booths/server
+      - run: mkdir -p ~/.gradle/init.d && cp booths/app/gradle/espejo.gradle ~/.gradle/init.d/
       - run: shellcheck booths/app/emulador.sh
       - name: Compila la app, sus pruebas y la app de música de mentira
         working-directory: booths/app

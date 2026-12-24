@@ -23,12 +23,15 @@ adb shell wm dismiss-keyguard
 probar() { # nombre de la prueba [orden a mitad]
   echo "== $1"
   # Al arrancar la prueba Android reinicia la app: la accesibilidad se activa después, como haría el usuario.
+  adb shell settings delete secure enabled_accessibility_services
   ( sleep 5
     adb shell settings put secure enabled_accessibility_services $P/booths.android.Hands
     adb shell settings put secure accessibility_enabled 1
     if [ -n "${2:-}" ]; then sleep "$2"; adb shell input keyevent KEYCODE_SLEEP; fi ) &
+  local usuario=$!
   local salida
   salida=$(timeout 240 adb shell am instrument -w -e codigo "$CODIGO" -e class "booths.android.EmulatorTest#$1" $P.test/androidx.test.runner.AndroidJUnitRunner)
+  wait "$usuario"
   echo "$salida"
   grep -q '^OK (1 test)' <<<"$salida" || exit 1
 }
