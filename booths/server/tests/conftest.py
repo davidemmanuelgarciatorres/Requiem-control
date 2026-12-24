@@ -59,6 +59,9 @@ class FakeModel:
                 if isinstance(item, tuple):
                     self._json(item[0], {"type": "error", "error": {"type": "api_error", "message": item[1]}})
                     return
+                if isinstance(item, dict):
+                    self._json(200, item["json"])
+                    return
                 blocks = [{"type": "text", "text": item}] if isinstance(item, str) else item
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")

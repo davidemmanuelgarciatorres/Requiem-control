@@ -162,6 +162,9 @@ fun whenText(iso: String?): String = runCatching {
     } }
     OutlinedButton({ busy = true; a.attempt { checks = diagnostics() }.invokeOnCompletion { busy = false } }, enabled = !busy) { Text(if (busy) "Comprobando…" else "Comprobar todo") }
 
+    Section("Con la app cerrada")
+    PhoneSkills(a)
+
     Section("Este teléfono")
     PhonePermissions(a)
     var rate by remember { mutableFloatStateOf(a.store.rate) }

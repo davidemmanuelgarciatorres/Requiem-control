@@ -79,7 +79,9 @@ private val toolNames = mapOf(
     "web_read" to "Leer página", "research_report" to "Guardar informe", "file_list" to "Ver archivos", "file_read" to "Leer archivo",
     "file_write" to "Escribir archivo", "file_delete" to "Borrar archivo", "job_schedule" to "Programar trabajo", "device_alarm" to "Poner alarma",
     "device_timer" to "Temporizador", "device_calendar" to "Evento en el teléfono", "device_map" to "Mapa", "device_open_url" to "Abrir enlace",
-    "device_open_app" to "Abrir app", "device_share" to "Compartir", "device_notify" to "Notificación",
+    "device_open_app" to "Abrir app", "device_media_play" to "Poner música",
+    "device_media_control" to "Controlar la música", "device_screen" to "Usar una app", "device_screen_confirm" to "Pulsar un botón con consecuencias",
+    "device_share" to "Compartir", "device_notify" to "Notificación",
 )
 fun toolName(tool: String) = toolNames[tool] ?: tool
 

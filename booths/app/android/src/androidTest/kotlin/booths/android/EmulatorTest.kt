@@ -1,0 +1,110 @@
+package booths.android
+
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import booths.BoothsClient
+import booths.Sound
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Before
+import org.junit.runner.RunWith
+import org.vosk.Model
+import org.vosk.Recognizer
+import booths.Orders
+
+private const val APP = "Música Prueba"
+private const val PKG = "org.ejemplo.musica"
+
+/** En un Android de verdad (emulador), con los permisos que daría el usuario. Lo lanza emulador.sh, que también enciende el servidor. */
+@RunWith(AndroidJUnit4::class)
+class EmulatorTest {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val app: Context = inst.targetContext
+    private val store = Store(app)
+
+    private fun <T> until(what: String, seconds: Int = 40, get: () -> T?): T {
+        val end = SystemClock.elapsedRealtime() + seconds * 1000
+        while (SystemClock.elapsedRealtime() < end) { get()?.let { return it }; Thread.sleep(200) }
+        throw AssertionError("No llegó: $what")
+    }
+    private fun hands() = until("el servicio de accesibilidad") { Hands.active }
+    private fun act(action: String, ref: Int? = null, text: String = "", submit: Boolean = false) = runBlocking { hands().act(action, if (action == "open") APP else "", ref, text, submit) }
+    private fun ref(screen: String, label: String) = Regex("\\[(\\d+)] [^:]+: ${Regex.escape(label)}(\n|$)").find(screen)?.groupValues?.get(1)?.toInt() ?: throw AssertionError("No está «$label» en:\n$screen")
+    private fun wav(name: String): ShortArray { val b = inst.context.assets.open(name).readBytes(); return ShortArray((b.size - 44) / 2) { (b[44 + it * 2].toInt() and 255 or (b[45 + it * 2].toInt() shl 8)).toShort() } }
+    private fun model() { if (!WakeModel.ready(app)) runBlocking { WakeModel.download(app) { } } }
+
+    @Before fun clean() { store.handsApps = emptySet() }
+
+    @Test fun usa_una_app_de_principio_a_fin() {
+        assertFailsWith<DeviceError> { act("open") } // sin marcarla, no
+        store.handsApps = setOf(PKG)
+        var s = act("open"); android.util.Log.i("prueba", s)
+        act("type", ref(s, "Buscar"), "gatos", submit = true); s = act("read"); android.util.Log.i("prueba", s)
+        s = act("tap", ref(s, "gatos 2"))
+        assertTrue("Suena gatos 2" in s, s)
+        val further = act("scroll_down"); assertTrue(further != s, further)
+        s = act("scroll_up")
+        val send = ref(s, "Enviar")
+        assertTrue("device_screen_confirm" in assertFailsWith<DeviceError> { act("tap", send) }.message!!)
+        act("read")
+        assertTrue("Enviado" in runBlocking { hands().confirmed(send, "Enviar") })
+        act("home")
+        assertFailsWith<DeviceError> { act("read") } // la pantalla de inicio no está marcada
+    }
+
+    @Test fun pone_musica_sin_abrir_la_app() {
+        val said = runBlocking { withContext(Dispatchers.Main) { Media.play(app, store, "Cielito lindo", APP, false) } }
+        assertEquals("Suena «Cielito lindo» de Artista en $APP.", said)
+        assertEquals(said, Media.control(app, "what"))
+        Media.control(app, "pause"); until("la pausa") { if (Media.control(app, "what") == "No suena nada.") true else null }
+        assertEquals("Suena «La bamba» de Artista en $APP.", runBlocking { withContext(Dispatchers.Main) { Media.play(app, store, "La bamba", "", false) } }) // recuerda la app
+        Media.control(app, "pause")
+        Hands.active?.view()?.let { assertTrue(it.packageName != PKG) }
+    }
+
+    @Test fun el_oido_distingue_el_nombre() {
+        model()
+        Model(WakeModel.dir(app).path).use { m -> Recognizer(m, Sound.RATE.toFloat(), Orders.GRAMMAR).use { r ->
+            fun heard(name: String) = Ear(r).let { ear -> (List(10) { ShortArray(Sound.FRAME) } + wav(name).toList().chunked(Sound.FRAME) { it.toShortArray() } + List(15) { ShortArray(Sound.FRAME) }).filter { it.size == Sound.FRAME }.any(ear::feed) }
+            assertTrue(heard("orden.wav")); assertFalse(heard("charla.wav"))
+        } }
+    }
+
+    /** Lo que pidió el usuario, entero: pantalla apagada, app cerrada, «Booths, pon cierta canción en tal app». */
+    @Test fun con_la_pantalla_apagada_oye_la_orden_y_pone_la_cancion() {
+        model()
+        val args = InstrumentationRegistry.getArguments()
+        val url = "http://127.0.0.1:8765"
+        val p = runBlocking { BoothsClient(url, null).pair(args.getString("codigo")!!, "Emulador", "America/Mexico_City") }
+        store.session = Session(url, p.id, p.name, p.token); store.wake = true
+        val frames = ArrayDeque(List(20) { ShortArray(Sound.FRAME) } + wav("orden.wav").toList().chunked(Sound.FRAME) { it.toShortArray() }.filter { it.size == Sound.FRAME })
+        var next = SystemClock.elapsedRealtime()
+        val real = WakeService.microphone
+        val opened = java.util.concurrent.atomic.AtomicBoolean()
+        WakeService.microphone = { real()?.also { it.release(); opened.set(true) }?.let { object : Mic { // el micrófono de verdad también se abre
+            override fun frame(): ShortArray { next = maxOf(next + 100, SystemClock.elapsedRealtime()); SystemClock.sleep((next - SystemClock.elapsedRealtime()).coerceAtLeast(0)); return if (screenOff()) frames.removeFirstOrNull() ?: ShortArray(Sound.FRAME) else ShortArray(Sound.FRAME) }
+            override fun release() = Unit
+        } } }
+        try {
+            // Como el usuario: abre BOOTHS, y luego lo deja.
+            app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            until("el servicio") { app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.firstOrNull { it.notification.extras.getString("android.title") == "BOOTHS está escuchando" } }
+            until("el micrófono abierto") { opened.get().takeIf { it } }
+            until("la pantalla apagada por emulador.sh", 90) { screenOff().takeIf { it } }
+            val playing = until("la canción", 60) { runCatching { Media.control(app, "what") }.getOrNull()?.takeIf { APP in it } }
+            android.util.Log.i("prueba", playing)
+            assertTrue("cielito lindo" in playing.lowercase(), playing); assertTrue(screenOff())
+        } finally { WakeService.microphone = real; store.wake = false; WakeService.stop(app); Media.control(app, "pause") }
+    }
+    private fun screenOff() = !app.getSystemService(PowerManager::class.java).isInteractive
+}

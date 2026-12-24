@@ -11,8 +11,9 @@ android {
         minSdk = 26
         // Con 37, Android 17 bloquea la red local salvo permiso ACCESS_LOCAL_NETWORK, y el servidor suele estar en ella.
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 2
+        versionName = "0.2.0"
         // ML Kit trae librerías nativas para cada procesador: solo las de teléfonos reales y el emulador.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -48,10 +49,14 @@ dependencies {
     implementation(libs.work)
     implementation(libs.coroutines.android)
     implementation(libs.mlkit.text)
+    implementation(libs.vosk) // trae JNA, su puente con la librería nativa
     testImplementation(kotlin("test-junit"))
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test)
     testImplementation(libs.robolectric)
+    androidTestImplementation(kotlin("test-junit"))
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.test.junit)
     debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
 }

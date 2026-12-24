@@ -30,8 +30,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from booths import __version__, clock
 from booths.config import Config
 from booths.core.app import SECRET_NAMES, Core
+from booths.core.costs import BudgetExceeded
 from booths.core.intent import Tier
 from booths.core.orchestrator import Conflict
+from booths.core.providers import ProviderError
 from booths.db import Row, new_id
 from booths.engines.diagnostics import Diagnostics
 from booths.engines.memory import Kind
@@ -68,6 +70,8 @@ class ChatIn(Body):
     capabilities: list[str] = Field([], max_length=30)
     tier: Tier | None = None
     client_key: str | None = Field(None, max_length=64)
+    voice: bool = False
+    locked: bool = False
 
 
 class DecisionIn(Body):
@@ -76,7 +80,7 @@ class DecisionIn(Body):
 
 class DeviceIn(Body):
     ok: bool
-    detail: str = Field("", max_length=1000)
+    detail: str = Field("", max_length=8000)
 
 
 class MemoryIn(Body):
@@ -272,7 +276,20 @@ async def chat(core: C, s: S, body: ChatIn) -> Row:
     return await core.orchestrator.start(
         body.text, conversation_id=body.conversation_id, images=body.images, capabilities=set(body.capabilities),
         tier=body.tier, client_key=body.client_key, actor=s["name"], device=s["id"],
+        voice=body.voice, locked=body.locked,
     )  # fmt: skip
+
+
+@api.post("/voice")
+async def voice(core: C, file: Annotated[UploadFile, File()]) -> Row:
+    """Pasa a texto una orden hablada (WAV corto). El audio no se guarda."""
+    data = await _bytes(file)
+    if len(data) > 2_000_000 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise HTTPException(422, "El audio debe ser un WAV de menos de 2 MB.")
+    try:
+        return {"text": await core.transcribe(data)}
+    except (ProviderError, BudgetExceeded) as e:
+        raise HTTPException(503, str(e)) from e
 
 
 @api.get("/runs/{id_}")

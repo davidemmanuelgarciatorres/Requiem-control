@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Prueba BOOTHS en un Android ya arrancado (adb): permisos reales, app de música de mentira y servidor sin IA en este equipo.
+set -euo pipefail
+cd "$(dirname "$0")"
+PY=${BOOTHS_PYTHON:-python3}
+DATOS=$(mktemp -d); export BOOTHS_DATA_DIR=$DATOS BOOTHS_PORT=8765
+"$PY" -m booths.cli serve >"$DATOS/servidor.log" 2>&1 &
+SERVIDOR=$!
+trap 'kill $SERVIDOR; adb logcat -d -s booths prueba AndroidRuntime | tail -n 80' EXIT
+for _ in $(seq 60); do curl -sf http://127.0.0.1:8765/api/health >/dev/null && break; sleep 0.5; done
+CODIGO=$("$PY" -m booths.cli pair | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -n 1)
+
+P=booths.assistant
+adb install -r -g android/build/outputs/apk/debug/android-debug.apk
+adb install -r android/build/outputs/apk/androidTest/debug/android-debug-androidTest.apk
+adb install -r prueba/build/outputs/apk/debug/prueba-debug.apk
+adb reverse tcp:8765 tcp:8765
+adb shell cmd notification allow_listener $P/booths.android.MediaAccess
+adb shell settings put system screen_off_timeout 1800000
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+
+probar() { # nombre de la prueba [orden a mitad]
+  echo "== $1"
+  # Al arrancar la prueba Android reinicia la app: la accesibilidad se activa después, como haría el usuario.
+  ( sleep 5
+    adb shell settings put secure enabled_accessibility_services $P/booths.android.Hands
+    adb shell settings put secure accessibility_enabled 1
+    if [ -n "${2:-}" ]; then sleep "$2"; adb shell input keyevent KEYCODE_SLEEP; fi ) &
+  local salida
+  salida=$(timeout 240 adb shell am instrument -w -e codigo "$CODIGO" -e class "booths.android.EmulatorTest#$1" $P.test/androidx.test.runner.AndroidJUnitRunner)
+  echo "$salida"
+  grep -q '^OK (1 test)' <<<"$salida" || exit 1
+}
+probar el_oido_distingue_el_nombre
+probar pone_musica_sin_abrir_la_app
+probar usa_una_app_de_principio_a_fin
+probar con_la_pantalla_apagada_oye_la_orden_y_pone_la_cancion 25
+echo "Emulador: todo correcto"

@@ -33,6 +33,10 @@ HISTORY_CHARS = {"economico": 8_000, "equilibrado": 24_000, "maximo": 60_000}
 MAX_OUTPUT = {"economy": 6000, "standard": 10000, "advanced": 16000}
 APPROVAL_TTL, DEVICE_TTL = timedelta(hours=24), timedelta(minutes=10)
 TOOL_TIMEOUT = 90
+SCREEN_STEPS = 18  # manejar una app necesita más pasos que una consulta
+# Con el teléfono bloqueado puede estar hablando cualquiera: nada que lea datos del usuario ni los cambie.
+LOCKED_TOOLS = {"calculate", "reminder_add", "research_search", "device_alarm", "device_timer", "device_media_play",
+                "device_media_control", "device_screen", "device_screen_confirm"}  # fmt: skip
 TARGETS = {
     "memory": ("memories", "content"), "project": ("projects", "title"), "task": ("tasks", "title"),
     "calendar": ("events", "title"), "reminder": ("reminders", "text"), "document": ("documents", "title"),
@@ -107,11 +111,13 @@ class Orchestrator:
         self, text: str, *, conversation_id: str | None = None, images: list[str] | None = None,
         capabilities: set[str] | None = None, tier: Tier | None = None, client_key: str | None = None,
         kind: str = "chat", actor: str = "usuario", max_cost: float | None = None, title: str | None = None,
-        device: str | None = None,
+        device: str | None = None, voice: bool = False, locked: bool = False,
     ) -> Row:  # fmt: skip
         images = images or []
         if client_key and (old := self.db.value("SELECT id FROM runs WHERE client_key=?", client_key)):
             return self.public(old)  # reenvío del mismo mensaje: no se paga dos veces
+        if locked and conversation_id and not self._answers_pending(conversation_id, text):
+            conversation_id = None  # lo hablado antes no se le cuenta a quien coja un teléfono bloqueado
         if conversation_id:
             if not self.db.one("SELECT 1 FROM conversations WHERE id=?", conversation_id):
                 raise KeyError(conversation_id)
@@ -136,7 +142,8 @@ class Orchestrator:
             "user_text": text, "images": images, "capabilities": sorted(capabilities or ()), "tier": level,
             "effort": "medium" if is_complex(text) or level != "economy" else "low",
             "max_cost": s.run_budget if max_cost is None else min(max_cost, s.run_budget), "actor": actor,
-            "allowed_urls": [], "pending": [], "messages": None, "seconds": 0.0, "repeats": {},
+            "voice": voice, "locked": locked, "allowed_urls": [], "pending": [], "messages": None, "seconds": 0.0, "repeats": {},
+            "used": [],
         }  # fmt: skip
         with self.db.tx():
             self.db.insert("runs", {
@@ -178,6 +185,10 @@ class Orchestrator:
         return len(rows)
 
     # --- decisiones del usuario y del dispositivo ---
+    def _answers_pending(self, conversation_id: str, text: str) -> bool:
+        return yes_no(text) is not None and bool(self.db.one(
+            "SELECT 1 FROM runs WHERE conversation_id=? AND status='esperando'", conversation_id))  # fmt: skip
+
     def _answer_by_text(self, run_id: str, answer: bool, actor: str) -> bool:
         """«Sí» o «no» por voz/texto vale si hay una sola petición y no es destructiva (esas exigen el botón)."""
         rows = self.db.all("SELECT * FROM actions WHERE run_id=? AND status='pendiente'", run_id)
@@ -209,7 +220,7 @@ class Orchestrator:
         owner = self.db.value("SELECT device FROM runs WHERE id=?", a["run_id"])
         if owner and owner != device:
             raise Conflict("Esa acción le toca al dispositivo que la pidió.")
-        content = {"ok": ok, "detail": detail[:1000]}
+        content = {"ok": ok, "detail": detail[: 8000 if a["tool"].startswith("device_screen") else 1000]}
         changed = self.db.run(
             "UPDATE actions SET status=?, result=?, finished_at=? WHERE id=? AND status='dispositivo'",
             "hecha" if ok else "fallida", dumps(content), clock.iso(), action_id,
@@ -290,7 +301,11 @@ class Orchestrator:
             st["messages"], cost = await self._prepare(run_id, row["conversation_id"], st)
             st["system"] = system_prompt(limits.humor)
             tainted = bool(st["images"])  # una imagen también puede traer órdenes escritas
-            st["tools"] = [t.definition() for t in self.core.tools.offered(set(st["capabilities"]))]
+            st["tools"] = [
+                t.definition()
+                for t in self.core.tools.offered(set(st["capabilities"]))
+                if not st["locked"] or t.name in LOCKED_TOOLS
+            ]
             save()
 
         while True:
@@ -306,7 +321,8 @@ class Orchestrator:
                 st["pending"] = []
                 save()
 
-            last = steps >= limits.max_steps - 1 or time.monotonic() - started > limits.max_run_seconds
+            extra = SCREEN_STEPS if any(k.startswith("device_screen") for k in st["used"]) else 0
+            last = steps >= limits.max_steps + extra - 1 or time.monotonic() - started > limits.max_run_seconds
             if last and st["messages"][-1]["role"] == "user" and steps:
                 st["messages"][-1]["content"].append({
                     "type": "text", "text": "[Sistema: límite de pasos alcanzado. Responde ya con lo que tengas y di "
@@ -377,11 +393,16 @@ class Orchestrator:
 
         local = clock.now().astimezone(clock.zone(s.timezone))
         context = [f"Ahora: {local:%Y-%m-%dT%H:%M} ({s.timezone}, día {local:%u} de la semana, 1=lunes)."]
-        if s.user_name:
+        if st["voice"]:
+            context.append("Te hablan por voz y no miran la pantalla: contesta en una o dos frases, sin listas.")
+        if st["locked"]:
+            context.append("El teléfono está bloqueado: no tienes acceso a datos personales. Si hacen falta, pide "
+                           "que lo desbloqueen.")  # fmt: skip
+        if s.user_name and not st["locked"]:
             context.append(f"Usuario: {s.user_name}.")
         if summary:
             context.append(f"Resumen de lo hablado antes: {summary}")
-        if memories := await self.core.memory.context(st["user_text"]):
+        if not st["locked"] and (memories := await self.core.memory.context(st["user_text"])):
             context.append("Recuerdos guardados por el usuario:")
             context += [f"- {m['subject']}: {m['content']}" for m in memories]
         messages.append({
@@ -533,7 +554,10 @@ class Orchestrator:
         try:
             if not tool or call["name"] not in offered:
                 raise ToolError("Esa herramienta no está disponible.")
-            if st["repeats"][fingerprint] > 2:
+            if tool.name not in st["used"]:
+                st["used"].append(tool.name)
+            # Desplazarse tres veces seguidas en una app es normal; repetir una consulta, no.
+            if st["repeats"][fingerprint] > (8 if tool.name == "device_screen" else 2):
                 raise ToolError(
                     "Ya se intentó dos veces lo mismo. Cambia de enfoque o explícale al usuario el problema."
                 )

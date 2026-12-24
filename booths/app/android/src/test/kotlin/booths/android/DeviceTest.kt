@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 class DeviceTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    private fun run(tool: String, input: String) = DeviceTools.run(activity, Action("a", "r", tool, "dispositivo", input = boothsJson.parseToJsonElement(input).jsonObject))
+    private fun run(tool: String, input: String) = kotlinx.coroutines.runBlocking { DeviceTools.run(activity, Action("a", "r", tool, "dispositivo", input = boothsJson.parseToJsonElement(input).jsonObject)) }
     private fun started(): Intent = shadowOf(activity).nextStartedActivity
 
     @BeforeTest fun keys() { FakeKeystore.install(); shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS) }

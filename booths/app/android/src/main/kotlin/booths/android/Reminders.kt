@@ -40,6 +40,7 @@ class BoothsApp : Application(), Configuration.Provider {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(Notices.REMINDERS, "Recordatorios", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(Notices.GENERAL, "Avisos de BOOTHS", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(Notices.LISTENING, "Escuchando «Booths»", NotificationManager.IMPORTANCE_LOW))
         if (Store(this).session != null) SyncWorker.schedule(this)
     }
 }
@@ -47,6 +48,7 @@ class BoothsApp : Application(), Configuration.Provider {
 object Notices {
     const val REMINDERS = "recordatorios"
     const val GENERAL = "avisos"
+    const val LISTENING = "escucha"
     fun allowed(c: Context) = NotificationManagerCompat.from(c).areNotificationsEnabled() &&
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
@@ -120,6 +122,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED))
             Reminders.arm(context, Store(context))
+        if (intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) WakeService.askToResume(context)
     }
 }
 

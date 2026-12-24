@@ -111,6 +111,18 @@ class Core:
                 out.append((self.provider(name), self.model_for(name, tier)))
         return [*out, (LimitedProvider(self.settings), "reglas locales")]
 
+    async def transcribe(self, wav: bytes) -> str:
+        """Con Gemini. Sin él, el teléfono usa su reconocedor local."""
+        provider = self.provider("gemini")
+        assert isinstance(provider, GeminiProvider)
+        model = self.settings.current.gemini_model
+        tokens = 32 * len(wav) // 32_000 + 200  # Gemini cuenta 32 tokens por segundo; el WAV son 32 kB/s
+        self.costs.affordable_output("gemini", model, tokens, 300, self.settings.current.run_budget)
+        text, used_in, used_out = await provider.transcribe(model, wav)
+        self.costs.record(provider="gemini", model=model, purpose="voz", run_id=None, input_tokens=used_in or tokens,
+                          output_tokens=used_out, estimated=not used_in)  # fmt: skip
+        return text
+
     def _embedder(self) -> tuple[CompatibleProvider, str] | None:
         s = self.settings.current
         if not s.compatible_url or not s.compatible_embeddings:

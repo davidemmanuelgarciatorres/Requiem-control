@@ -38,6 +38,17 @@ class Store(context: Context) {
         get() = prefs.getFloat("rate", 1f)
         set(v) = prefs.edit { putFloat("rate", v) }
 
+    var musicApp: String?
+        get() = prefs.getString("music", null)
+        set(v) = prefs.edit { putString("music", v) }
+    /** Apps que el usuario deja manejar a BOOTHS. Ninguna de entrada. */
+    var handsApps: Set<String>
+        get() = prefs.getStringSet("hands", emptySet()).orEmpty().toSet()
+        set(v) = prefs.edit { putStringSet("hands", v) }
+    var wake: Boolean
+        get() = prefs.getBoolean("wake", false)
+        set(v) = prefs.edit { putBoolean("wake", v) }
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

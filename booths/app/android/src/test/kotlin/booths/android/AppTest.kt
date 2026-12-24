@@ -90,7 +90,7 @@ class AppTest {
         val alarms = mutableListOf<android.content.Intent>()
         fun collect() = ui.activityRule.scenario.onActivity { a -> generateSequence { shadowOf(a).nextStartedActivity }.filterTo(alarms) { it.action == AlarmClock.ACTION_SET_ALARM } }
         ui.waitUntil(15_000) { collect(); alarms.isNotEmpty() }
-        see("Hecho."); collect()
+        see("Alarma pedida a la app de reloj para las 07:30."); collect()
         assertEquals(30, alarms.single().getIntExtra(AlarmClock.EXTRA_MINUTES, 0)) // una sola vez
         say("recuérdame comprar pan mañana a las 9"); see("Te aviso el")
         say("Recuerda que prefiero reuniones por la tarde"); see("Apuntado")

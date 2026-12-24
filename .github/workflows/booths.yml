@@ -83,6 +83,38 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Un Android de verdad (emulado): escuchar con la pantalla apagada, música sin abrir la app y manejar otra app.
+  emulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: pip install ./booths/server
+      - run: shellcheck booths/app/emulador.sh
+      - name: Compila la app, sus pruebas y la app de música de mentira
+        working-directory: booths/app
+        run: ./gradlew --console=plain :android:assembleDebug :android:assembleDebugAndroidTest :prueba:assembleDebug
+      - name: Arranca Android
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          BIN=$ANDROID_HOME/cmdline-tools/latest/bin; IMG="system-images;android-35;default;x86_64"
+          yes | "$BIN/sdkmanager" emulator platform-tools "$IMG" > /dev/null
+          echo no | "$BIN/avdmanager" create avd -n p -k "$IMG" -d pixel_5
+          nohup "$ANDROID_HOME/emulator/emulator" -avd p -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulador.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+      - run: booths/app/emulador.sh
+        env:
+          BOOTHS_PYTHON: python
+
   # El servidor en el propio teléfono: el instalador real dentro de Termux, en un procesador ARM como el de un móvil.
   telefono:
     runs-on: ubuntu-24.04-arm

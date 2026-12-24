@@ -14,6 +14,15 @@ from booths.engines.knowledge import ExtractError, ocr
 from booths.settings import SettingsStore
 
 DAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+MEDIA = {
+    r"(?:pausa|para|quita|deten)(?: la (?:musica|cancion))?": "pause",
+    r"(?:sigue|continua|reanuda)(?: (?:con )?la musica)?": "play",
+    r"(?:siguiente|pasa|cambia)(?: (?:de |la )?cancion)?": "next",
+    r"(?:la )?(?:cancion )?anterior": "previous",
+    r"(?:sube|mas alto)(?: (?:el volumen|la musica))?": "louder",
+    r"(?:baja|mas bajo)(?: (?:el volumen|la musica))?": "quieter",
+    r"que (?:cancion )?(?:suena|esta sonando)": "what",
+}
 HELP = (
     "Ahora mismo voy sin modelo de IA, así que me limito a lo práctico: recordatorios («recuérdame llamar a Ana mañana "
     "a las 9»), alarmas, temporizadores, tareas, cálculos, tu agenda («¿qué tengo hoy?»), «recuerda que…», «busca … en "
@@ -131,6 +140,12 @@ class LimitedProvider:
             if not found:
                 return "¿A qué hora la alarma?"
             return "device_alarm", {"hour": found[0].hour, "minute": found[0].minute}
+        if m := re.match(r"^(?:pon|ponme|reproduce|toca)\s+(?:la cancion |musica de |una cancion de |a )?(.+)", t):
+            query, _, app = m[1].rpartition(" en ")
+            return "device_media_play", {"query": (query or app)[:200], "app": app[:60] if query else ""}
+        for pattern, action in MEDIA.items():
+            if re.fullmatch(pattern, t):
+                return "device_media_control", {"action": action}
         if m := re.match(r"^(?:como llego a|llevame a|navega a|ruta a)\s+(.+)", t):
             return "device_map", {"query": m[1], "navigate": True}
         if m := re.match(r"^(?:crea|agrega|anade|apunta|nueva)\s+(?:una\s+|la\s+)?tarea:?\s*(?:de\s+)?(.+)", t):
@@ -171,6 +186,8 @@ class LimitedProvider:
             d = json.loads(raw)
         except json.JSONDecodeError:
             return str(raw)
+        if tool.startswith("device_"):
+            return str(d.get("detail") or "Hecho.")
         if tool == "calculate":
             return f"{d['result']}."
         if tool == "reminder_add":

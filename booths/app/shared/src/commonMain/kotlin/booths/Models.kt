@@ -44,7 +44,7 @@ val boothsJson = Json { ignoreUnknownKeys = true; coerceInputValues = true; enco
 
 @Serializable data class ChatRequest(
     val text: String, @SerialName("conversation_id") val conversationId: String? = null, val images: List<String> = emptyList(),
-    val capabilities: List<String> = emptyList(), @SerialName("client_key") val clientKey: String,
+    val capabilities: List<String> = emptyList(), @SerialName("client_key") val clientKey: String, val voice: Boolean = false, val locked: Boolean = false,
 )
 
 @Serializable data class Status(

@@ -525,6 +525,30 @@ class AppArgs(Args):
     name: Short = Field(description="Nombre visible de la app instalada")
 
 
+class PlayArgs(Args):
+    query: str = Field("", max_length=200, description="Canción, artista o lista. Vacío: seguir con lo que hubiera")
+    app: str = Field("", max_length=60, description="App de música. Vacío: la última que usó")
+    may_open: bool = Field(False, description="True solo si el usuario acepta que se abra la app en pantalla")
+
+
+class MediaControlArgs(Args):
+    action: Literal["play", "pause", "next", "previous", "louder", "quieter", "what"]
+
+
+class ScreenArgs(Args):
+    action: Literal["open", "read", "tap", "type", "scroll_down", "scroll_up", "back", "home"]
+    app: str = Field("", max_length=60, description="Con open: nombre de la app")
+    ref: int | None = Field(None, ge=1, le=500, description="Con tap o type: número del elemento en la última lectura")
+    text: str = Field("", max_length=500, description="Con type: qué escribir. Con open: qué buscar dentro de la app")
+    submit: bool = Field(False, description="Con type: pulsar Intro después")
+
+
+class SensitiveTapArgs(Args):
+    ref: int = Field(ge=1, le=500, description="Número del elemento en la última lectura")
+    label: Short = Field(description="Texto exacto del botón, tal como se leyó")
+    purpose: Short = Field(description="Qué pasará al pulsarlo, con destinatario o importe si los hay")
+
+
 class ShareArgs(Args):
     text: str = Field(min_length=1, max_length=5000)
 
@@ -608,6 +632,16 @@ def register(reg: Registry) -> None:
         Tool("device_open_url", "Abre una dirección en el navegador del dispositivo.", OpenUrlArgs, C,
              category="dispositivo"),
         Tool("device_open_app", "Abre una app instalada.", AppArgs, W, category="dispositivo"),
+        Tool("device_media_play", "Pone música o audio en una app del teléfono sin abrirla en pantalla. Úsala siempre para "
+             "«pon tal canción». Si la app no lo permite, lo dice.", PlayArgs, W, contained=True, category="dispositivo"),
+        Tool("device_media_control", "Pausa, sigue, cambia de canción, sube o baja el volumen, o dice qué suena.",
+             MediaControlArgs, W, contained=True, external=True, category="dispositivo"),
+        # contained: el teléfono solo la acepta en las apps que el usuario activó, y no pulsa botones sensibles con ella.
+        Tool("device_screen", "Usa una app del teléfono: la abre, lee la pantalla como lista numerada, toca, escribe y se "
+             "desplaza. Cada acción devuelve la pantalla nueva.", ScreenArgs, W, contained=True, external=True,
+             category="dispositivo"),
+        Tool("device_screen_confirm", "Pulsa un botón con consecuencias (enviar, publicar, comprar, llamar, borrar). El "
+             "sistema pide permiso al usuario.", SensitiveTapArgs, C, external=True, category="dispositivo"),
         Tool("device_share", "Abre el menú de compartir con un texto. El usuario elige a quién.", ShareArgs, W,
              category="dispositivo"),
         Tool("device_notify", "Muestra una notificación en el dispositivo.", NotifyArgs, W, category="dispositivo"),

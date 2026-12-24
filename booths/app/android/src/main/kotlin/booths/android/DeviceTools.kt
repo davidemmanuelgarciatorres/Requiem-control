@@ -1,16 +1,20 @@
 package booths.android
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import booths.Action
+import booths.BoothsClient
 import java.text.Normalizer
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -20,12 +24,26 @@ class DeviceError(message: String) : Exception(message)
 
 /** Acciones reales en el teléfono, siempre mediante las apps del sistema. El texto devuelto dice solo lo que se sabe seguro. */
 object DeviceTools {
-    val names = listOf("device_alarm", "device_timer", "device_calendar", "device_map", "device_open_url", "device_open_app", "device_share", "device_notify")
+    val names = listOf("device_alarm", "device_timer", "device_calendar", "device_map", "device_open_url", "device_open_app", "device_share", "device_notify",
+        "device_media_play", "device_media_control", "device_screen", "device_screen_confirm")
 
-    fun run(a: Activity, action: Action): String {
+    /** Una acción se hace una sola vez, aunque la vean a la vez la app y el servicio que escucha. */
+    private val claimed = mutableSetOf<String>()
+    fun claim(id: String) = synchronized(claimed) { claimed.add(id) }
+
+    /** De una en una y en orden: dos toques a la vez en la misma pantalla no acaban bien. */
+    private val turn = Mutex()
+    suspend fun carryOut(a: Context, c: BoothsClient, action: Action) {
+        val (ok, detail) = try { true to turn.withLock { run(a, action) } } catch (e: CancellationException) { throw e } catch (e: Exception) { false to (e.message ?: "No se pudo.") }
+        c.deviceResult(action.id, ok, detail)
+    }
+
+    /** `a`: la actividad si BOOTHS está en pantalla; si no, el servicio. */
+    suspend fun run(a: Context, action: Action): String {
         fun text(k: String) = action.input[k]?.jsonPrimitive?.contentOrNull.orEmpty()
         fun int(k: String) = action.input[k]?.jsonPrimitive?.intOrNull ?: throw DeviceError("Falta el dato «$k».")
-        fun start(i: Intent, missing: String) = try { a.startActivity(i) } catch (_: ActivityNotFoundException) { throw DeviceError(missing) }
+        fun flag(k: String) = action.input[k]?.jsonPrimitive?.booleanOrNull == true
+        suspend fun start(i: Intent, missing: String) { if (a !is Activity && !action.tool.startsWith("device_alarm") && action.tool != "device_timer") Unlock.ensure(a); Apps.launch(a, i, missing) }
         return when (action.tool) {
             "device_alarm" -> {
                 start(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, int("hour")).putExtra(AlarmClock.EXTRA_MINUTES, int("minute"))
@@ -48,7 +66,9 @@ object DeviceTools {
             "device_map" -> {
                 val q = Uri.encode(text("query"))
                 val go = action.input["navigate"]?.jsonPrimitive?.booleanOrNull == true
-                try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (go) "google.navigation:q=$q" else "geo:0,0?q=$q"))) } catch (_: ActivityNotFoundException) {
+                val direct = Intent(Intent.ACTION_VIEW, Uri.parse(if (go) "google.navigation:q=$q" else "geo:0,0?q=$q"))
+                try { start(direct, SIN_MAPAS) } catch (e: DeviceError) {
+                    if (e.message != SIN_MAPAS) throw e
                     start(Intent(Intent.ACTION_VIEW, Uri.parse(if (go) "https://www.google.com/maps/dir/?api=1&destination=$q" else "https://www.google.com/maps/search/?api=1&query=$q")), "No hay app de mapas ni navegador.")
                 }
                 "Mapa abierto."
@@ -59,7 +79,16 @@ object DeviceTools {
                 start(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE), "No hay navegador.")
                 "Enlace abierto."
             }
-            "device_open_app" -> openApp(a, text("name"))
+            "device_open_app" -> {
+                val apps = Apps.installed(a)
+                val label = pickApp(text("name"), apps.keys)
+                start(a.packageManager.getLaunchIntentForPackage(apps.getValue(label)) ?: throw DeviceError("$label no se puede abrir."), "$label no se puede abrir.")
+                "$label abierta. Solo eso: dentro no se ha hecho nada."
+            }
+            "device_media_play" -> Media.play(a, Store(a), text("query"), text("app"), flag("may_open"))
+            "device_media_control" -> Media.control(a, text("action"))
+            "device_screen" -> Hands.require().act(text("action"), text("app"), action.input["ref"]?.jsonPrimitive?.intOrNull, text("text"), flag("submit"))
+            "device_screen_confirm" -> Hands.require().confirmed(int("ref"), text("label"))
             "device_share" -> {
                 start(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text("text")), null), "No hay con qué compartir.")
                 "Menú de compartir abierto. El usuario decide a quién."
@@ -70,13 +99,7 @@ object DeviceTools {
         }
     }
 
-    private fun openApp(a: Activity, name: String): String {
-        val pm = a.packageManager
-        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).associateBy({ it.loadLabel(pm).toString() }, { it.activityInfo.packageName })
-        val label = pickApp(name, apps.keys)
-        a.startActivity(pm.getLaunchIntentForPackage(apps.getValue(label)) ?: throw DeviceError("$label no se puede abrir."))
-        return "$label abierta."
-    }
+    private const val SIN_MAPAS = "No hay app de mapas."
 
     fun pickApp(name: String, labels: Collection<String>): String {
         fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().trim()

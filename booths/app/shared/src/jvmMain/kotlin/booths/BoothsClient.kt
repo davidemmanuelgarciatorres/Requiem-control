@@ -69,24 +69,26 @@ class BoothsClient(val base: String, private val token: String?) {
     suspend fun me(): Me = get("/me")
     suspend fun unpair(session: String) { raw("DELETE", "/sessions/$session") }
 
-    suspend fun chat(text: String, conversation: String?, images: List<String>, capabilities: List<String>, key: String = UUID.randomUUID().toString()): Run =
-        send("POST", "/chat", boothsJson.encodeToJsonElement(ChatRequest(text, conversation, images, capabilities, key)).jsonObject)
+    suspend fun chat(text: String, conversation: String?, images: List<String>, capabilities: List<String>, key: String = UUID.randomUUID().toString(), voice: Boolean = false, locked: Boolean = false): Run =
+        send("POST", "/chat", boothsJson.encodeToJsonElement(ChatRequest(text, conversation, images, capabilities, key, voice, locked)).jsonObject)
     suspend fun run(id: String): Run = get("/runs/$id")
     suspend fun cancel(id: String): Run = send("POST", "/runs/$id/cancel")
     suspend fun decide(action: String, approve: Boolean): Run = send("POST", "/actions/$action/decision", buildJsonObject { put("approve", approve) })
     suspend fun deviceResult(action: String, ok: Boolean, detail: String): Run =
-        send("POST", "/actions/$action/result", buildJsonObject { put("ok", ok); put("detail", detail.take(1000)) })
+        send("POST", "/actions/$action/result", buildJsonObject { put("ok", ok); put("detail", detail.take(8000)) })
 
     suspend fun conversations(): List<Conversation> = get("/conversations")
     suspend fun conversation(id: String): ConversationDetail = get("/conversations/$id")
     suspend fun deleteConversation(id: String) { raw("DELETE", "/conversations/$id") }
 
-    suspend fun uploadImage(jpeg: ByteArray): String {
+    private suspend fun upload(path: String, name: String, type: String, bytes: ByteArray, answer: String): String {
         val boundary = "booths-${UUID.randomUUID()}"
-        val head = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"foto.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
-        val r = raw("POST", "/images", "multipart/form-data; boundary=$boundary", head.encodeToByteArray() + jpeg + "\r\n--$boundary--\r\n".encodeToByteArray())
-        return boothsJson.parseToJsonElement(r.decodeToString()).jsonObject.getValue("image").jsonPrimitive.content
+        val head = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\nContent-Type: $type\r\n\r\n"
+        val r = raw("POST", path, "multipart/form-data; boundary=$boundary", head.encodeToByteArray() + bytes + "\r\n--$boundary--\r\n".encodeToByteArray())
+        return boothsJson.parseToJsonElement(r.decodeToString()).jsonObject.getValue(answer).jsonPrimitive.content
     }
+    suspend fun uploadImage(jpeg: ByteArray): String = upload("/images", "foto.jpg", "image/jpeg", jpeg, "image")
+    suspend fun transcribe(wav: ByteArray): String = upload("/voice", "orden.wav", "audio/wav", wav, "text")
     suspend fun image(name: String): ByteArray = raw("GET", "/images/" + URLEncoder.encode(name, "UTF-8"))
 
     suspend fun missions(): Missions = get("/missions")

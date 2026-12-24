@@ -16,7 +16,7 @@ export const TOOL_NAMES = {
   web_read: "Leer página", research_report: "Guardar informe", file_list: "Ver archivos", file_read: "Leer archivo",
   file_write: "Escribir archivo", file_delete: "Borrar archivo", job_schedule: "Programar trabajo", device_alarm: "Poner alarma",
   device_timer: "Temporizador", device_calendar: "Evento en el teléfono", device_map: "Mapa", device_open_url: "Abrir enlace",
-  device_open_app: "Abrir app", device_share: "Compartir", device_notify: "Notificación",
+  device_open_app: "Abrir app", device_media_play: "Poner música", device_media_control: "Controlar la música", device_screen: "Usar una app", device_screen_confirm: "Pulsar un botón con consecuencias", device_share: "Compartir", device_notify: "Notificación",
 };
 const STATUS = { pendiente: "espera tu permiso", dispositivo: "en el dispositivo", aprobada: "en cola", ejecutando: "en marcha",
   hecha: "hecho", fallida: "falló", rechazada: "rechazado", caducada: "caducó", cancelada: "cancelado", interrumpida: "interrumpido" };

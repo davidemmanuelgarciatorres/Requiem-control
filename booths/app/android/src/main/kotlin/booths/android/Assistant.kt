@@ -67,9 +67,9 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
 
     /** Solo hay actividad mientras la app está en pantalla: Android no deja abrir otras apps desde el fondo. */
     private var activity: Activity? = null
-    private val handled = mutableSetOf<String>()
     private var following: Job? = null
     private var polling: Job? = null
+    private val asked = mutableSetOf<String>()
 
     val mood get() = when {
         voiceState == VoiceState.LISTENING -> Mood.LISTENING
@@ -117,11 +117,13 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
         Reminders.clear(getApplication(), store)
         store.session = null
         SyncWorker.stop(getApplication())
+        store.wake = false; WakeService.stop(getApplication())
     }
 
     // --- ciclo de vida ---
     fun resume(a: Activity) {
         activity = a
+        WakeService.start(a)
         runLocal()
         polling?.cancel()
         polling = viewModelScope.launch {
@@ -190,6 +192,7 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
                 val now = (live ?: return@collect).apply(e)
                 live = now
                 runLocal()
+                if (activity == null) now.run.actions.filter { it.needsApproval && asked.add(it.id) }.forEach { Approvals.show(getApplication(), it) }
                 if (e is RunEvent.Done || e is RunEvent.Snapshot && !e.run.active) finish(now.run)
             }
         }
@@ -205,11 +208,12 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
     }
 
     private fun runLocal() {
-        val a = activity ?: return
+        val a = activity ?: (getApplication<Application>().takeIf { Hands.active != null } ?: return)
         for (action in live?.run?.actions.orEmpty()) {
-            if (!action.isFor(session?.id) || !handled.add(action.id)) continue
-            val (ok, detail) = try { true to DeviceTools.run(a, action) } catch (e: Exception) { false to (e.message ?: "No se pudo.") }
-            attempt { deviceResult(action.id, ok, detail) }
+            if (!action.isFor(session?.id) || !DeviceTools.claim(action.id)) continue
+            val c = client ?: return
+            // Fuera del ViewModel: usar otra app manda esta al fondo y la tarea tiene que seguir.
+            background.launch { try { DeviceTools.carryOut(a, c, action) } catch (e: ApiException) { report(e) } }
         }
     }
 
@@ -246,7 +250,7 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
     fun toggleSpeak() { speak = !speak; store.speak = speak; if (!speak) voice.shutUp() }
     fun setRate(r: Float) { store.rate = r; voice.rate = r }
 
-    override fun onState(state: VoiceState) { voiceState = state; if (state != VoiceState.LISTENING) level = 0f }
+    override fun onState(state: VoiceState) { voiceState = state; WakeService.hold = state != VoiceState.IDLE; if (state != VoiceState.LISTENING) level = 0f }
     override fun onLevel(level: Float) { this.level = level }
     override fun onPartial(text: String) { draft = text }
     override fun onHeard(text: String) {
@@ -260,6 +264,8 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
     }
     override fun onSpoken() { if (handsFree && activity != null) voice.listen() }
     override fun onVoiceError(message: String) { handsFree = false; notice = message }
+
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
 
     companion object { const val NEW = "Conversación nueva" }
 }
