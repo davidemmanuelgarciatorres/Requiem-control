@@ -6,7 +6,7 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 
 | Qué | Cómo se comprobó |
 |---|---|
-| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 84 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
+| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 102 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
 | Memoria, proyectos y tareas con dependencias, agenda, recordatorios, trabajos programados, biblioteca (PDF, DOCX, CSV, HTML, OCR), copias y restauración | Las mismas pruebas |
 | Defensa ante instrucciones ocultas en webs y documentos, y bloqueo de la red privada | Las mismas pruebas, con intentos de ataque |
 | Web en móvil y escritorio | Prueba en Chromium real contra el servidor real |
@@ -15,6 +15,8 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Servidor en el propio teléfono: instalar, emparejar, recuperarse de una caída, copia y reinstalar sin perder datos | Termux real en un procesador ARM de GitHub, **no en un teléfono**: falta ver cuánto lo deja vivir Android en segundo plano |
 | Oír «Booths» con la app cerrada y la pantalla apagada, y poner una canción sin abrir la app de música | Emulador con Android 15: micrófono de fondo, servidor real sin IA y **una app de música de mentira**. La voz es una grabación sintética |
 | Manejar una app: abrirla, buscar, tocar, desplazarse, y negarse a enviar sin permiso | El mismo emulador, con la app de mentira |
+| Entrar en una plática, avisar en voz alta, oír, contestar por el altavoz sin que lo llamen y salir | El mismo emulador, con la pantalla apagada y **un Gemini de mentira** que habla el protocolo publicado por Google y contesta con un pitido. Falta oírlo opinar de verdad |
+| Tu perfil: llega al modelo, no con el teléfono bloqueado, y no da permisos | Las pruebas del servidor y de la app |
 | Acierto del oído | Ocho voces sintéticas en silencio: 128 de 128 llamadas y ninguna falsa en 160 frases. Con ruido fuerte falló en torno a la mitad. Palabras muy parecidas al principio («busto», «buzón») pueden despertarlo |
 | APK de depuración | Se compila y pasa lint |
 | Lectura de Crossref, arXiv y Wikipedia | Consultas reales. Wikipedia limitó varias peticiones desde la red de pruebas |
@@ -25,6 +27,7 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 |---|---|
 | Gemini como cerebro | Tu clave gratuita. Aquí solo se prueba contra un servidor simulado; el usuario lo usó en su teléfono y dijo que iba bien |
 | Pasar tu voz a texto con Gemini, y que Gemini maneje apps paso a paso | Tu clave gratuita. **Solo probado contra un servidor simulado** |
+| Voz propia y pláticas en vivo | Tu clave gratuita. **No se ha probado con Gemini de verdad:** falta comprobar cómo suena la voz, cuánto tarda en contestar, si acierta cuándo callar y cuánto dura la cuota |
 | Música en Trebel, Spotify, YouTube Music y demás | Activar el permiso en Sistemas. **No probado con ninguna app real:** cada una decide si deja que otra le pida canciones |
 | Claude, opcional | Una clave de pago. Tampoco se ha hecho una llamada real |
 | Modelo local o gratuito | Ollama u otro servicio. Tampoco se ha probado con uno real |
@@ -36,7 +39,8 @@ Sin nada de esto, BOOTHS trabaja en modo limitado: órdenes frecuentes en españ
 ## C. Parcial
 
 - **Las pruebas automáticas no usan un teléfono físico.** El oído, la música, el uso de apps, la cámara y la batería necesitan esa prueba.
-- **Voz:** habla, escucha, manos libres y se interrumpe tocando. No se interrumpe hablando encima. Se le llama por su nombre si activas «Escuchar siempre».
+- **Voz:** habla, escucha, manos libres y se interrumpe tocando. Se le llama por su nombre si activas «Escuchar siempre».
+- **Pláticas:** mientras BOOTHS habla no oye a los demás, salvo su nombre si bajaste el oído. No distingue quién habla. Solo busca en internet, calcula y apunta recordatorios: para poner música o usar apps hay que sacarlo antes. Recuerda unos minutos de lo dicho, no la reunión entera, y al salir no guarda resumen.
 - **Multiplataforma:** Windows, macOS, Linux y iPhone usan la web. No hay apps nativas para ellos.
 - **Sincronización:** todos los dispositivos ven los mismos datos porque están en el servidor. Sin conexión solo suenan los recordatorios ya guardados en el teléfono.
 - **App Android:** biblioteca, investigaciones, trabajos programados nuevos y ajustes avanzados se manejan desde la web.
@@ -53,6 +57,7 @@ Sin nada de esto, BOOTHS trabaja en modo limitado: órdenes frecuentes en españ
 
 ## E. Límites de las plataformas
 
+- BOOTHS no escucha pláticas todo el día: hay que meterlo en cada una. Lo que oye va a Google, los demás tienen derecho a saberlo y la cuota no daría.
 - Un teléfono **apagado del todo** no puede oír nada. Con la pantalla apagada o bloqueado, sí.
 - Tras reiniciar hay que abrir BOOTHS una vez: desde Android 14 ninguna app puede encender el micrófono sola.
 - Mientras otra app usa el micrófono, como en una llamada, BOOTHS no oye.
@@ -72,6 +77,7 @@ Gemini gratuito: 0 $. Si añades Claude u otro servicio de pago, hay topes de 0,
 ## G. Problemas conocidos
 
 - El nivel gratuito de Gemini puede usar tus datos para mejorar productos de Google, y su cuota puede cambiar sin aviso.
+- Google exige tener 18 años o más para usar su API, y pide no enviar información personal ni confidencial en el nivel gratuito ([condiciones](https://aistudio.google.com/docs/terms)).
 - El precio de los modelos está escrito en el código: si cambia, el gasto mostrado será inexacto hasta actualizarlo.
 - La base de datos no está cifrada en disco; las credenciales sí.
 - El modo limitado entiende frases habituales; con otras redacciones dirá que no lo sabe.
@@ -90,4 +96,4 @@ Gemini gratuito: 0 $. Si añades Claude u otro servicio de pago, hay topes de 0,
 | 5. Multiplataforma | Parcial, con la web |
 | 6. Optimización y distribución | Parcial: pruebas y APK automáticos |
 
-**Siguiente paso recomendado:** probar en tu teléfono el oído, la música con tu app y el manejo de YouTube, y contar qué falla.
+**Siguiente paso recomendado:** probar en tu teléfono la voz nueva y una plática corta, además del oído, la música con tu app y el manejo de YouTube, y contar qué falla.

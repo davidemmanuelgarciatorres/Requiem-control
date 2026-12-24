@@ -263,6 +263,8 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
         if (handsFree && ++silences < 2) voice.listen() else handsFree = false
     }
     override fun onSpoken() { if (handsFree && activity != null) voice.listen() }
+    private var excused = false
+    override fun onPlainVoice(reason: String) { if (!excused) { excused = true; notice = "Hablo con la voz del teléfono. $reason" } }
     override fun onVoiceError(message: String) { handsFree = false; notice = message }
 
     private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)

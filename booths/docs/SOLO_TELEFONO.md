@@ -33,7 +33,19 @@ En la app, **Sistemas → Con la app cerrada**. Todo viene apagado:
 2. **Música sin abrir apps.** Da el permiso que pide Android. No todas las apps de música lo admiten; si la tuya no, BOOTHS te lo dirá.
 3. **Usar apps por ti.** Activa el permiso y marca las apps, por ejemplo YouTube. Lo que lea en ellas va a Gemini, así que no marques las que tengan cosas privadas.
 
-Si un permiso sale en gris: Ajustes → Aplicaciones → BOOTHS → tres puntos → **Permitir ajustes restringidos**. En Xiaomi, permite también «Abrir ventanas nuevas en segundo plano», «Mostrar en pantalla de bloqueo» e «Inicio automático».
+## Que te conozca, su voz y las pláticas
+
+En **Sistemas**:
+
+- **Sobre ti.** Escribe o abre un archivo de texto con quién eres y cómo quieres que te trate. Se guarda en tu teléfono, pero acompaña a cada mensaje que va a Gemini: deja fuera lo que no quieras contarle a Google.
+- **Mi voz.** Elige una y pulsa «Probar la voz».
+- **Pláticas.** Elige cuánto se mete y pulsa «Entrar en la plática», o el botón **Plática** de la pantalla principal. Con «Escuchar siempre» activado también vale decir «Booths, únete a la plática». Avisa en voz alta, escucha a todos y habla cuando aporta algo, también con la pantalla apagada. Para que se vaya, díselo o toca «Salir» en la notificación.
+
+Lo que se diga en una plática pasa por Google. Pregunta antes a los demás y no lo uses en temas privados.
+
+## Si un permiso sale en gris
+
+Ajustes → Aplicaciones → BOOTHS → tres puntos → **Permitir ajustes restringidos**. En Xiaomi, permite también «Abrir ventanas nuevas en segundo plano», «Mostrar en pantalla de bloqueo» e «Inicio automático».
 
 Tras reiniciar el teléfono, enciende el servidor y abre BOOTHS una vez.
 

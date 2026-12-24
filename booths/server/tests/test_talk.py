@@ -113,13 +113,15 @@ def test_without_quota_the_phone_speaks_and_is_not_kept_waiting(client, model, g
     assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
     assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
     assert len(model.requests) == 1  # la segunda ni lo intenta
+    voice = next(d for d in client.post("/api/diagnostics").json() if d["id"] == "voice")
+    assert voice["level"] == "error" and "cuota" in voice["detail"]
 
 
 def test_phone_voice_by_choice_and_without_key(client, model):
     assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503
     client.put("/api/secrets/gemini_api_key", json={"value": "clave-de-prueba"})
     client.patch("/api/settings", json={"voice": "telefono"})
-    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 503 and not model.requests
+    assert client.post("/api/speech", json={"text": "Hola"}).status_code == 204 and not model.requests
 
 
 def test_paid_voice_respects_budget(client, core, model, gemini):
@@ -234,6 +236,20 @@ def test_failures_are_told(talk, live, core, close, words):
     with talk() as ws:
         assert words in until_end(ws)
     assert "clave-de-prueba" not in json.dumps(core.db.all("SELECT * FROM errors"))
+
+
+def test_enters_with_the_minimum_if_google_rejects_the_full_setup(talk, live):
+    live.refuse = [(1007, "Unknown name behavior")]
+    live.script = [speech()]
+    with talk() as ws:
+        until(ws, "listo")
+        say(ws)
+        assert until(ws, "dijo")[0]["text"] == "Son cuatro."
+    full, plain = live.setups
+    assert "tools" in full and set(plain) == {"model", "generationConfig", "systemInstruction"}
+    live.refuse = [(1007, "no"), (1007, "not supported here")]
+    with talk() as ws:
+        assert "no aceptó" in until_end(ws)
 
 
 def test_needs_token_and_key(client, core):

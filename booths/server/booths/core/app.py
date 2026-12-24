@@ -61,6 +61,7 @@ class Core:
         self._providers: dict[str, tuple[tuple[object, ...], Provider]] = {}
         self.last_model_ok: dict[str, str] = {}
         self.heartbeat: str | None = None
+        self.last_trouble: dict[str, str] = {}
         self._voice_rest = 0.0
         self.orchestrator = Orchestrator(self)
         self._scheduler: asyncio.Task[None] | None = None
@@ -153,8 +154,10 @@ class Core:
                 elif piece:
                     if not started:
                         started, self.last_model_ok["voz"] = True, clock.iso()
+                        self.last_trouble.pop("voz", None)
                     yield piece
         except ProviderError as e:
+            self.last_trouble["voz"] = str(e)
             if not started and e.retry_after is not None:
                 self._voice_rest = time.monotonic() + max(e.retry_after, 60)
             elif not started and "cuota diaria" in str(e):

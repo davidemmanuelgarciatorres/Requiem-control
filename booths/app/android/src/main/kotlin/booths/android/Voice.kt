@@ -38,6 +38,8 @@ class Voice(private val context: Context, private val listener: Listener, privat
         fun onLevel(level: Float)
         fun onSpoken()
         fun onVoiceError(message: String)
+        /** La voz propia falló y habla la del teléfono. */
+        fun onPlainVoice(reason: String) = Unit
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -113,6 +115,7 @@ class Voice(private val context: Context, private val listener: Listener, privat
                 try { Player.play(own(page), rate) } catch (e: IOException) {
                     Log.i("booths", "Voz del teléfono: ${e.message}")
                     playing = null
+                    if (e !is NoSound) listener.onPlainVoice(e.message.orEmpty())
                     return@launch speakLocal(pages.drop(i).joinToString("\n"))
                 }
             }

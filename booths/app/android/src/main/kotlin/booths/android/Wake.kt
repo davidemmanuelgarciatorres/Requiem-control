@@ -192,7 +192,7 @@ class WakeService : Service() {
         lastStart = startId
         when (intent?.action) {
             STOP -> { store.wake = false; stopSelf(); return START_NOT_STICKY }
-            HUSH -> { mouth?.cut(); return START_STICKY }
+            HUSH -> { mouth?.cut(); voice.shutUp(); spoken?.complete(Unit); return START_STICKY }
             LEAVE -> { visit?.cancel(); return START_STICKY }
             TALK -> wanted = !talking.value
         }
@@ -245,7 +245,7 @@ class WakeService : Service() {
                 if (model == null && WakeModel.ready(this@WakeService)) model = Model(WakeModel.dir(this@WakeService).path).also { spotter = Recognizer(it, Sound.RATE.toFloat(), Orders.GRAMMAR) }
                 if (wanted) { wanted = false; visitTalk(); continue }
                 val m = model; val s = spotter
-                if (!store.wake || m == null || s == null) { stopSelfResult(lastStart); break }
+                if (!store.wake || m == null || s == null) { if (stopSelfResult(lastStart)) break else continue } // o acaba de llegar otra petición
                 if (hold) { delay(300); continue }
                 val mic = microphone()
                 if (mic == null) { delay(3000); continue } // ocupado por otra app o por una llamada
@@ -378,10 +378,7 @@ class WakeService : Service() {
             if (text.isEmpty()) { say("¿Sí?"); text = ask(model) }
             for (turn in 1..4) {
                 if (text.isEmpty() || Speech.isStop(text)) return
-                if (Orders.isTalk(text)) {
-                    if (store.talkExplained) wanted = true else say("La primera vez entra desde la app, con el botón Plática. Ahí te explico adónde va el sonido.")
-                    return
-                }
+                if (Orders.isTalk(text)) return inviteTalk()
                 tell("«${text.take(80)}»")
                 val answer = carryOut(model, text)
                 say(answer)
@@ -389,6 +386,11 @@ class WakeService : Service() {
                 text = ask(model)
             }
         } finally { tell(CALL_ME) }
+    }
+
+    private suspend fun inviteTalk() {
+        if (store.talkExplained) wanted = true
+        else say("La primera vez entra desde la app, con el botón Plática. Ahí te explico adónde va el sonido.")
     }
 
     private suspend fun carryOut(model: Model, text: String): String {

@@ -39,11 +39,11 @@ adb reverse tcp:8765 tcp:8765
 adb reverse tcp:8766 tcp:8766
 adb shell cmd notification allow_listener $P/booths.android.MediaAccess
 adb shell settings put system screen_off_timeout 1800000
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
 
 probar() { # nombre de la prueba [orden a mitad]
   echo "== $1"
+  adb shell input keyevent KEYCODE_WAKEUP # la prueba anterior pudo dejar la pantalla apagada
+  adb shell wm dismiss-keyguard
   # Al arrancar la prueba Android reinicia la app: la accesibilidad se activa después, como haría el usuario.
   adb shell settings delete secure enabled_accessibility_services
   ( sleep 5
@@ -61,5 +61,5 @@ probar el_oido_distingue_el_nombre
 probar pone_musica_sin_abrir_la_app
 probar usa_una_app_de_principio_a_fin
 probar con_la_pantalla_apagada_oye_la_orden_y_pone_la_cancion 25
-probar entra_en_una_platica_y_responde_sin_que_lo_llamen 25
+probar entra_en_una_platica_y_responde_sin_que_lo_llamen 12
 echo "Emulador: todo correcto"

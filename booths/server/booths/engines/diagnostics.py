@@ -114,6 +114,8 @@ class Diagnostics:
             self.core.gemini_key()
         except ProviderError as e:
             return "implementada", str(e)
+        if trouble := self.core.last_trouble.get(key):
+            return "error", trouble
         if ok := self.core.last_model_ok.get(key):
             return "operativa", f"Última vez: {clock.human(ok, self.core.settings.current.timezone)}."
         return "implementada", idle

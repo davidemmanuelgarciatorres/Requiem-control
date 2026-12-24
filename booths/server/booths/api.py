@@ -301,8 +301,13 @@ class SpeechIn(Body):
 
 
 @api.post("/speech")
-async def speech(core: C, body: SpeechIn) -> StreamingResponse:
-    """Lee un texto con la voz de BOOTHS: PCM de 24 kHz, mono, 16 bits. Con 503 el cliente usa su propia voz."""
+async def speech(core: C, body: SpeechIn) -> Response:
+    """Lee un texto con la voz de BOOTHS: PCM de 24 kHz, mono, 16 bits.
+
+    Si no puede, el cliente usa su propia voz: 204 si el usuario lo prefiere así, 503 si algo falla.
+    """
+    if core.settings.current.voice == "telefono":
+        return Response(status_code=204)
     audio = core.speech(body.text)
     try:
         first = await anext(audio)

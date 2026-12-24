@@ -116,7 +116,7 @@ class EmulatorTest {
         store.session = Session(url, p.id, p.name, p.token); store.wake = false
         val audio = app.getSystemService(android.media.AudioManager::class.java)
         fun speaking() = audio.activePlaybackConfigurations.any { it.audioAttributes.usage == android.media.AudioAttributes.USAGE_ASSISTANT }
-        val phrase = wav("charla.wav").toList().chunked(Sound.FRAME) { it.toShortArray() }.filter { it.size == Sound.FRAME }
+        val phrase = wav("charla.wav").toList().chunked(Sound.FRAME) { it.toShortArray() }.take(25) // dos segundos y medio
         val frames = java.util.concurrent.ConcurrentLinkedQueue<ShortArray>()
         var next = SystemClock.elapsedRealtime()
         val real = WakeService.microphone

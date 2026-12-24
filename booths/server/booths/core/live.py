@@ -55,6 +55,7 @@ class Talk:
         self.leaving = False  # Google avisó de que va a cortar: hay que reconectar
         self.speaking = False
         self.ready = False
+        self.plain = False  # Google rechazó la configuración completa: se entra con lo mínimo
         self.said = ""
         self.why = "No consigo mantener la conexión con Google. Me salgo."
         self.heard = self.started = time.monotonic()
@@ -116,14 +117,23 @@ class Talk:
             "name": LEAVE, "behavior": "BLOCKING",
             "description": "Deja de escuchar y sale de la plática. Úsala cuando te pidan que te vayas o que no escuches.",
         })  # fmt: skip
+        if self.plain:
+            system += (
+                "\nAhora mismo no tienes herramientas. Si te piden que te vayas, di que toquen «Salir» en el teléfono."
+            )
         base = len(system) // 3
         speech = {} if s.voice == "telefono" else {
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": s.voice}}}
         }  # fmt: skip
-        return {"setup": {
+        setup: dict[str, Any] = {
             "model": f"models/{MODEL}",
             "generationConfig": {"responseModalities": ["AUDIO"], **speech},
             "systemInstruction": {"parts": [{"text": system}]},
+        }
+        if self.plain:
+            return {"setup": setup}
+        return {"setup": {
+            **setup,
             "tools": [{"googleSearch": {}}, {"functionDeclarations": functions}],
             # Pausas algo largas: en una plática la gente se queda pensando a media frase.
             "realtimeInputConfig": {"automaticActivityDetection": {
@@ -149,6 +159,7 @@ class Talk:
                     if not self.ready:
                         self.ready = True
                         self.core.last_model_ok["plática"] = clock.iso()
+                        self.core.last_trouble.pop("plática", None)
                         self.audio.clear()
                         await self.send({"type": "listo"})
                     up = asyncio.create_task(self._to_google(g))
@@ -187,7 +198,13 @@ class Talk:
             return 0.5
         if code in (1007, 400) or (code == 1008 and "not found" in low):
             log_error(self.core.db, "plática", text[:300])
-            raise Ended("Google no aceptó la plática en vivo. El detalle quedó en Sistemas.") from None
+            if not self.plain and code != 1008:
+                self.plain, self.handle = True, None
+                return 0.0
+            self.core.last_trouble["plática"] = f"Google no la aceptó: {text[:200]}"
+            raise Ended(
+                "Google no aceptó la plática en vivo. El detalle está en Sistemas, en Comprobar todo."
+            ) from None
         if "quota" in low or "exhausted" in low or code == 429:
             if not self.ready:
                 raise Ended("Se agotó la cuota de voz en vivo de Gemini. Prueba más tarde.") from None

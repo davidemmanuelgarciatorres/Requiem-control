@@ -15,7 +15,7 @@
 | Cost Management | `core/costs.py` |
 | Diagnostics | `engines/diagnostics.py` |
 | Device Integration | `app/android/…/DeviceTools.kt`, `Media.kt`, `Hands.kt`, `static/js/device.js` |
-| Voice | `app/android/…/Voice.kt`, `Wake.kt`, `static/js/voice.js` |
+| Voice | `app/android/…/Voice.kt`, `Player.kt`, `Wake.kt`, `static/js/voice.js`; pláticas en `core/live.py` y `Talk.kt` |
 | Vision | cámara y OCR en `Images.kt`; interpretación, el modelo; OCR del servidor, Tesseract |
 | Interface | `app/android/`, `static/` |
 
@@ -29,6 +29,15 @@
 
 Cada tarea guarda su estado en la base de datos: si espera un permiso, sobrevive a un reinicio. Si el servidor cayó mientras ejecutaba algo, no se repite: se marca como fallida y se avisa.
 
+## Pláticas en vivo
+
+```
+micrófono ─ 16 kHz ─► app ─ WebSocket ─► servidor ─ WebSocket ─► Gemini en vivo
+altavoz  ◄─ 24 kHz ─  app ◄─────────────  servidor ◄────────────  voz, avisos y herramientas
+```
+
+El servidor hace de puente: la clave no sale de él y él decide las herramientas. Gemini recibe todo el sonido y elige cuándo contestar; el nivel que marcó el usuario va en sus instrucciones. Google corta cada conexión a la hora más o menos: el servidor reconecta donde iba. La sesión acaba si alguien lo pide, tras 15 minutos sin voces, a las tres horas o al agotarse la cuota.
+
 ## Decisiones
 
 | Decisión | Motivo |
@@ -36,6 +45,9 @@ Cada tarea guarda su estado en la base de datos: si espera un permiso, sobrevive
 | Servidor propio en vez de todo en el teléfono | Una memoria para todos tus dispositivos, y la clave de la API nunca está en el cliente |
 | SQLite con FTS5 en vez de PostgreSQL y base vectorial | Un archivo, cero servicios, copias triviales. Con un modelo de embeddings configurado añade búsqueda por significado |
 | SSE en vez de WebSockets | Atraviesa proxies y se reconecta con una foto completa del estado, sin perder ni repetir texto |
+| WebSocket solo para las pláticas | Es audio continuo en los dos sentidos; lo demás sigue en SSE |
+| `gemini-4-live` | Gratis y sin tope diario publicado. `gemini-live-1` solo deja 20 sesiones al día; `gemini-live-duplex-1` está pensado para inglés |
+| Callar el micrófono mientras BOOTHS habla | Si no, se oiría a sí mismo y se contestaría |
 | Bucle propio en vez de un framework de agentes | El permiso, el presupuesto y la pausa se comprueban en cada paso |
 | Sin modelo de respaldo automático de Claude cuando rechaza una petición | Podría encarecer sin avisar. El rechazo se muestra tal cual |
 | `PATCH` también como `POST` con `X-HTTP-Method-Override` | El cliente HTTP de Java en escritorio no sabe enviar `PATCH` |
@@ -66,7 +78,9 @@ Cada tarea guarda su estado en la base de datos: si espera un permiso, sobrevive
 - Registro de operaciones, exportación y borrado de tus datos.
 - Lo compartido con la app desde otra se queda escrito sin enviarse.
 - **Oído.** Apagado de fábrica. Si lo activas, hay una notificación fija con «Dejar de escuchar». Hasta oír el nombre el sonido se analiza en memoria, sin guardarse ni salir del teléfono; después, esa frase va a Gemini para pasarla a texto y el servidor no la guarda.
-- **Teléfono bloqueado.** Puede hablarle cualquiera: el servidor quita las herramientas que leen o cambian tus datos y no incluye tu memoria ni la conversación anterior. Los permisos no se dan de viva voz.
+- **Pláticas.** Empiezan cuando el usuario las abre; la primera vez, tras leer adónde va el sonido. BOOTHS avisa en voz alta al entrar, y no se puede quitar: los demás tienen que saberlo. Notificación fija con «Callar» y «Salir». Ni el audio ni lo dicho se guardan. Como puede hablar cualquiera, solo hay búsqueda, cálculo y recordatorios. Tiene orden de no contar cosas de su usuario delante de otros, pero eso es una instrucción al modelo, no una garantía.
+- **Perfil.** Texto del usuario que orienta el trato. Los permisos los decide el código, diga lo que diga el perfil.
+- **Teléfono bloqueado.** Puede hablarle cualquiera: el servidor quita las herramientas que leen o cambian tus datos y no incluye tu perfil, tu memoria ni la conversación anterior. Los permisos no se dan de viva voz.
 - **Otras apps.** Solo las que marques, comprobado en el teléfono antes de leer nada. Bancos, pagos, contraseñas, ajustes, Play Store y Termux están excluidos siempre. Los botones que envían, publican, compran, llaman, siguen o borran pasan por una herramienta que pide permiso, y el texto debe coincidir con el que viste. Se reconocen por su nombre, en español e inglés: es una barrera, no una garantía. Lo leído en pantalla cuenta como texto de terceros.
 - **Acceso a notificaciones.** Android lo exige para manejar la música de otras apps. El código no lee ninguna.
 - La cámara no se activa sola: la abre la app de cámara del sistema.

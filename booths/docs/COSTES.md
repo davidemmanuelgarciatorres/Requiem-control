@@ -6,6 +6,10 @@ Todo lo imprescindible es gratis: servidor, base de datos, app, voz de Android, 
 
 En el nivel gratuito BOOTHS cuenta 0 $. El límite es la cuota: Google no publica una cifra fija; en su foro se habla de unas 500 peticiones al día para Flash-Lite. La tuya aparece en [AI Studio](https://aistudio.google.com/rate-limit). Cada mensaje gasta una petición, y una más por cada paso con herramientas. Una orden por voz con la app cerrada gasta unas tres; manejar una app, una por toque: entre cinco y veinte.
 
+La **voz propia** (`gemini-3.8-flash-lite-tts`) y las **pláticas** (`gemini-4-live`) también son gratis en ese nivel. Google no publica la cuota de la voz; al agotarse, habla la del teléfono. En las pláticas el límite conocido es de 65 000 tokens por minuto: BOOTHS solo mantiene unos minutos de conversación para no pasarse.
+
+Con facturación, las pláticas son lo más caro: cada intervención vuelve a cobrar los minutos que recuerda, a 3 $ de entrada y 12 $ de salida por millón de tokens de audio. Con los topes de fábrica se acabarían en minutos. Leer en voz alta cuesta unos 0,003 $ por cada diez segundos desde el 1-1-2027, la mitad antes.
+
 Si activas la facturación, marca la casilla en Ajustes para que cuente en tus topes: 3.5 Flash-Lite, 0,30 $ de entrada y 2,50 $ de salida por millón de tokens; 2.5 Flash-Lite, 0,10 $ y 0,40 $ ([precios oficiales](https://aistudio.google.com/docs/pricing), 23-12-2026).
 
 ## Precios de Claude usados en el cálculo
