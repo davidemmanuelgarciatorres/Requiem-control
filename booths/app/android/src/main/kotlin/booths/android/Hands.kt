@@ -32,7 +32,9 @@ open class Hands : AccessibilityService() {
     private var items = listOf<Item>()
     @Volatile private var lastChange = 0L
 
-    override fun onServiceConnected() { active = this; remember(this) }
+    override fun onServiceConnected() { active = this; remember(this); doze(Store(this).asleep) }
+    /** Dormida, conserva el permiso pero no recibe ni un aviso de lo que pasa en pantalla. */
+    fun doze(on: Boolean) { serviceInfo = (serviceInfo ?: return).apply { eventTypes = if (on) 0 else AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED } }
     override fun onUnbind(intent: Intent?): Boolean { active = null; checkLost(this); return super.onUnbind(intent) }
     override fun onAccessibilityEvent(e: AccessibilityEvent?) { lastChange = System.nanoTime() }
     override fun onInterrupt() = Unit
@@ -178,7 +180,12 @@ open class Hands : AccessibilityService() {
             .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(c, Hands::class.java) }
         /** La versión ligera no trae este servicio. */
         fun included(c: Context) = Apps.hasService(c, Hands::class.java)
-        fun require(c: Context) = active ?: throw DeviceError(when {
+        /** Tiene puesto el acceso directo de Android (la burbuja o las teclas de volumen), que al usarse apaga este permiso. */
+        fun shortcut(c: Context) = listOf("accessibility_button_targets", "accessibility_shortcut_target_service").any { key ->
+            runCatching { Settings.Secure.getString(c.contentResolver, key) }.getOrNull().orEmpty().split(':').any { ComponentName.unflattenFromString(it) == ComponentName(c, Hands::class.java) }
+        }
+        fun require(c: Context) = active?.takeUnless { Store(c).asleep } ?: throw DeviceError(when {
+            Store(c).asleep -> "BOOTHS está dormido. Se despierta con «booths» en Termux."
             lost(c) -> "Android apagó el permiso «Usar apps por ti». Solo el usuario puede volver a encenderlo: en BOOTHS, Sistemas, «Usar apps por ti»."
             enabled(c) -> "Android tiene activado «Usar apps por ti», pero no lo ha arrancado. Hay que apagarlo y encenderlo en Ajustes, Accesibilidad."
             else -> "Para usar apps falta activar «Usar apps por ti» en Sistemas."
@@ -190,6 +197,7 @@ open class Hands : AccessibilityService() {
         fun lost(c: Context) = Store(c).handsOn && included(c) && !enabled(c)
         /** Avisa una sola vez de cada apagón. Volver a encenderlo es cosa del usuario: ninguna app puede, ni debe, hacerlo sola. */
         fun checkLost(c: Context) {
+            if (Store(c).asleep) return // ya se dirá al despertar
             if (enabled(c)) return remember(c)
             if (!lost(c) || Store(c).handsTold) return
             Store(c).handsTold = Notices.show(c, Notices.GENERAL, LOST, "Se apagó «Usar apps por ti»", "Sin ese permiso no puedo tocar otras apps. Toca aquí, entra en «Apps descargadas» y enciende BOOTHS. Si lo apagaste tú, no hagas caso.", Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

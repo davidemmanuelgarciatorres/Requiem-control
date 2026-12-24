@@ -53,6 +53,8 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
     val photos = mutableStateListOf<Photo>()
     var status by mutableStateOf<Status?>(null); private set
     var offline by mutableStateOf(false); private set
+    /** Apagado con «booths parar»: nada funciona hasta que el servidor vuelva. */
+    var asleep by mutableStateOf(store.asleep); private set
     var notice by mutableStateOf<String?>(null)
     var sending by mutableStateOf(false); private set
     private var failed by mutableStateOf(false)
@@ -100,6 +102,7 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
             val p = BoothsClient(a.url, null).pair(code.trim(), "${Build.MANUFACTURER} ${Build.MODEL}".take(60), TimeZone.getDefault().id)
             val s = Session(a.url, p.id, p.name, p.token)
             store.session = s
+            store.asleep = false; asleep = false
             session = s
             client = BoothsClient(s.url, s.token)
             SyncWorker.schedule(getApplication())
@@ -118,13 +121,15 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
         store.session = null
         SyncWorker.stop(getApplication())
         store.wake = false; WakeService.stop(getApplication())
+        store.asleep = false; asleep = false
     }
 
     // --- ciclo de vida ---
     fun resume(a: Activity) {
         activity = a
+        asleep = store.asleep
         Hands.checkLost(a)
-        if (Hands.lost(a) && !store.handsTold) { store.handsTold = true; notice = "Se apagó «Usar apps por ti». En Sistemas te digo por qué y cómo evitarlo." }
+        if (!asleep && Hands.lost(a) && !store.handsTold) { store.handsTold = true; notice = "Se apagó «Usar apps por ti». En Sistemas te digo por qué y cómo evitarlo." }
         WakeService.start(a)
         runLocal()
         polling?.cancel()
@@ -143,6 +148,7 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
         try {
             status = c.status()
             offline = false
+            if (store.asleep) { Sleep.off(getApplication()); asleep = false }
             Reminders.sync(getApplication(), store, c.agenda().reminders)
             Reminders.pullNotices(getApplication(), store, c) { t, b -> if (!Notices.show(getApplication(), Notices.GENERAL, (t + b).hashCode(), t, b)) notice = listOf(t, b).filter { it.isNotEmpty() }.joinToString(": ") }
         } catch (e: ApiException) { if (e.unpaired) report(e) else offline = true }

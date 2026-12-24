@@ -123,6 +123,7 @@ import kotlinx.coroutines.launch
         Soft("Permiso de accesibilidad: deja a BOOTHS leer la pantalla, tocar y escribir. Solo lo hace en las apps que marques y cuando se lo pides. Lo que lea ahí se manda a Gemini, que en su plan gratis puede usarlo para mejorar sus productos: no marques apps con cosas privadas.")
         OutlinedButton({ settings() }) { Text("Activar uso de apps") }
     }
+    if (remember(turn) { Hands.shortcut(c) }) Text("BOOTHS tiene puesto el acceso directo de accesibilidad (la burbuja). No le hace falta, y al tocarlo Android apaga este permiso. Quítalo en Ajustes, Accesibilidad, Apps descargadas, BOOTHS: apaga solo «Acceso directo».", color = C.amber)
     if (hands || lost) StayOn(go)
     var choosing by remember { mutableStateOf(false) }
     val chosen = remember(turn, choosing) { a.store.handsApps }

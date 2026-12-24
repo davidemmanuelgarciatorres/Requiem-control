@@ -109,6 +109,31 @@ class EmulatorTest {
         } finally { WakeService.microphone = real; store.wake = false; WakeService.stop(app); Media.control(app, "pause") }
     }
 
+    /** Lo que hacen «booths parar» y «booths»: emulador.sh corta el servidor y abre Power; luego lo devuelve y abre la app. */
+    @Test fun se_duerme_y_se_despierta_desde_termux() {
+        model()
+        val url = "http://127.0.0.1:8765"
+        val p = runBlocking { BoothsClient(url, null).pair(InstrumentationRegistry.getArguments().getString("codigo")!!, "Emulador", "America/Mexico_City") }
+        store.session = Session(url, p.id, p.name, p.token); store.wake = true; store.asleep = false
+        val notes = app.getSystemService(android.app.NotificationManager::class.java)
+        fun listening() = notes.activeNotifications.any { it.notification.extras.getString("android.title") == "BOOTHS está escuchando" }
+        fun watching() = Hands.active?.serviceInfo?.eventTypes ?: -1
+        fun open() = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            open()
+            until("la escucha") { listening().takeIf { it } }; hands(); until("la vista") { (watching() > 0).takeIf { it } }
+            until("dormir", 60) { store.asleep.takeIf { it } }
+            until("el micrófono cerrado") { listening().not().takeIf { it } }
+            until("la vista cerrada") { (watching() == 0).takeIf { it } }
+            assertTrue(Hands.enabled(app)) // el permiso se conserva
+            assertFailsWith<DeviceError> { act("read") }
+            open(); Thread.sleep(6_000)
+            assertTrue(store.asleep); assertFalse(listening()) // abrirla con el servidor apagado no enciende nada
+            until("despertar", 60) { store.asleep.not().takeIf { it } }
+            until("la escucha de vuelta") { listening().takeIf { it } }; until("la vista de vuelta") { (watching() > 0).takeIf { it } }
+        } finally { store.asleep = false; store.wake = false; WakeService.stop(app) }
+    }
+
     /** Botón «Plática», pantalla apagada, alguien habla y BOOTHS contesta por el altavoz. Gemini es de mentira; lo demás, no. */
     @Test fun entra_en_una_platica_y_responde_sin_que_lo_llamen() {
         val url = "http://127.0.0.1:8766"

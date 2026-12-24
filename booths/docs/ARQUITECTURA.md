@@ -89,6 +89,7 @@ El servidor hace de puente: la clave no sale de él y él decide las herramienta
 - **Teléfono bloqueado.** Puede hablarle cualquiera: el servidor quita las herramientas que leen o cambian tus datos y no incluye tu perfil, tu memoria ni la conversación anterior. Los permisos no se dan de viva voz.
 - **Otras apps.** Solo las que marques, comprobado en el teléfono antes de leer nada. Bancos, pagos, contraseñas, ajustes, Play Store y Termux están excluidos siempre. Los botones que envían, publican, compran, llaman, siguen o borran pasan por una herramienta que pide permiso, y el texto debe coincidir con el que viste. Se reconocen por su nombre, en español e inglés: es una barrera, no una garantía. Lo leído en pantalla cuenta como texto de terceros.
 - **Accesibilidad apagada.** Si Android la quita, BOOTHS avisa una vez y explica cómo evitarlo. No la vuelve a encender ni se hace pasar por una herramienta de accesibilidad: ese permiso es del usuario.
+- **Dormir desde Termux.** `booths parar` abre `Power`, una pantalla exportada que duerme la app. Cualquier app podría abrirla, así que solo obedece si el servidor vive en este teléfono y rechaza la conexión. Despierta al volver a hablar con su servidor, nunca antes.
 - **Acceso a notificaciones.** Android lo exige para manejar la música de otras apps. El código no lee ninguna.
 - La cámara no se activa sola: la abre la app de cámara del sistema.
 

@@ -18,6 +18,7 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Oír «Booths» con la app cerrada y la pantalla apagada, y poner una canción sin abrir la app de música | Emulador con Android 15: micrófono de fondo, servidor real sin IA y **una app de música de mentira**. La voz es una grabación sintética |
 | Manejar una app: abrirla, buscar, tocar, desplazarse, y negarse a enviar sin permiso | El mismo emulador, con la app de mentira |
 | Entrar en una plática, avisar en voz alta, oír, contestar por el altavoz sin que lo llamen y salir | El mismo emulador, con la pantalla apagada y **un Gemini de mentira** que habla el protocolo publicado por Google y contesta con un pitido. Falta oírlo opinar de verdad |
+| `booths parar` duerme la app y `booths` la despierta: micrófono, avisos y vista de la pantalla, con el permiso conservado | El mismo emulador, con las mismas órdenes que da Termux. En Termux real solo se ha visto que las da: **falta verlo todo junto en un teléfono** |
 | Tu perfil: llega al modelo, no con el teléfono bloqueado, y no da permisos | Las pruebas del servidor y de la app |
 | Acierto del oído | Ocho voces sintéticas en silencio: 128 de 128 llamadas y ninguna falsa en 160 frases. Con ruido fuerte falló en torno a la mitad. Palabras muy parecidas al principio («busto», «buzón») pueden despertarlo |
 | APK de depuración | Se compila y pasa lint |

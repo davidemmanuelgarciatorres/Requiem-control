@@ -40,7 +40,16 @@ adb reverse tcp:8766 tcp:8766
 adb shell cmd notification allow_listener $P/booths.android.MediaAccess
 adb shell settings put system screen_off_timeout 1800000
 
-probar() { # nombre de la prueba [orden a mitad]
+apagar_pantalla() { sleep "$1"; adb shell input keyevent KEYCODE_SLEEP; }
+parar_y_encender() { # lo mismo que «booths parar» y «booths» en Termux
+  sleep "$1"
+  adb reverse --remove tcp:8765
+  adb shell am start -n $P/booths.android.Power
+  sleep 20
+  adb reverse tcp:8765 tcp:8765
+  adb shell am start -n $P/booths.android.MainActivity
+}
+probar() { # nombre de la prueba [función a mitad y sus argumentos]
   echo "== $1"
   adb shell input keyevent KEYCODE_WAKEUP # la prueba anterior pudo dejar la pantalla apagada
   adb shell wm dismiss-keyguard
@@ -49,7 +58,7 @@ probar() { # nombre de la prueba [orden a mitad]
   ( sleep 5
     adb shell settings put secure enabled_accessibility_services $P/booths.android.Hands
     adb shell settings put secure accessibility_enabled 1
-    if [ -n "${2:-}" ]; then sleep "$2"; adb shell input keyevent KEYCODE_SLEEP; fi ) &
+    if [ $# -gt 1 ]; then "${@:2}"; fi ) &
   local usuario=$!
   local salida
   salida=$(timeout 240 adb shell am instrument -w -e codigo "$CODIGO" -e codigo_platica "$CODIGO_PLATICA" -e class "booths.android.EmulatorTest#$1" $P.test/androidx.test.runner.AndroidJUnitRunner)
@@ -60,6 +69,16 @@ probar() { # nombre de la prueba [orden a mitad]
 probar el_oido_distingue_el_nombre
 probar pone_musica_sin_abrir_la_app
 probar usa_una_app_de_principio_a_fin
-probar con_la_pantalla_apagada_oye_la_orden_y_pone_la_cancion 25
-probar entra_en_una_platica_y_responde_sin_que_lo_llamen 12
+probar con_la_pantalla_apagada_oye_la_orden_y_pone_la_cancion apagar_pantalla 25
+probar entra_en_una_platica_y_responde_sin_que_lo_llamen apagar_pantalla 12
+CODIGO=$("$PY" -m booths.cli pair | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -n 1) # cada código sirve una vez
+probar se_duerme_y_se_despierta_desde_termux parar_y_encender 25
+echo "== tocar la burbuja de accesibilidad apaga el permiso"
+adb shell settings put secure enabled_accessibility_services $P/booths.android.Hands
+adb shell settings put secure accessibility_enabled 1
+adb shell settings put secure accessibility_button_targets $P/booths.android.Hands
+sleep 5
+adb shell cmd accessibility call-system-action 11 # GLOBAL_ACTION_ACCESSIBILITY_BUTTON
+sleep 5
+echo "permiso después de tocarla: $(adb shell settings get secure enabled_accessibility_services)"
 echo "Emulador: todo correcto"

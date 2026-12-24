@@ -43,6 +43,8 @@
         </activity>
         <!-- Enciende la pantalla y pide el desbloqueo normal del teléfono. -->
         <activity android:name=".Unlock" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@style/Theme.Unlock" />
+        <!-- La abre «booths parar» desde Termux para dormir la app. Solo hace caso si el servidor de este teléfono está apagado. -->
+        <activity android:name=".Power" android:exported="true" android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" android:theme="@style/Theme.Unlock" />
         <service android:name=".WakeService" android:exported="false" android:foregroundServiceType="microphone" />
         <!-- Los dos siguientes no hacen nada hasta que el usuario los activa a mano en los ajustes de Android. -->
         <service android:name=".MediaAccess" android:exported="false" android:label="BOOTHS: música sin abrir apps" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

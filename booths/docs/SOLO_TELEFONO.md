@@ -50,7 +50,8 @@ Android le quita ese permiso a cualquier app que se cierre a la fuerza, y Xiaomi
 1. Mantén pulsado el icono de BOOTHS → **Información de la aplicación** → **Ahorro de batería** → **Sin restricciones**.
 2. En esa misma pantalla, enciende **Inicio automático**.
 3. Abre la vista de apps recientes, deja pulsado BOOTHS y toca el **candado**. No uses «Limpiar» ni la cierres deslizando.
-4. No uses «Forzar detención» con BOOTHS.
+4. No uses «Forzar detención» con BOOTHS. Para apagarlo, `booths parar`.
+5. Quita la burbuja de accesibilidad: Ajustes → Accesibilidad → Apps descargadas → BOOTHS → apaga solo **Acceso directo**. No hace falta, y al tocarla Android apaga el permiso.
 
 Si aun así dura poco, mira en Ajustes → Seguridad y privacidad si tienes encendida la **Protección avanzada**. Desde Android 17 apaga este permiso en las apps que no son de accesibilidad. Protege de verdad contra apps maliciosas: decide tú qué te importa más.
 
@@ -74,15 +75,23 @@ Abre Termux y escribe:
 
 | Orden | Qué hace |
 |---|---|
-| `booths` | Enciende el servidor. Hazlo tras reiniciar el teléfono |
-| `booths parar` | Lo apaga y deja de gastar batería |
+| `booths` | Enciende el servidor y abre la app para que despierte. Hazlo tras reiniciar el teléfono |
+| `booths parar` | Apaga el servidor y duerme la app |
 | `booths estado` | Dice si está encendido |
 | `booths codigo` | Código para otro dispositivo |
 | `booths copia` | Copia de seguridad en `~/.booths/backups` |
 | `booths registro` | Últimos mensajes, por si algo falla |
 | `booths actualizar` | Instala la última versión sin tocar tus datos |
 
-Para que arranque solo al encender el teléfono, instala también [Termux:Boot](https://f-droid.org/en/packages/com.termux.boot/) y ábrelo una vez.
+Para que arranque solo al encender el teléfono, instala también [Termux:Boot](https://f-droid.org/en/packages/com.termux.boot/) y ábrelo una vez. Si lo apagaste con `booths parar`, seguirá apagado después de reiniciar.
+
+### Apagado de verdad
+
+Con `booths parar` la app también duerme: micrófono cerrado, sin avisos, sin recordatorios y sin consultas. Abrirla no enciende nada; solo despierta cuando escribes `booths`. Los recordatorios que vencieron mientras dormía salen al despertar.
+
+El permiso «Usar apps por ti» sigue dado, para que no tengas que activarlo cada vez, pero BOOTHS deja de recibir lo que pasa en pantalla. Si prefieres que tampoco quede el permiso, usa después «Forzar detención» y vuelve a activarlo a mano cuando lo necesites.
+
+Necesita la app 0.3.2. Si Android pregunta si Termux puede abrir BOOTHS, permítelo. Para cerrar también Termux, escribe `exit`.
 
 ## Lo que debes saber
 

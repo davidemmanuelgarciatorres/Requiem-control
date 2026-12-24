@@ -23,8 +23,11 @@ sealed interface Address {
         }
 
         fun unreachable(url: String): String =
-            if (Regex("^http://(127\\.|localhost)").containsMatchIn(url)) "BOOTHS está apagado en este teléfono. Abre Termux y escribe: booths"
+            if (isHere(url)) "BOOTHS está apagado en este teléfono. Abre Termux y escribe: booths"
             else "No llego al servidor de BOOTHS."
+
+        /** El servidor vive en este mismo teléfono. */
+        fun isHere(url: String) = Regex("^http://(127\\.[\\d.]+|localhost)(:\\d+)?$").matches(url)
 
         fun isPrivate(host: String): Boolean {
             if (host == "localhost" || host.endsWith(".local") || host.endsWith(".ts.net")) return true

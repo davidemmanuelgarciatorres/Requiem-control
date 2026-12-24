@@ -41,7 +41,7 @@ class BoothsApp : Application(), Configuration.Provider {
         manager.createNotificationChannel(NotificationChannel(Notices.REMINDERS, "Recordatorios", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(Notices.GENERAL, "Avisos de BOOTHS", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(Notices.LISTENING, "Escuchando «Booths»", NotificationManager.IMPORTANCE_LOW))
-        if (Store(this).session != null) SyncWorker.schedule(this)
+        if (Store(this).run { session != null && !asleep }) SyncWorker.schedule(this)
         Hands.checkLost(this) // tras un cierre forzado, esta es la primera ocasión de enterarse
     }
 }
@@ -83,6 +83,7 @@ object Reminders {
         arm(c, store)
     }
     fun arm(c: Context, store: Store) {
+        if (store.asleep) return
         val manager = c.getSystemService(AlarmManager::class.java)
         for (r in saved(store)) {
             val at = runCatching { Instant.parse(r.dueAt).toEpochMilli() }.getOrNull() ?: continue
@@ -131,7 +132,7 @@ class BootReceiver : BroadcastReceiver() {
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val store = Store(applicationContext)
-        val s = store.session ?: return Result.success()
+        val s = store.session?.takeUnless { store.asleep } ?: return Result.success()
         Hands.checkLost(applicationContext)
         val client = BoothsClient(s.url, s.token)
         return try {

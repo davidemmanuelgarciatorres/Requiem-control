@@ -19,9 +19,22 @@ echo "== código, copia, parar y volver"
 booths codigo | grep -q "Código de emparejamiento"
 booths copia
 ls "$HOME"/.booths/backups/*.db >/dev/null
-booths parar
-booths estado | grep -q Apagado
-booths
+grep -q "No pude dormir la app" <<<"$(booths parar)" # aquí no hay Android: lo dice, no finge
+grep -q Apagado <<<"$(booths estado)"
+bash "$HOME/.termux/boot/booths" # al reiniciar respeta que lo apagaste
+grep -q Apagado <<<"$(booths estado)"
+grep -q "abre la app BOOTHS" <<<"$(booths)"
+echo "== duerme y despierta la app (con un «am» de mentira)"
+mkdir -p "$HOME/falso"
+cat > "$HOME/falso/am" <<'AM'
+#!/data/data/com.termux/files/usr/bin/sh
+echo "$@" >> "$HOME/am.txt"
+echo "Starting: Intent { }"
+AM
+chmod +x "$HOME/falso/am"
+grep -q "duerme" <<<"$(PATH="$HOME/falso:$PATH" booths parar)"
+PATH="$HOME/falso:$PATH" booths
+[ "$(cat "$HOME/am.txt")" = "$(printf 'start -n booths.assistant/booths.android.%s\n' Power MainActivity)" ]
 echo "== reinstalar conserva los datos"
 bash /repo/booths/telefono/instalar.sh >/dev/null
 curl -sf "$api/memories" -H "$auth" | grep -q "café solo"

@@ -143,6 +143,46 @@ class PhoneTest {
         set("${app.packageName}/booths.android.Hands"); Hands.checkLost(app); set(""); Hands.checkLost(app); assertEquals(1, told()) // otro apagón, otro aviso
     }
 
+    @Test fun `dormida no escucha ni avisa y despierta con todo en su sitio`() {
+        val alarms = shadowOf(app.getSystemService(android.app.AlarmManager::class.java))
+        val at = java.time.Instant.now().plusSeconds(3600).toString()
+        store.session = Session("http://127.0.0.1:8765", "d", "Prueba", "t")
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        Reminders.sync(app, store, listOf(booths.Reminder("a", "Pan", at)))
+        assertEquals(1, alarms.scheduledAlarms.size); assertTrue(WakeService.canTalk(app))
+
+        Sleep.on(app)
+        assertEquals(0, alarms.scheduledAlarms.size); assertFalse(WakeService.canTalk(app))
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED)); assertEquals(0, alarms.scheduledAlarms.size) // reiniciar no la despierta
+        assertTrue("dormido" in assertFailsWith<DeviceError> { Hands.require(app) }.message!!)
+
+        Sleep.off(app)
+        assertEquals(1, alarms.scheduledAlarms.size); assertTrue(WakeService.canTalk(app))
+    }
+
+    @Test fun `solo se duerme si el servidor de este telefono esta apagado`() {
+        fun ask(url: String?): Boolean {
+            store.asleep = false; store.session = url?.let { Session(it, "d", "Prueba", "t") }
+            val power = Robolectric.buildActivity(Power::class.java).setup()
+            val end = System.currentTimeMillis() + 10_000
+            while (!power.get().isFinishing) { check(System.currentTimeMillis() < end) { "Power no terminó" }; shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(20) }
+            return store.asleep
+        }
+        val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val here = "http://127.0.0.1:${server.localPort}"
+        val reply = kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) server.accept().use { it.getInputStream().read(ByteArray(2048)); it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".toByteArray()) } } }
+        assertFalse(ask(here)) // contesta: otra app no puede dejarlo sordo
+        server.close(); reply.join(2_000)
+        assertTrue(ask(here))
+        assertFalse(ask("http://192.168.1.20:8765")); assertFalse(ask(null)) // el servidor no vive aquí, o no hay
+    }
+
+    @Test fun `reconoce la burbuja de accesibilidad puesta para BOOTHS`() {
+        fun set(v: String) = android.provider.Settings.Secure.putString(app.contentResolver, "accessibility_button_targets", v)
+        set("otra.app/.Lector"); assertFalse(Hands.shortcut(app))
+        set("otra.app/.Lector:${app.packageName}/booths.android.Hands"); assertTrue(Hands.shortcut(app))
+    }
+
     @Test fun `el permiso en notificacion no deja borrar y exige desbloquear`() {
         val manager = shadowOf(app.getSystemService(NotificationManager::class.java))
         fun action(risk: String) = Action("x$risk", "r", "device_screen_confirm", "pendiente", risk = risk, input = boothsJson.parseToJsonElement("""{"label":"Enviar","purpose":"Mandar «hola» a Ana"}""").jsonObject)

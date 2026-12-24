@@ -29,6 +29,7 @@ proot-distro login booths --isolated -- true >/dev/null 2>&1 ||
   proot-distro install python:3.13-slim --name booths || fallo "no se pudo descargar Python."
 
 echo "3/4  Instalando BOOTHS… (puede tardar unos minutos)"
+export BOOTHS_SIN_APP=1 # actualizar no duerme la app ni te saca de Termux
 if [ -x "$ORDEN" ]; then "$ORDEN" parar >/dev/null 2>&1 || true; fi
 proot-distro login booths --isolated -- \
   pip install --quiet --no-cache-dir --disable-pip-version-check --root-user-action=ignore --only-binary=:all: \
@@ -44,7 +45,15 @@ cat > "$ORDEN.nuevo" <<'ORDEN_BOOTHS'
 DATOS="$HOME/.booths"
 REGISTRO="$DATOS/servidor.log"
 PID="$DATOS/servidor.pid"
+APAGADO="$DATOS/apagado"
 
+# Abre una pantalla de la app. No sirve si la app no está o es anterior a la 0.3.2.
+app() {
+  [ -z "${BOOTHS_SIN_APP:-}" ] || return 0
+  local dice
+  dice=$(timeout 15 am start -n "booths.assistant/booths.android.$1" 2>&1) || return 1
+  case "$dice" in *Error* | *Exception*) return 1 ;; *Starting*) return 0 ;; *) return 1 ;; esac
+}
 dentro() {
   proot-distro login booths --isolated --bind "$DATOS:/data" \
     --env BOOTHS_DATA_DIR=/data --env BOOTHS_SCHEDULER_SECONDS=60 --env PYTHONUNBUFFERED=1 -- booths "$@"
@@ -54,7 +63,8 @@ vigila() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
 
 case "${1:-encender}" in
   encender)
-    if responde; then echo "BOOTHS ya está encendido."; exit 0; fi
+    rm -f "$APAGADO"
+    if responde; then echo "BOOTHS ya está encendido."; app MainActivity; exit 0; fi
     timeout 5 termux-wake-lock >/dev/null 2>&1 || true
     if ! vigila; then
       : > "$REGISTRO"
@@ -67,6 +77,8 @@ case "${1:-encender}" in
     if grep -q "Código de emparejamiento" "$REGISTRO"; then
       echo "En la app escribe la dirección  127.0.0.1:8765"
       grep "Código de emparejamiento" "$REGISTRO" | tail -n 1
+    else
+      app MainActivity || echo "Ahora abre la app BOOTHS para que despierte."
     fi
     ;;
   _vigilar) # si el servidor se cae, lo levanta
@@ -83,7 +95,10 @@ case "${1:-encender}" in
     for _ in $(seq 15); do responde || break; sleep 1; done
     timeout 5 termux-wake-unlock >/dev/null 2>&1 || true
     if responde; then echo "No se pudo apagar."; exit 1; fi
-    echo "BOOTHS está apagado."
+    touch "$APAGADO"
+    echo "El servidor está apagado."
+    if app Power; then echo "La app te dirá en pantalla que duerme: ni escucha ni avisa hasta que escribas  booths"
+    else echo "No pude dormir la app: le hace falta la versión 0.3.2. Mientras, ciérrala con «Forzar detención»."; fi
     ;;
   codigo) dentro pair ;;
   copia)
@@ -101,8 +116,13 @@ ORDEN_BOOTHS
 sed -i "s|__RAMA__|$RAMA|" "$ORDEN.nuevo"
 chmod 755 "$ORDEN.nuevo"
 mv "$ORDEN.nuevo" "$ORDEN"
-# Solo tiene efecto si instalas el complemento Termux:Boot.
-printf '#!/data/data/com.termux/files/usr/bin/sh\nexec booths\n' > "$HOME/.termux/boot/booths"
+# Solo tiene efecto si instalas el complemento Termux:Boot. Si lo apagaste con «booths parar», reiniciar no lo enciende.
+cat > "$HOME/.termux/boot/booths" <<'ARRANQUE'
+#!/data/data/com.termux/files/usr/bin/sh
+[ -e "$HOME/.booths/apagado" ] && exit
+export BOOTHS_SIN_APP=1
+exec booths
+ARRANQUE
 chmod 700 "$HOME/.termux/boot/booths"
 
 echo

@@ -87,7 +87,7 @@ enum class Tab(val label: String, val glyph: Glyph) {
                 if (wide) NavigationRail(containerColor = C.panel) { Tab.entries.forEach { t -> NavigationRailItem(tab == t, { tab = t }, { TabIcon(t, a) }, label = { Text(t.label) }) } }
                 Box(Modifier.weight(1f), Alignment.TopCenter) {
                     Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-                        if (a.offline) Text("Sin conexión con tu servidor. Los recordatorios ya guardados sonarán igual.", Modifier.fillMaxWidth().background(C.raised).padding(16.dp, 8.dp), C.amber, fontSize = 14.sp)
+                        if (a.asleep || a.offline) Text(if (a.asleep) "BOOTHS está dormido: no escucha ni suenan los recordatorios. Para encenderlo, en Termux escribe: booths" else "Sin conexión con tu servidor. Los recordatorios ya guardados sonarán igual.", Modifier.fillMaxWidth().background(C.raised).padding(16.dp, 8.dp), C.amber, fontSize = 14.sp)
                         when (tab) {
                             Tab.Chat -> ChatScreen(a)
                             Tab.Missions -> MissionsScreen(a) { a.open(it); tab = Tab.Chat }

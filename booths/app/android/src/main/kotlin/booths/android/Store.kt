@@ -53,6 +53,10 @@ class Store(context: Context) {
     var handsTold: Boolean
         get() = prefs.getBoolean("hands_told", false)
         set(v) = prefs.edit { putBoolean("hands_told", v) }
+    /** Apagado desde Termux con «booths parar». */
+    var asleep: Boolean
+        get() = prefs.getBoolean("asleep", false)
+        set(v) = prefs.edit { putBoolean("asleep", v) }
     var wake: Boolean
         get() = prefs.getBoolean("wake", false)
         set(v) = prefs.edit { putBoolean("wake", v) }

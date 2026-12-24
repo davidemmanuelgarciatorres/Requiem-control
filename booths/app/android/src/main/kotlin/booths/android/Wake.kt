@@ -468,7 +468,7 @@ class WakeService : Service() {
         /** Está dentro de una plática ahora mismo. */
         val talking = MutableStateFlow(false)
 
-        fun canTalk(c: Context) = Store(c).session != null && ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        fun canTalk(c: Context) = Store(c).run { session != null && !asleep } && ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         fun can(c: Context) = Store(c).wake && WakeModel.ready(c) && canTalk(c)
         /** Entra en la plática que haya alrededor. Solo desde la app abierta: Android no deja encender el micrófono desde el fondo. */
         fun talk(c: Context) { if (canTalk(c)) ContextCompat.startForegroundService(c, Intent(c, WakeService::class.java).setAction(TALK)) }
@@ -477,7 +477,7 @@ class WakeService : Service() {
             if (!can(c)) return
             try { ContextCompat.startForegroundService(c, Intent(c, WakeService::class.java)) } catch (e: IllegalStateException) { Log.w("booths", "No puedo escuchar desde aquí", e); askToResume(c) }
         }
-        fun stop(c: Context) { c.stopService(Intent(c, WakeService::class.java)) }
+        fun stop(c: Context) { c.stopService(Intent(c, WakeService::class.java)); c.getSystemService(NotificationManager::class.java).cancel(RESUME) }
         fun askToResume(c: Context) { if (can(c)) Notices.show(c, Notices.GENERAL, RESUME, "BOOTHS no está escuchando", "Android exige que lo despiertes tú tras reiniciar. Toca aquí.") }
     }
 }

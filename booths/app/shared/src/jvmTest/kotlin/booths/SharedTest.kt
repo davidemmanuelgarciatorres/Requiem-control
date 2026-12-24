@@ -10,6 +10,7 @@ import kotlin.test.assertTrue
 class SharedTest {
     @Test fun servidorEnElPropioTelefono() {
         assertTrue("Termux" in Address.unreachable(ok("127.0.0.1:8765").url))
+        assertFalse(Address.isHere("http://127.0.0.1.malo.com:8765"))
         assertTrue("Termux" !in Address.unreachable(ok("192.168.1.20:8765").url))
     }
 
