@@ -35,6 +35,7 @@ class ListeningTest {
         for (s in listOf("", "[unk]", "perdí el bus", "hola", "oye [unk] bus")) assertFalse(Orders.isCall(s), s)
         assertEquals("pon Thriller en Trebel", Orders.withoutName("Booths, pon Thriller en Trebel"))
         assertEquals("pausa", Orders.withoutName("¡Oye, Boots! pausa")); assertEquals("", Orders.withoutName("Booths."))
+        assertEquals("pon cielito lindo en música prueba", Orders.fromPhone("but con cielito lindo en música prueba")); assertEquals("con", Orders.fromPhone("bus con"))
         assertEquals("busca gatos", Orders.withoutName("busca gatos")); assertEquals("pon la 5", Orders.withoutName("Buzz: pon la 5"))
     }
 

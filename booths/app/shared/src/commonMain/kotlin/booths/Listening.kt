@@ -72,6 +72,8 @@ object Orders {
     fun isCall(text: String): Boolean = text.split(' ').filter { it.isNotEmpty() }.dropWhile { it in greetings }.firstOrNull() in calls
     /** Quita el nombre del principio: «Booths, pon música» → «pon música». */
     fun withoutName(text: String) = text.replace(name, "").trim()
+    /** El reconocedor del teléfono, más tosco, confunde «pon» con palabras por las que ninguna orden empieza. */
+    fun fromPhone(text: String) = withoutName(text).replace(Regex("^(?:con|don|pan|pong|pom|ponte) (?=\\S)"), "pon ")
     fun yesNo(text: String): Boolean? {
         val t = AppRules.plain(text).filter { it.isLetter() || it == ' ' }.replace(Regex(" +"), " ").trim()
         return if (yes.matches(t)) true else if (no.matches(t)) false else null

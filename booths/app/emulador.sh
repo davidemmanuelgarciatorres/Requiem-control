@@ -6,7 +6,20 @@ PY=${BOOTHS_PYTHON:-python3}
 DATOS=$(mktemp -d); export BOOTHS_DATA_DIR=$DATOS BOOTHS_PORT=8765
 "$PY" -m booths.cli serve >"$DATOS/servidor.log" 2>&1 &
 SERVIDOR=$!
-trap 'kill $SERVIDOR; adb logcat -d -s booths prueba AndroidRuntime | tail -n 80' EXIT
+terminar() {
+  kill "$SERVIDOR"
+  echo "-- lo que entendió y respondió el servidor"
+  "$PY" - "$DATOS" <<'FIN' || true
+import glob, sqlite3, sys
+for f in glob.glob(sys.argv[1] + "/*.db"):
+    db = sqlite3.connect(f)
+    for q in ("SELECT role, created_at, text FROM messages", "SELECT tool, status, created_at, finished_at, input, result FROM actions"):
+        for row in db.execute(q):
+            print(*row, sep=" | ")
+FIN
+  adb logcat -d -s booths prueba AndroidRuntime | tail -n 80
+}
+trap terminar EXIT
 for _ in $(seq 60); do curl -sf http://127.0.0.1:8765/api/health >/dev/null && break; sleep 0.5; done
 CODIGO=$("$PY" -m booths.cli pair | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -n 1)
 

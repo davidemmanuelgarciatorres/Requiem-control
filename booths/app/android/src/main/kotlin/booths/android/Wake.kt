@@ -253,9 +253,10 @@ class WakeService : Service() {
     /** Gemini acierta mucho mejor los nombres de canciones. Sin él, o sin internet, se entiende en el propio teléfono. */
     private suspend fun understand(model: Model, pcm: ShortArray): String {
         val heard = try { client()?.transcribe(Sound.wav(pcm)) } catch (e: ApiException) { Log.i("booths", "Transcripción local: ${e.message}"); null }
-        return Orders.withoutName(heard ?: withContext(Dispatchers.Default) {
+        if (heard != null) return Orders.withoutName(heard)
+        return withContext(Dispatchers.Default) {
             Recognizer(model, Sound.RATE.toFloat()).use { r -> r.acceptWaveForm(pcm, pcm.size); boothsJson.parseToJsonElement(r.finalResult).jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
-        })
+        }.let(Orders::fromPhone)
     }
     private fun beep(tone: Int) { try { ToneGenerator(AudioManager.STREAM_MUSIC, 55).run { startTone(tone, 120); scope.launch { delay(300); release() } } } catch (_: RuntimeException) { } }
 
