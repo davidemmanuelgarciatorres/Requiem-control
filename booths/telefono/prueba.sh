@@ -34,7 +34,8 @@ AM
 chmod +x "$HOME/falso/am"
 grep -q "duerme" <<<"$(PATH="$HOME/falso:$PATH" booths parar)"
 PATH="$HOME/falso:$PATH" booths
-[ "$(cat "$HOME/am.txt")" = "$(printf 'start -n booths.assistant/booths.android.%s\n' Power MainActivity)" ]
+# Termux también usa «am» para no dormirse: aquí solo interesan las órdenes a la app.
+[ "$(grep booths.assistant "$HOME/am.txt")" = "$(printf 'start -n booths.assistant/booths.android.%s\n' Power MainActivity)" ]
 echo "== reinstalar conserva los datos"
 bash /repo/booths/telefono/instalar.sh >/dev/null
 curl -sf "$api/memories" -H "$auth" | grep -q "café solo"

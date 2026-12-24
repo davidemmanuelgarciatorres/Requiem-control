@@ -51,7 +51,7 @@ Android le quita ese permiso a cualquier app que se cierre a la fuerza, y Xiaomi
 2. En esa misma pantalla, enciende **Inicio automático**.
 3. Abre la vista de apps recientes, deja pulsado BOOTHS y toca el **candado**. No uses «Limpiar» ni la cierres deslizando.
 4. No uses «Forzar detención» con BOOTHS. Para apagarlo, `booths parar`.
-5. Quita la burbuja de accesibilidad: Ajustes → Accesibilidad → Apps descargadas → BOOTHS → apaga solo **Acceso directo**. No hace falta, y al tocarla Android apaga el permiso.
+5. Quita la burbuja de accesibilidad: Ajustes → Accesibilidad → Apps descargadas → BOOTHS → apaga solo **Acceso directo**. No hace falta, y tocarla puede apagar el permiso.
 
 Si aun así dura poco, mira en Ajustes → Seguridad y privacidad si tienes encendida la **Protección avanzada**. Desde Android 17 apaga este permiso en las apps que no son de accesibilidad. Protege de verdad contra apps maliciosas: decide tú qué te importa más.
 

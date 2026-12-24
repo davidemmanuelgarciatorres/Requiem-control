@@ -180,7 +180,7 @@ open class Hands : AccessibilityService() {
             .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(c, Hands::class.java) }
         /** La versión ligera no trae este servicio. */
         fun included(c: Context) = Apps.hasService(c, Hands::class.java)
-        /** Tiene puesto el acceso directo de Android (la burbuja o las teclas de volumen), que al usarse apaga este permiso. */
+        /** Tiene puesto el acceso directo de Android (la burbuja o las teclas de volumen), que al usarse enciende o apaga el permiso. */
         fun shortcut(c: Context) = listOf("accessibility_button_targets", "accessibility_shortcut_target_service").any { key ->
             runCatching { Settings.Secure.getString(c.contentResolver, key) }.getOrNull().orEmpty().split(':').any { ComponentName.unflattenFromString(it) == ComponentName(c, Hands::class.java) }
         }

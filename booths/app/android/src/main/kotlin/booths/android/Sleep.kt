@@ -8,7 +8,8 @@ import androidx.lifecycle.lifecycleScope
 import booths.Address
 import java.io.IOException
 import java.net.ConnectException
-import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -55,11 +56,10 @@ class Power : ComponentActivity() {
             finish()
         }
     }
+    /** Solo mira si alguien abre la puerta: una petición HTTP podría colarse por una conexión que quedó abierta de antes. */
     private suspend fun answers(url: String) = withContext(Dispatchers.IO) {
-        try {
-            val link = URI("$url/api/health").toURL().openConnection() as HttpURLConnection
-            link.connectTimeout = 1_500; link.readTimeout = 1_500
-            try { link.responseCode > 0 } finally { link.disconnect() }
-        } catch (_: ConnectException) { false } catch (_: IOException) { true } // si tarda o contesta mal, apagado no está
+        val at = URI(url)
+        try { Socket().use { it.connect(InetSocketAddress(at.host, at.port.takeIf { p -> p > 0 } ?: 80), 1_500) }; true }
+        catch (_: ConnectException) { false } catch (_: IOException) { true } // si solo tarda, apagado no está
     }
 }
