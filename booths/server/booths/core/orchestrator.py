@@ -342,8 +342,11 @@ class Orchestrator:
                         self._finish(run_id, "terminada", None, said)
                         return
                     # No salió a la primera: que busque otra vía el modelo bueno, con lo que ya se sabe.
-                    if any(r.get("is_error") for r in done) and len(self.core.candidates(st["tier"])) > 1:
-                        provider, st["quick"], st["instant"], st["effort"] = None, False, False, "medium"
+                    best, which = self.core.candidates(st["tier"])[0]
+                    if any(r.get("is_error") for r in done) and best.name != "limitado":
+                        st["quick"], st["instant"], st["effort"] = False, False, "medium"
+                        if (best.name, which) != (provider and provider.name, model):
+                            provider = None
 
             extra = SCREEN_STEPS if any(k.startswith("device_screen") for k in st["used"]) else 0
             extra = extra or (HARD_STEPS if st["effort"] in ("high", "xhigh") else 0)
@@ -486,8 +489,8 @@ class Orchestrator:
             if st["instant"] and not begun:
                 options = [limited]
             elif provider and provider.name != "limitado":
-                rested = provider.name != "gemini" or self.core.rests.awake([model])
-                first = [(provider, model)] if rested and not again else []
+                ready = self.core.rests.awake([model]) if provider.name == "gemini" else not again
+                first = [(provider, model)] if ready else []
                 options = first + [o for o in options if (o[0].name, o[1]) != (provider.name, model)]
             elif provider:
                 options = [limited]

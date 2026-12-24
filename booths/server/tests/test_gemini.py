@@ -129,10 +129,12 @@ def test_free_even_with_zero_budget_but_paid_counts(chat, core, model, gemini):
 
 
 def test_when_all_are_busy_for_a_moment_it_waits(chat, model, gemini):
-    model.queue = [[use("project_list")], *[(429, MINUTE)] * len(SMART), "Ninguno."]
+    # El primero en volver es el que ya llevaba la tarea: a ese hay que esperar, y a ese hay que volver.
+    late = MINUTE.replace("0.01s", "60s")
+    model.queue = [[use("project_list")], (429, MINUTE), *[(429, late)] * (len(SMART) - 1), "Ninguno."]
     run = chat.send("¿Qué proyectos tengo en marcha?")
     assert run["status"] == "terminada" and run["message"]["text"] == "Ninguno."
-    assert len(model.requests) == len(SMART) + 2
+    assert used(model) == [SMART[0], *SMART, SMART[0]]
 
 
 def test_a_model_that_hangs_is_replaced_by_one_in_a_hurry(chat, model, gemini, monkeypatch):

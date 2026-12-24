@@ -176,7 +176,7 @@ def test_research_verifies_quotes(core, web):
     }
     r = run(core.research.search("Turing"))
     assert r["results"][0]["url"] == "https://es.wikipedia.org/wiki/Alan_Turing"
-    assert [f["source"] for f in r["failures"]] == ["Web", "Wikipedia (en)", "Crossref"]
+    assert [f["source"] for f in r["failures"]] == ["Web", "Wikipedia (en)"]
     web["https://museo.gob.mx/"] = "<title>Museo</title><p>Alan Turing nació en Londres el 23 de junio de 1912.</p>"
     rid = core.research.open("Turing", "¿Cuándo nació?")["id"]
     n = core.research.add_source(rid, run(core.research.read("https://museo.gob.mx/turing")))

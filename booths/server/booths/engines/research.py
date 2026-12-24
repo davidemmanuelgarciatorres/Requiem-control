@@ -206,19 +206,14 @@ class Research:
         failures: list[Row] = []
         seen: set[str] = set()
 
-        async def gather(jobs: dict[str, Awaitable[list[Row]]]) -> None:
-            for name, r in zip(jobs, await asyncio.gather(*jobs.values(), return_exceptions=True), strict=True):
-                if isinstance(r, BaseException):
-                    failures.append({"source": name, "error": str(r) or type(r).__name__})
-                    continue
-                for item in r:
-                    if item["url"] not in seen:
-                        seen.add(item["url"])
-                        results.append({**item, "credibility": credibility(item["url"])})
-
-        await gather(jobs)
-        if scope == "general" and any(f["source"] == "Web" for f in failures):
-            await gather({"Crossref": self._crossref(query)})  # sin la web, al menos lo académico
+        for name, r in zip(jobs, await asyncio.gather(*jobs.values(), return_exceptions=True), strict=True):
+            if isinstance(r, BaseException):
+                failures.append({"source": name, "error": str(r) or type(r).__name__})
+                continue
+            for item in r:
+                if item["url"] not in seen:
+                    seen.add(item["url"])
+                    results.append({**item, "credibility": credibility(item["url"])})
         if not results and failures:
             raise FetchError(
                 "Ningún buscador respondió: " + "; ".join(f"{f['source']}: {f['error']}" for f in failures)

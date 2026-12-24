@@ -33,6 +33,7 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Música en Trebel, Spotify, YouTube Music y demás | Activar el permiso en Sistemas. **No probado con ninguna app real:** cada una decide si deja que otra le pida canciones |
 | Claude, opcional | Una clave de pago. Tampoco se ha hecho una llamada real |
 | Modelo local o gratuito | Ollama u otro servicio. Tampoco se ha probado con uno real |
+| Búsqueda en toda la web (Tavily) | Mejor con una clave gratuita. Sin ella, el servicio real contestó aquí que esta conexión ya había llegado a su límite: **no se ha visto todavía una búsqueda real con resultados**, solo contra un servidor simulado |
 | Búsqueda por significado | Un modelo de embeddings |
 
 Sin nada de esto, BOOTHS trabaja en modo limitado: órdenes frecuentes en español, no conversación abierta. La personalidad solo se nota de verdad con un modelo.
