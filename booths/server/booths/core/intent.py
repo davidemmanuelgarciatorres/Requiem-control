@@ -48,7 +48,7 @@ ORDER = re.compile(
 )
 # Señales de que hay más de una cosa que hacer, o de que toca elegir.
 MORE = re.compile(
-    r"[,;:]| y | luego | despues | entonces |\b(algo|algun\w*|cualquier\w*|gust\w*|video\w*|busca\w*|entra|metete|si)\b"
+    r"[,;]|:(?!\d)| y | luego | despues | entonces |\b(algo|algun\w*|cualquier\w*|gust\w*|video\w*|busca\w*|entra|metete|si)\b"
 )
 
 
