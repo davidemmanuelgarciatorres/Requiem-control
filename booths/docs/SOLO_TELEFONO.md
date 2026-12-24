@@ -25,6 +25,18 @@ Android cierra lo que trabaja en segundo plano. Haz esto una vez:
 
 Aun así, algunos fabricantes lo cerrarán de vez en cuando. No se pierde nada: abre Termux y escribe `booths`. Los recordatorios que la app ya había guardado suenan aunque el servidor esté apagado; los trabajos programados y las respuestas no.
 
+## Usarlo sin abrir la app
+
+En la app, **Sistemas → Con la app cerrada**. Todo viene apagado:
+
+1. **Escuchar siempre.** Baja el oído una vez (39 MB) y desde ahí responde a «Booths» con la pantalla apagada: «Booths, pon Cielito lindo en Trebel». Oirás un pitido cuando te escuche. Puedes decirlo de un tirón.
+2. **Música sin abrir apps.** Da el permiso que pide Android. No todas las apps de música lo admiten; si la tuya no, BOOTHS te lo dirá.
+3. **Usar apps por ti.** Activa el permiso y marca las apps, por ejemplo YouTube. Lo que lea en ellas va a Gemini, así que no marques las que tengan cosas privadas.
+
+Si un permiso sale en gris: Ajustes → Aplicaciones → BOOTHS → tres puntos → **Permitir ajustes restringidos**. En Xiaomi, permite también «Abrir ventanas nuevas en segundo plano», «Mostrar en pantalla de bloqueo» e «Inicio automático».
+
+Tras reiniciar el teléfono, enciende el servidor y abre BOOTHS una vez.
+
 ## Cada día
 
 Abre Termux y escribe:

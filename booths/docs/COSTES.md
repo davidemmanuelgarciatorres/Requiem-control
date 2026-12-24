@@ -4,7 +4,7 @@ Todo lo imprescindible es gratis: servidor, base de datos, app, voz de Android, 
 
 ## Gemini
 
-En el nivel gratuito BOOTHS cuenta 0 $. El límite es la cuota: Google no publica una cifra fija; en su foro se habla de unas 500 peticiones al día para Flash-Lite. La tuya aparece en [AI Studio](https://aistudio.google.com/rate-limit). Cada mensaje gasta una petición, y una más por cada paso con herramientas.
+En el nivel gratuito BOOTHS cuenta 0 $. El límite es la cuota: Google no publica una cifra fija; en su foro se habla de unas 500 peticiones al día para Flash-Lite. La tuya aparece en [AI Studio](https://aistudio.google.com/rate-limit). Cada mensaje gasta una petición, y una más por cada paso con herramientas. Una orden por voz con la app cerrada gasta unas tres; manejar una app, una por toque: entre cinco y veinte.
 
 Si activas la facturación, marca la casilla en Ajustes para que cuente en tus topes: 3.5 Flash-Lite, 0,30 $ de entrada y 2,50 $ de salida por millón de tokens; 2.5 Flash-Lite, 0,10 $ y 0,40 $ ([precios oficiales](https://aistudio.google.com/docs/pricing), 23-12-2026).
 

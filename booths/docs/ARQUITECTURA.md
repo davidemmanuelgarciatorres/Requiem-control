@@ -14,8 +14,8 @@
 | Security | `tools/registry.py` (política), `security.py`, `net.py` |
 | Cost Management | `core/costs.py` |
 | Diagnostics | `engines/diagnostics.py` |
-| Device Integration | `app/android/…/DeviceTools.kt`, `static/js/device.js` |
-| Voice | `app/android/…/Voice.kt`, `static/js/voice.js` |
+| Device Integration | `app/android/…/DeviceTools.kt`, `Media.kt`, `Hands.kt`, `static/js/device.js` |
+| Voice | `app/android/…/Voice.kt`, `Wake.kt`, `static/js/voice.js` |
 | Vision | cámara y OCR en `Images.kt`; interpretación, el modelo; OCR del servidor, Tesseract |
 | Interface | `app/android/`, `static/` |
 
@@ -40,7 +40,9 @@ Cada tarea guarda su estado en la base de datos: si espera un permiso, sobrevive
 | Sin modelo de respaldo automático de Claude cuando rechaza una petición | Podría encarecer sin avisar. El rechazo se muestra tal cual |
 | `PATCH` también como `POST` con `X-HTTP-Method-Override` | El cliente HTTP de Java en escritorio no sabe enviar `PATCH` |
 | `targetSdk 36` | Con 37, Android 17 bloquea la red local salvo un permiso extra, y el servidor suele estar en ella |
-| Acciones con intents públicos de Android | Sin accesibilidad ni permisos especiales: el usuario ve qué app se abre |
+| Acciones con intents públicos de Android siempre que se puede | El usuario ve qué app se abre. La accesibilidad queda para lo que no tiene otra vía |
+| Vosk en el teléfono para oír el nombre | Gratis, sin cuentas y sin mandar audio. No conoce la palabra «Booths»: se buscan las que suenan casi igual entre unas 250 corrientes |
+| Música por `MediaBrowser` y `MediaSession` | Es lo que usa Android Auto: la app suena sin salir en pantalla |
 
 ## Seguridad
 
@@ -63,7 +65,11 @@ Cada tarea guarda su estado en la base de datos: si espera un permiso, sobrevive
 - Archivos de trabajo encerrados en su carpeta. **No existe** ninguna herramienta que ejecute código o comandos.
 - Registro de operaciones, exportación y borrado de tus datos.
 - Lo compartido con la app desde otra se queda escrito sin enviarse.
-- El micrófono solo escucha con la app en pantalla y la cámara la abre la app de cámara del sistema.
+- **Oído.** Apagado de fábrica. Si lo activas, hay una notificación fija con «Dejar de escuchar». Hasta oír el nombre el sonido se analiza en memoria, sin guardarse ni salir del teléfono; después, esa frase va a Gemini para pasarla a texto y el servidor no la guarda.
+- **Teléfono bloqueado.** Puede hablarle cualquiera: el servidor quita las herramientas que leen o cambian tus datos y no incluye tu memoria ni la conversación anterior. Los permisos no se dan de viva voz.
+- **Otras apps.** Solo las que marques, comprobado en el teléfono antes de leer nada. Bancos, pagos, contraseñas, ajustes, Play Store y Termux están excluidos siempre. Los botones que envían, publican, compran, llaman, siguen o borran pasan por una herramienta que pide permiso, y el texto debe coincidir con el que viste. Se reconocen por su nombre, en español e inglés: es una barrera, no una garantía. Lo leído en pantalla cuenta como texto de terceros.
+- **Acceso a notificaciones.** Android lo exige para manejar la música de otras apps. El código no lee ninguna.
+- La cámara no se activa sola: la abre la app de cámara del sistema.
 
 **Límites conocidos.** La base de datos no está cifrada en disco: usa cifrado de disco si te preocupa el robo del equipo. Quien tenga acceso a tu usuario del servidor tiene acceso a todo. Si usas Gemini, Claude u otro servicio en la nube, lo que escribes y los fragmentos necesarios de tu memoria llegan a ese proveedor.
 
