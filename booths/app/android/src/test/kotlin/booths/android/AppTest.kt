@@ -117,6 +117,14 @@ class AppTest {
         ui.onNode(isToggleable()).performClick(); see("1 de 1 tareas"); shot("a-proyecto")
         tab("Misiones"); see("comprar pan"); shot("a-misiones")
         tab("Sistemas"); see("Este teléfono"); shot("a-sistemas")
+        ui.onNode(hasSetTextAction() and hasText("Tu perfil")).performScrollTo().performTextReplacement("Vivo en Marte.")
+        ui.onNodeWithText("Guardar perfil").performScrollTo().performClick(); see("ya sé con quién hablo")
+        ui.waitUntilDoesNotExist(hasText("ya sé con quién hablo", substring = true), 15_000) // el aviso tapa lo de abajo
+        ui.onNodeWithText("Serena").performScrollTo().performClick(); ui.onNodeWithText("Solo si me nombran").performScrollTo().performClick()
+        val kept = with(Store(ApplicationProvider.getApplicationContext()).session!!) { BoothsClient(url, token) }
+        ui.waitUntil(15_000) { runBlocking { kept.settings() }.let { it.profile == "Vivo en Marte." && it.voice == "Charon" && it.talkLevel == "llamado" } }
+        ui.onNodeWithText("Entrar en la plática").performScrollTo(); shot("a-trato"); ui.onNodeWithText("Entrar en la plática").performClick()
+        see("Antes de entrar"); shot("a-platica"); ui.onNodeWithText("Cancelar").performClick()
         ui.onNodeWithText("Desemparejar este teléfono").performScrollTo().performClick(); ui.onNodeWithText("¿Seguro?").performClick()
         see("Conecta este teléfono")
         assertNull(Store(ApplicationProvider.getApplicationContext()).session)

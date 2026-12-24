@@ -14,6 +14,7 @@ kotlin {
             api(libs.coroutines)
             api(libs.serialization)
         }
+        jvmMain.dependencies { implementation(libs.okhttp) } // solo para las pláticas: WebSocket
         jvmTest.dependencies { implementation(kotlin("test-junit5")) }
     }
 }

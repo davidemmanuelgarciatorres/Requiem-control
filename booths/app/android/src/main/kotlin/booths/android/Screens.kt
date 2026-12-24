@@ -61,8 +61,8 @@ fun whenText(iso: String?): String = runCatching {
         if (d != null) body(d) { turn++ } else if (error == null) CircularProgressIndicator(Modifier.size(28.dp))
     }
 }
-@Composable private fun Section(title: String) { HorizontalDivider(Modifier.padding(top = 10.dp)); Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
-@Composable private fun Muted(text: String) = Text(text, color = C.soft, fontSize = 14.sp)
+@Composable internal fun Section(title: String) { HorizontalDivider(Modifier.padding(top = 10.dp)); Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+@Composable internal fun Muted(text: String) = Text(text, color = C.soft, fontSize = 14.sp)
 
 @Composable fun MissionsScreen(a: Assistant, open: (String) -> Unit) = Page(a, "Misiones", { missions() to agenda() }) { (m, g): Pair<Missions, Agenda>, reload ->
     Section("Permisos pendientes")
@@ -162,15 +162,13 @@ fun whenText(iso: String?): String = runCatching {
     } }
     OutlinedButton({ busy = true; a.attempt { checks = diagnostics() }.invokeOnCompletion { busy = false } }, enabled = !busy) { Text(if (busy) "Comprobando…" else "Comprobar todo") }
 
+    Manner(a, s, reload)
+
     Section("Con la app cerrada")
     PhoneSkills(a)
 
     Section("Este teléfono")
     PhonePermissions(a)
-    var rate by remember { mutableFloatStateOf(a.store.rate) }
-    Text("Velocidad de la voz")
-    Slider(rate, { rate = it }, onValueChangeFinished = { a.setRate(rate) }, valueRange = .6f..1.6f)
-    OutlinedButton({ a.voice.speak("Aquí BOOTHS. Se me oye bien, supongo.") }) { Text("Probar la voz") }
 
     Section("Cerebro")
     val context = LocalContext.current

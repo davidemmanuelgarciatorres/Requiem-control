@@ -12,7 +12,7 @@ from booths import clock
 from booths.db import DB, Row, dumps
 from booths.settings import SettingsStore
 
-PRICES_DATE = "2026-12-10 (Claude) y 2026-12-23 (Gemini)"
+PRICES_DATE = "2026-12-10 (Claude) y 2026-12-24 (Gemini)"
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,9 @@ CLAUDE_PRICES: dict[str, Price] = {
 GEMINI_PRICES: dict[str, Price] = {
     "gemini-2.5-flash-lite": Price(0.10, 0.40, 0.10),
     "gemini-3.5-flash-lite": Price(0.30, 2.50, 0.30),
+    # Voz. El texto cuesta menos que el audio, pero se cuenta todo como audio para no quedarse corto.
+    "gemini-4-live": Price(3, 12, 3),
+    "gemini-3.8-flash-lite-tts": Price(1, 12, 1),  # precio desde el 1 de enero de 2027; antes, la mitad
 }
 FREE = Price(0, 0, 0)
 # Modelo sin precio conocido: se asume caro para que el presupuesto nunca se quede corto.

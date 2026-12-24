@@ -18,7 +18,7 @@ class FakeModel:
     """Respuestas en cola. Cada una: texto, lista de bloques, o (código, mensaje) para simular un error."""
 
     def __init__(self):
-        self.queue, self.requests, self.delay = [], [], 0.0
+        self.queue, self.requests, self.headers, self.delay = [], [], [], 0.0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -50,6 +50,7 @@ class FakeModel:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 fake.requests.append(body)
+                fake.headers.append({k.lower(): v for k, v in self.headers.items()})
                 time.sleep(fake.delay)
                 if self.path.endswith("/embeddings"):
                     vec = lambda t: [float("coche" in t or "vehículo" in t), float("perro" in t), 0.1]  # noqa: E731
@@ -58,6 +59,12 @@ class FakeModel:
                 item = fake.queue.pop(0) if fake.queue else "Sin guion."
                 if isinstance(item, tuple):
                     self._json(item[0], {"type": "error", "error": {"type": "api_error", "message": item[1]}})
+                    return
+                if isinstance(item, dict) and "raw" in item:
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(item["raw"].encode())
                     return
                 if isinstance(item, dict):
                     self._json(200, item["json"])

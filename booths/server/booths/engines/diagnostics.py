@@ -35,6 +35,8 @@ class Diagnostics:
             ("memory", "Memoria", self._memory),
             ("semantic", "Búsqueda semántica", self._semantic),
             ("gemini", "Gemini", self._gemini),
+            ("voice", "Voz propia", self._voice),
+            ("talk", "Pláticas en vivo", self._talk),
             ("claude", "Claude", self._claude),
             ("compatible", "Modelo alternativo", self._compatible),
             ("limited", "Modo limitado", self._limited),
@@ -105,6 +107,24 @@ class Diagnostics:
 
     async def _gemini(self) -> Result:
         return await self._model("gemini")
+
+    def _spoken(self, key: str, idle: str) -> Result:
+        """No se prueba sola: gastaría cuota. Cuenta la última vez que funcionó de verdad."""
+        try:
+            self.core.gemini_key()
+        except ProviderError as e:
+            return "implementada", str(e)
+        if ok := self.core.last_model_ok.get(key):
+            return "operativa", f"Última vez: {clock.human(ok, self.core.settings.current.timezone)}."
+        return "implementada", idle
+
+    async def _voice(self) -> Result:
+        if self.core.settings.current.voice == "telefono":
+            return "implementada", "Elegiste la voz del teléfono."
+        return self._spoken("voz", "Lista. No ha hablado desde que arrancó el servidor.")
+
+    async def _talk(self) -> Result:
+        return self._spoken("plática", "Lista. No ha entrado en ninguna plática desde que arrancó el servidor.")
 
     async def _claude(self) -> Result:
         return await self._model("anthropic")

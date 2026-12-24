@@ -11,13 +11,25 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import booths.Speech
+import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 enum class VoiceState { IDLE, LISTENING, SPEAKING }
 
-/** Voz con los servicios gratuitos de Android. Usa el reconocimiento dentro del teléfono cuando existe. Solo en el hilo principal. */
-class Voice(private val context: Context, private val listener: Listener) {
+/**
+ * Oído con los servicios gratuitos de Android (dentro del teléfono cuando existe) y voz propia si `own` la da: una función
+ * que convierte texto en sonido. Si falla o tarda, habla la voz del teléfono. Solo en el hilo principal.
+ */
+class Voice(private val context: Context, private val listener: Listener, private val own: ((String) -> Flow<ByteArray>)? = null) {
     interface Listener {
         fun onState(state: VoiceState)
         fun onPartial(text: String)
@@ -35,6 +47,8 @@ class Voice(private val context: Context, private val listener: Listener) {
     private var queued: String? = null
     private var turn = 0
     private var cloudOnly = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var playing: Job? = null
     var rate = 1f
     var onDevice = false; private set
     var state = VoiceState.IDLE
@@ -89,20 +103,36 @@ class Voice(private val context: Context, private val listener: Listener) {
     }
 
     fun speak(text: String) {
-        stopListening()
+        stopListening(); quiet()
+        val pages = Speech.pages(text)
+        if (pages.isEmpty()) { state = VoiceState.IDLE; return listener.onSpoken() }
+        state = VoiceState.SPEAKING
+        if (own == null) return speakLocal(text)
+        playing = scope.launch {
+            pages.forEachIndexed { i, page ->
+                try { Player.play(own(page), rate) } catch (e: IOException) {
+                    Log.i("booths", "Voz del teléfono: ${e.message}")
+                    playing = null
+                    return@launch speakLocal(pages.drop(i).joinToString("\n"))
+                }
+            }
+            playing = null; state = VoiceState.IDLE; listener.onSpoken()
+        }
+    }
+
+    private fun speakLocal(text: String) {
         val engine = tts
         if (engine == null) {
             queued = text
             tts = TextToSpeech(context) { status -> main.post {
                 ttsReady = status == TextToSpeech.SUCCESS
                 val t = queued; queued = null
-                if (!ttsReady) { tts = null; listener.onVoiceError("Este teléfono no tiene voz sintética instalada.") } else if (t != null) speak(t)
+                if (!ttsReady) { tts = null; state = VoiceState.IDLE; listener.onVoiceError("Este teléfono no tiene voz sintética instalada.") } else if (t != null) speakLocal(t)
             } }
             return
         }
         if (!ttsReady) { queued = text; return }
         val chunks = Speech.chunks(text)
-        if (chunks.isEmpty()) return listener.onSpoken()
         val lang = engine.setLanguage(Locale.getDefault())
         if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) engine.setLanguage(Locale.forLanguageTag("es-ES"))
         engine.setSpeechRate(rate)
@@ -114,14 +144,17 @@ class Voice(private val context: Context, private val listener: Listener) {
             @Deprecated("Lo exige la clase base") override fun onError(id: String?) = finish(id, true)
             override fun onError(id: String?, code: Int) = finish(id, true)
         })
-        state = VoiceState.SPEAKING
         chunks.forEachIndexed { i, c -> engine.speak(c, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "$mine:$i") }
     }
 
-    fun shutUp() {
+    private fun quiet() {
         turn++; queued = null
+        playing?.cancel(); playing = null
         if (ttsReady) tts?.stop()
+    }
+    fun shutUp() {
+        quiet()
         if (state == VoiceState.SPEAKING) state = VoiceState.IDLE
     }
-    fun release() { stopListening(); shutUp(); tts?.shutdown(); tts = null; ttsReady = false }
+    fun release() { stopListening(); shutUp(); scope.cancel(); tts?.shutdown(); tts = null; ttsReady = false }
 }

@@ -4,12 +4,14 @@ import asyncio
 import contextlib
 import logging
 import os
+import time
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from pathlib import Path
 
 from booths import clock
 from booths.config import Config
-from booths.core.costs import Costs
+from booths.core.costs import BudgetExceeded, Costs
 from booths.core.intent import Tier
 from booths.core.limited import LimitedProvider
 from booths.core.orchestrator import Orchestrator
@@ -30,6 +32,8 @@ from booths.tools.registry import Registry
 log = logging.getLogger("booths")
 SECRET_NAMES = ("gemini_api_key", "anthropic_api_key", "compatible_api_key")
 KEEP_BACKUPS = 7
+TTS_MODEL = "gemini-3.8-flash-lite-tts"
+VOICE_STYLE = "Español de México. Voz tranquila, segura y directa, relajada, con humor seco. Sin tono de locutor."
 
 
 class Core:
@@ -57,10 +61,17 @@ class Core:
         self._providers: dict[str, tuple[tuple[object, ...], Provider]] = {}
         self.last_model_ok: dict[str, str] = {}
         self.heartbeat: str | None = None
+        self._voice_rest = 0.0
         self.orchestrator = Orchestrator(self)
         self._scheduler: asyncio.Task[None] | None = None
 
     # --- proveedores ---
+    def gemini_key(self) -> str:
+        secret = self.vault.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
+        if not secret:
+            raise ProviderError("Falta la clave de la API de Gemini.")
+        return secret
+
     def provider(self, name: str) -> Provider:
         """Crea el cliente (o reutiliza el que hay mientras no cambie su configuración)."""
         s = self.settings.current
@@ -71,9 +82,7 @@ class Core:
                 raise ProviderError("Falta la clave de la API de Claude.")
             key = (secret,)
         elif name == "gemini":
-            secret = self.vault.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
-            if not secret:
-                raise ProviderError("Falta la clave de la API de Gemini.")
+            secret = self.gemini_key()
             key = (secret,)
         elif name == "compatible":
             if not s.compatible_url or not s.compatible_model:
@@ -122,6 +131,42 @@ class Core:
         self.costs.record(provider="gemini", model=model, purpose="voz", run_id=None, input_tokens=used_in or tokens,
                           output_tokens=used_out, estimated=not used_in)  # fmt: skip
         return text
+
+    async def speech(self, text: str) -> AsyncGenerator[bytes]:
+        """Lee un texto con la voz de BOOTHS. Si no se puede, el teléfono usa la suya."""
+        s = self.settings.current
+        if s.voice == "telefono":
+            raise ProviderError("Se usa la voz del teléfono.")
+        if time.monotonic() < self._voice_rest:  # agotada la cuota, no se hace esperar al usuario en cada frase
+            raise ProviderError("La voz propia está descansando: se acabó su cuota por ahora.")
+        provider = self.provider("gemini")
+        assert isinstance(provider, GeminiProvider)
+        # Medido por arriba: se habla a unas 14 letras por segundo y Gemini cuenta 25 tokens por segundo.
+        tokens_in, tokens_out = len(text) // 3 + 60, len(text) * 25 // 10 + 50
+        if self.costs.affordable_output("gemini", TTS_MODEL, tokens_in, tokens_out, s.run_budget) < tokens_out:
+            raise BudgetExceeded("El presupuesto no alcanza para leerlo con voz propia.")
+        used, started = None, False
+        try:
+            async for piece in provider.speak(TTS_MODEL, text, s.voice, VOICE_STYLE):
+                if isinstance(piece, tuple):
+                    used = piece
+                elif piece:
+                    if not started:
+                        started, self.last_model_ok["voz"] = True, clock.iso()
+                    yield piece
+        except ProviderError as e:
+            if not started and e.retry_after is not None:
+                self._voice_rest = time.monotonic() + max(e.retry_after, 60)
+            elif not started and "cuota diaria" in str(e):
+                self._voice_rest = time.monotonic() + 3600
+            raise
+        finally:
+            if started:  # aunque el usuario lo calle a mitad, lo generado se cobra
+                a, b = used if used and any(used) else (tokens_in, tokens_out)
+                self.costs.record(provider="gemini", model=TTS_MODEL, purpose="voz propia", run_id=None, input_tokens=a,
+                                  output_tokens=b, estimated=not (used and any(used)))  # fmt: skip
+        if not started:
+            raise ProviderError("Gemini no devolvió audio.")
 
     def _embedder(self) -> tuple[CompatibleProvider, str] | None:
         s = self.settings.current

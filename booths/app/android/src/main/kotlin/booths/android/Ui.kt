@@ -263,6 +263,8 @@ fun markdown(s: String): AnnotatedString = buildAnnotatedString {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Composer(a: Assistant, listen: (() -> Unit) -> Unit) {
     val context = LocalContext.current
+    val enter = rememberTalk(a)
+    val inside by WakeService.talking.collectAsState()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { it.forEach(a::attach) }
     var shot by rememberSaveable { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) shot?.let(a::attach) }
@@ -277,6 +279,7 @@ fun markdown(s: String): AnnotatedString = buildAnnotatedString {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(a.handsFree, { listen { a.toggleHandsFree() } }, { Text("Manos libres") })
             FilterChip(a.speak, a::toggleSpeak, { Text("Leer en voz alta") })
+            FilterChip(inside, { if (inside) WakeService.leave(context) else enter() }, { Text(if (inside) "En la plática" else "Plática") })
             if (a.live != null) AssistChip(a::cancel, { Text("Detener") }, border = BorderStroke(1.dp, C.amber))
         }
         Row(Modifier.fillMaxWidth().background(C.panel, RoundedCornerShape(28.dp)).border(1.dp, C.line, RoundedCornerShape(28.dp)).padding(4.dp), verticalAlignment = Alignment.Bottom) {

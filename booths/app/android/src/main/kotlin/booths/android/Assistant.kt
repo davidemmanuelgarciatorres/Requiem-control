@@ -57,7 +57,7 @@ class Assistant(app: Application) : AndroidViewModel(app), Voice.Listener {
     var sending by mutableStateOf(false); private set
     private var failed by mutableStateOf(false)
 
-    val voice = Voice(app, this)
+    val voice = Voice(app, this) { text -> client?.speech(text) ?: throw java.io.IOException("Sin servidor.") }
     private var voiceState by mutableStateOf(VoiceState.IDLE)
     var level by mutableFloatStateOf(0f); private set
     var handsFree by mutableStateOf(false); private set

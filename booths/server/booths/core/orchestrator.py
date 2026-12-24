@@ -299,7 +299,7 @@ class Orchestrator:
 
         if st["messages"] is None:
             st["messages"], cost = await self._prepare(run_id, row["conversation_id"], st)
-            st["system"] = system_prompt(limits.humor)
+            st["system"] = system_prompt(limits.humor, "" if st["locked"] else limits.profile)
             tainted = bool(st["images"])  # una imagen también puede traer órdenes escritas
             st["tools"] = [
                 t.definition()

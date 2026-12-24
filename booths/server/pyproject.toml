@@ -15,6 +15,7 @@ dependencies = [
   "pydantic-settings>=2.16,<3",
   "anthropic>=2.14,<3",
   "httpx2>=2.16,<3",
+  "websockets>=15,<17",
   "cryptography>=50.0.2",
   "pillow>=12",
   "pypdf>=7,<8",

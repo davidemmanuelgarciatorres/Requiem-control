@@ -9,6 +9,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
@@ -61,7 +62,13 @@ class ServerTest {
         assertTrue(c.costs().budget.daily > 0); assertTrue(c.status().limited); c.agenda(); c.notifications(0)
         assertEquals(2, c.missions().recent.size); assertEquals(4, c.conversation(run.conversationId!!).messages.size)
 
+        // Sin clave de Gemini lo dicen; con el token quitado, ni entra.
+        assertEquals(503, assertFailsWith<ApiException> { c.speech("Hola").toList() }.status)
+        c.talk(false).use { assertTrue("Falta la clave" in assertIs<TalkEvent.End>(it.events.receive()).reason) }
+        assertEquals("Vivo en Marte.", c.changeSettings(mapOf("profile" to JsonPrimitive("Vivo en Marte."))).profile)
+
         c.unpair(paired.id)
+        c.talk(false).use { assertTrue("emparejado" in assertIs<TalkEvent.End>(it.events.receive()).reason) }
         assertTrue(assertFailsWith<ApiException> { c.me() }.unpaired)
     } }
 }

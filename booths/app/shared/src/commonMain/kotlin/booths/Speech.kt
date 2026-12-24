@@ -25,6 +25,13 @@ object Speech {
         return out
     }
 
+    /** Para la voz propia: trozos largos, que suenan más naturales y gastan menos cuota. */
+    fun pages(markdown: String, max: Int = 3000): List<String> = chunks(markdown).fold(mutableListOf<String>()) { out, c ->
+        val last = out.lastOrNull()
+        if (last != null && last.length + c.length < max) out[out.lastIndex] = "$last $c" else out += c
+        out
+    }
+
     /** «Para», «cállate»…: se atienden en el propio dispositivo, sin mandar nada. */
     fun isStop(text: String) = text.trim().trim('.', '!', '¡').lowercase() in
         setOf("para", "cállate", "callate", "silencio", "basta", "detente", "alto", "ya", "stop")

@@ -6,9 +6,11 @@ import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -110,6 +112,30 @@ class BoothsClient(val base: String, private val token: String?) {
     suspend fun settings(): Settings = get("/settings")
     suspend fun changeSettings(changes: Map<String, JsonPrimitive>): Settings = send("PATCH", "/settings", JsonObject(changes))
     suspend fun saveSecret(name: String, value: String) { raw("PUT", "/secrets/$name", body = buildJsonObject { put("value", value) }.toString().encodeToByteArray()) }
+
+    /** BOOTHS lee el texto con su voz: PCM de 24 kHz, mono y 16 bits, en trozos de 100 ms según llega. */
+    fun speech(text: String): Flow<ByteArray> = channelFlow {
+        val c = open("POST", "/speech", read = 25_000)
+        val reader = launch(Dispatchers.IO) {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(buildJsonObject { put("text", text) }.toString().encodeToByteArray()) }
+            c.check()
+            c.inputStream.use { s ->
+                while (true) {
+                    val b = ByteArray(4800); var n = 0
+                    while (n < b.size) { val r = s.read(b, n, b.size - n); if (r < 0) break; n += r }
+                    if (n > 1) send(b.copyOf(n / 2 * 2))
+                    if (n < b.size) break
+                }
+            }
+            close()
+        }
+        awaitClose { c.disconnect(); reader.cancel() }
+    }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
+
+    /** Entra en una plática en vivo. Hay que cerrarla al salir. */
+    fun talk(locked: Boolean) = Talk(base, token, locked)
 
     /** Sigue una tarea hasta que acaba. Si se corta la red, reconecta y vuelve a empezar por una foto completa del estado. */
     fun events(run: String): Flow<RunEvent> = flow {

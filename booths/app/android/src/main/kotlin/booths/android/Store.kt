@@ -49,6 +49,11 @@ class Store(context: Context) {
         get() = prefs.getBoolean("wake", false)
         set(v) = prefs.edit { putBoolean("wake", v) }
 
+    /** Ya leyó adónde va el sonido de una plática. */
+    var talkExplained: Boolean
+        get() = prefs.getBoolean("talk", false)
+        set(v) = prefs.edit { putBoolean("talk", v) }
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

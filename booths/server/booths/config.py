@@ -16,5 +16,6 @@ class Config(BaseSettings):
     # Solo para pruebas: servidores que imitan las API de Claude y Gemini.
     anthropic_base_url: str | None = None
     gemini_base_url: str | None = None
+    gemini_live_url: str | None = None
     secure_cookie: bool = False
     scheduler_seconds: float = 20.0

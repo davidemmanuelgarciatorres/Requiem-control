@@ -6,6 +6,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import booths.BoothsClient
 import booths.Sound
 import kotlin.test.Test
@@ -105,6 +107,41 @@ class EmulatorTest {
             android.util.Log.i("prueba", "$playing ${(SystemClock.elapsedRealtime() - heard) / 1000.0} s después de acabar la orden")
             assertTrue("cielito lindo" in playing.lowercase(), playing); assertTrue(screenOff())
         } finally { WakeService.microphone = real; store.wake = false; WakeService.stop(app); Media.control(app, "pause") }
+    }
+
+    /** Botón «Plática», pantalla apagada, alguien habla y BOOTHS contesta por el altavoz. Gemini es de mentira; lo demás, no. */
+    @Test fun entra_en_una_platica_y_responde_sin_que_lo_llamen() {
+        val url = "http://127.0.0.1:8766"
+        val p = runBlocking { BoothsClient(url, null).pair(InstrumentationRegistry.getArguments().getString("codigo_platica")!!, "Emulador", "America/Mexico_City") }
+        store.session = Session(url, p.id, p.name, p.token); store.wake = false
+        val audio = app.getSystemService(android.media.AudioManager::class.java)
+        fun speaking() = audio.activePlaybackConfigurations.any { it.audioAttributes.usage == android.media.AudioAttributes.USAGE_ASSISTANT }
+        val phrase = wav("charla.wav").toList().chunked(Sound.FRAME) { it.toShortArray() }.filter { it.size == Sound.FRAME }
+        val frames = java.util.concurrent.ConcurrentLinkedQueue<ShortArray>()
+        var next = SystemClock.elapsedRealtime()
+        val real = WakeService.microphone
+        val open = java.util.concurrent.atomic.AtomicBoolean()
+        WakeService.microphone = { real()?.also { it.release(); open.set(true) }?.let { object : Mic {
+            override fun frame(): ShortArray { next = maxOf(next + 100, SystemClock.elapsedRealtime()); SystemClock.sleep((next - SystemClock.elapsedRealtime()).coerceAtLeast(0)); return frames.poll() ?: ShortArray(Sound.FRAME) }
+            override fun release() { open.set(false) }
+        } } }
+        try {
+            app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            until("la app delante") { var up = false; inst.runOnMainSync { up = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).isNotEmpty() }; up.takeIf { it } }
+            WakeService.talk(app)
+            until("el saludo en voz alta") { speaking().takeIf { it } }
+            until("el micrófono abierto") { (open.get() && !speaking()).takeIf { it } }
+            until("la pantalla apagada por emulador.sh", 90) { screenOff().takeIf { it } }
+            frames += phrase
+            val asked = SystemClock.elapsedRealtime() + phrase.size * 100
+            until("su respuesta") { speaking().takeIf { it } }
+            android.util.Log.i("prueba", "contesta ${(SystemClock.elapsedRealtime() - asked) / 1000.0} s después de callarse la gente")
+            until("que termine") { (!speaking()).takeIf { it } }
+            assertTrue(WakeService.talking.value); assertTrue(screenOff())
+            WakeService.leave(app)
+            until("la salida") { (!WakeService.talking.value).takeIf { it } }
+            until("el micrófono cerrado") { (!open.get()).takeIf { it } }
+        } finally { WakeService.microphone = real; WakeService.stop(app) }
     }
     private fun screenOff() = !app.getSystemService(PowerManager::class.java).isInteractive
 }

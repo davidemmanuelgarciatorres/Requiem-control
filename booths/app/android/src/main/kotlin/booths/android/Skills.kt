@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
     var progress by remember { mutableStateOf<Float?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    fun set(on: Boolean) { a.store.wake = on; wake = on; if (on) WakeService.start(c) else WakeService.stop(c) }
+    fun set(on: Boolean) { a.store.wake = on; wake = on; if (on) WakeService.start(c) else if (!WakeService.talking.value) WakeService.stop(c) }
     fun turnOn() {
         if (WakeModel.ready(c)) return set(true)
         job = scope.launch {

@@ -1,6 +1,7 @@
 """API HTTP. Todo exige una sesión emparejada, salvo el estado mínimo y el propio emparejamiento."""
 
 import asyncio
+import contextlib
 import io
 import json
 from collections.abc import AsyncIterator
@@ -20,6 +21,8 @@ from fastapi import (
     Request,
     Response,
     UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
@@ -32,9 +35,10 @@ from booths.config import Config
 from booths.core.app import SECRET_NAMES, Core
 from booths.core.costs import BudgetExceeded
 from booths.core.intent import Tier
+from booths.core.live import talk
 from booths.core.orchestrator import Conflict
 from booths.core.providers import ProviderError
-from booths.db import Row, new_id
+from booths.db import Row, dumps, new_id
 from booths.engines.diagnostics import Diagnostics
 from booths.engines.memory import Kind
 from booths.engines.planning import PlanError, Status
@@ -290,6 +294,56 @@ async def voice(core: C, file: Annotated[UploadFile, File()]) -> Row:
         return {"text": await core.transcribe(data)}
     except (ProviderError, BudgetExceeded) as e:
         raise HTTPException(503, str(e)) from e
+
+
+class SpeechIn(Body):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@api.post("/speech")
+async def speech(core: C, body: SpeechIn) -> StreamingResponse:
+    """Lee un texto con la voz de BOOTHS: PCM de 24 kHz, mono, 16 bits. Con 503 el cliente usa su propia voz."""
+    audio = core.speech(body.text)
+    try:
+        first = await anext(audio)
+    except (ProviderError, BudgetExceeded) as e:
+        raise HTTPException(503, str(e)) from e
+
+    async def stream() -> AsyncIterator[bytes]:
+        async with contextlib.aclosing(audio):
+            yield first
+            async for piece in audio:
+                yield piece
+
+    return StreamingResponse(stream(), media_type="audio/l16;rate=24000;channels=1")
+
+
+@public.websocket("/live")
+async def live(ws: WebSocket, locked: bool = False) -> None:
+    """Plática en vivo. Solo con el token en la cabecera: la cookie no vale, porque otra web podría abrir el enlace."""
+    core: Core = ws.app.state.core
+    scheme, _, token = ws.headers.get("authorization", "").partition(" ")
+    row = core.sessions.verify(token) if scheme == "Bearer" else None
+    if not row:
+        await ws.close(4401)
+        return
+    await ws.accept()
+
+    async def receive() -> bytes | None:
+        while True:
+            m = await ws.receive()
+            if m["type"] == "websocket.disconnect":
+                return None
+            if (data := m.get("bytes")) and len(data) <= 32_000:
+                return bytes(data)
+
+    async def send(message: bytes | Row) -> None:
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):  # si ya colgó, lo dirá receive()
+            await (ws.send_bytes(message) if isinstance(message, bytes) else ws.send_text(dumps(message)))
+
+    await talk(core, receive, send, locked=locked, actor=row["name"])
+    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+        await ws.close()
 
 
 @api.get("/runs/{id_}")

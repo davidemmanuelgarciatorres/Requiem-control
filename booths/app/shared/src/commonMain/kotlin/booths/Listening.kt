@@ -41,12 +41,13 @@ object Sound {
     const val FRAME = RATE * MS / 1000
 
     fun rms(f: ShortArray): Double = if (f.isEmpty()) 0.0 else kotlin.math.sqrt(f.sumOf { it.toDouble() * it } / f.size)
+    fun bytes(pcm: ShortArray) = ByteArray(pcm.size * 2) { (pcm[it / 2].toInt() shr it % 2 * 8).toByte() }
     fun wav(pcm: ShortArray): ByteArray {
         val out = ByteArray(44 + pcm.size * 2)
         fun int(at: Int, v: Int, bytes: Int = 4) { for (k in 0 until bytes) out[at + k] = (v shr 8 * k).toByte() }
         "RIFF".encodeToByteArray().copyInto(out); "WAVEfmt ".encodeToByteArray().copyInto(out, 8); "data".encodeToByteArray().copyInto(out, 36)
         int(4, out.size - 8); int(16, 16); int(20, 1, 2); int(22, 1, 2); int(24, RATE); int(28, RATE * 2); int(32, 2, 2); int(34, 16, 2); int(40, pcm.size * 2)
-        pcm.forEachIndexed { i, v -> int(44 + i * 2, v.toInt(), 2) }
+        bytes(pcm).copyInto(out, 44)
         return out
     }
 }
@@ -74,8 +75,15 @@ object Orders {
     fun withoutName(text: String) = text.replace(name, "").trim()
     /** El reconocedor del teléfono, más tosco, confunde «pon» con palabras por las que ninguna orden empieza. */
     fun fromPhone(text: String) = withoutName(text).replace(Regex("^(?:con|don|pan|pong|pom|ponte) (?=\\S)"), "pon ")
+    private fun bare(text: String) = AppRules.plain(text).filter { it.isLetter() || it == ' ' }.replace(Regex(" +"), " ").trim()
+    private val talk = Regex(
+        "^(?:por favor )?(?:(?:unete|unetenos|entra|metete|sumate|participa|escucha|acompa[ñn]anos|acompa[ñn]ame|quedate)(?: (?:a|en|con))?(?: (?:la|esta|nuestra|mi|una))?|modo) " +
+            "(?:platica|conversacion|reunion|charla|junta|debate)(?: (?:y|con|por favor|que|para)\\b.*)?$",
+    )
+    /** «Únete a la plática». Las reuniones por videollamada son otra cosa: eso es abrir una app. */
+    fun isTalk(text: String) = bare(text).let { talk.matches(it) && !Regex("\\b(zoom|meet|teams|discord|whatsapp|videollamada|llamada)\\b").containsMatchIn(it) }
     fun yesNo(text: String): Boolean? {
-        val t = AppRules.plain(text).filter { it.isLetter() || it == ' ' }.replace(Regex(" +"), " ").trim()
+        val t = bare(text)
         return if (yes.matches(t)) true else if (no.matches(t)) false else null
     }
 }

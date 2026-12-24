@@ -2,6 +2,7 @@ package booths.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -10,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -35,6 +35,8 @@ import booths.Run
 import booths.RunEvent
 import booths.Sound
 import booths.Speech
+import booths.Talk
+import booths.TalkEvent
 import booths.boothsJson
 import booths.describe
 import java.io.File
@@ -50,10 +52,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -167,24 +175,37 @@ class WakeService : Service() {
             override fun onLevel(level: Float) = Unit
             override fun onSpoken() { spoken?.complete(Unit) }
             override fun onVoiceError(message: String) { Log.w("booths", message); spoken?.complete(Unit) }
-        }).also { it.rate = store.rate }
+        }) { text -> client()?.speech(text) ?: throw IOException("Sin servidor.") }.also { it.rate = store.rate }
     }
+    private var model: Model? = null
+    private var spotter: Recognizer? = null
+    /** Se pidió entrar en una plática: hay que soltar lo que se esté escuchando. */
+    @Volatile private var wanted = false
+    @Volatile private var mouth: Mouth? = null
+    @Volatile private var visit: Job? = null
+    @Volatile private var lastStart = 0
 
     override fun onBind(intent: Intent?) = null
     override fun onCreate() { super.onCreate(); store = Store(this) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) { store.wake = false; stopSelf(); return START_NOT_STICKY }
+        lastStart = startId
+        when (intent?.action) {
+            STOP -> { store.wake = false; stopSelf(); return START_NOT_STICKY }
+            HUSH -> { mouth?.cut(); return START_STICKY }
+            LEAVE -> { visit?.cancel(); return START_STICKY }
+            TALK -> wanted = !talking.value
+        }
         try {
-            ServiceCompat.startForeground(this, ID, note("Di «Booths» y lo que quieras."), if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+            ServiceCompat.startForeground(this, ID, if (talking.value) talkNote() else note(if (wanted) "Entrando en la plática…" else CALL_ME), if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         } catch (e: RuntimeException) {
             // Desde Android 14 el micrófono solo se puede reactivar tocando algo: se le pide al usuario en vez de insistir.
             Log.w("booths", "Sin permiso para escuchar desde el fondo", e)
             askToResume(this); stopSelf(); return START_NOT_STICKY
         }
-        if (!can(this)) { stopSelf(); return START_NOT_STICKY }
+        if (!can(this) && !(canTalk(this) && (wanted || talking.value))) { stopSelf(); return START_NOT_STICKY }
         getSystemService(NotificationManager::class.java).cancel(RESUME)
-        if (job == null) job = scope.launch {
+        if (job?.isActive != true) job = scope.launch {
             try { listen() } catch (e: CancellationException) { throw e } catch (e: Throwable) { // incluye los fallos de la librería nativa
                 Log.e("booths", "La escucha se paró", e)
                 Notices.show(this@WakeService, Notices.GENERAL, RESUME, "BOOTHS dejó de escuchar", "Falló el oído: ${e.message ?: e.javaClass.simpleName}. Abre BOOTHS para volver a intentarlo.")
@@ -204,26 +225,113 @@ class WakeService : Service() {
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .addAction(0, "Dejar de escuchar", PendingIntent.getService(this, 1, Intent(this, WakeService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)).build()
-    private fun tell(text: String) { if (Notices.allowed(this)) getSystemService(NotificationManager::class.java).notify(ID, note(text)) }
+    private fun talkNote(): Notification {
+        fun button(name: String, action: String, code: Int) = NotificationCompat.Action(0, name, PendingIntent.getService(this, code, Intent(this, WakeService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE))
+        return NotificationCompat.Builder(this, Notices.LISTENING).setSmallIcon(R.drawable.ic_notice).setColor(0xFF4FD8EB.toInt())
+            .setContentTitle("BOOTHS está en la plática").setContentText("Oye a todos y habla cuando aporta. El sonido pasa por Google.").setOngoing(true).setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .addAction(button("Callar", HUSH, 2)).addAction(button("Salir", LEAVE, 3)).build()
+    }
+    private fun show(n: Notification) { if (Notices.allowed(this)) getSystemService(NotificationManager::class.java).notify(ID, n) }
+    private fun tell(text: String) = show(note(text))
 
     // --- oído ---
     @SuppressLint("MissingPermission", "WakelockTimeout") // el permiso se mira en can(); el bloqueo dura lo que el servicio
     private suspend fun listen() = withContext(Dispatchers.IO) {
-        lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booths:oido").apply { acquire() }
-        Model(WakeModel.dir(this@WakeService).path).use { model -> Recognizer(model, Sound.RATE.toFloat(), Orders.GRAMMAR).use { spotter ->
+        if (lock == null) lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booths:oido").apply { acquire() }
+        try {
             while (isActive) {
+                if (model == null && WakeModel.ready(this@WakeService)) model = Model(WakeModel.dir(this@WakeService).path).also { spotter = Recognizer(it, Sound.RATE.toFloat(), Orders.GRAMMAR) }
+                if (wanted) { wanted = false; visitTalk(); continue }
+                val m = model; val s = spotter
+                if (!store.wake || m == null || s == null) { stopSelfResult(lastStart); break }
                 if (hold) { delay(300); continue }
                 val mic = microphone()
                 if (mic == null) { delay(3000); continue } // ocupado por otra app o por una llamada
-                val before = try { waitForName(mic, spotter) } finally { mic.release() }
-                if (before != null) attend(model, before)
+                val before = try { waitForName(mic, s) } finally { mic.release() }
+                if (before != null) attend(m, before)
             }
-        } }
+        } finally { spotter?.close(); model?.close(); spotter = null; model = null }
     }
+
+    // --- pláticas ---
+    /** Lo que BOOTHS dice en una plática. Mientras habla no se escucha a sí mismo. */
+    private inner class Mouth(private val scope: CoroutineScope) {
+        private val speech = SupervisorJob(scope.coroutineContext[Job])
+        private var pieces: Channel<ByteArray>? = null
+        private var skip = false
+        @Volatile private var until = 0L
+        val busy get() = speech.children.any() || SystemClock.elapsedRealtime() < until
+
+        @Synchronized fun add(pcm: ByteArray) {
+            if (skip) return
+            val p = pieces ?: Channel<ByteArray>(Channel.UNLIMITED).also { new ->
+                pieces = new
+                val before = speech.children.toList()
+                scope.launch(speech) {
+                    before.joinAll()
+                    try { focused { Player.play(new.consumeAsFlow()) } } catch (e: IOException) { Log.w("booths", "No pude hablar en la plática", e) } finally { until = SystemClock.elapsedRealtime() + 300 }
+                }
+            }
+            p.trySend(pcm)
+        }
+        /** Fin del turno: lo siguiente que llegue es otra intervención. */
+        @Synchronized fun end() { pieces?.close(); pieces = null; skip = false }
+        /** Se calla ya, y también lo que quede por llegar de este turno. */
+        @Synchronized fun cut() { skip = pieces != null; pieces = null; speech.cancelChildren() }
+        suspend fun finish() { end(); speech.children.toList().joinAll(); speech.complete() }
+    }
+
+    /** Una plática de principio a fin. Avisa en voz alta al entrar: los demás tienen que saber que hay alguien más oyendo. */
+    private suspend fun visitTalk() {
+        val c = client() ?: return say("Este teléfono ya no está emparejado. Abre BOOTHS.")
+        var goodbye = ""
+        talking.value = true
+        show(talkNote())
+        try {
+            coroutineScope { visit = launch { c.talk(locked = Unlock.secured(this@WakeService)).use { goodbye = converse(it) } } }
+        } finally { talking.value = false; visit = null; mouth = null; if (store.wake) tell(CALL_ME) }
+        say(goodbye)
+    }
+    private suspend fun converse(t: Talk): String = coroutineScope {
+        val m = Mouth(this).also { mouth = it }
+        var ears: Job? = null
+        var goodbye = ""
+        for (e in t.events) when (e) {
+            is TalkEvent.Ready -> if (ears == null) { say(HELLO); ears = launch { hear(t, m) } }
+            is TalkEvent.Audio -> m.add(e.pcm)
+            is TalkEvent.Turn -> m.end()
+            is TalkEvent.Hush -> m.cut()
+            is TalkEvent.Said -> Unit
+            is TalkEvent.End -> goodbye = e.reason
+        }
+        ears?.cancel(); m.finish()
+        goodbye
+    }
+    private suspend fun hear(t: Talk, m: Mouth) = withContext(Dispatchers.IO) {
+        val silence = ByteArray(Sound.FRAME * 2)
+        while (isActive) {
+            val mic = if (hold) null else microphone()
+            if (mic == null) { delay(500); continue } // lo usa la app, otra app o una llamada
+            var ear: Ear? = null
+            try {
+                while (isActive && !hold) {
+                    val f = mic.frame() ?: break
+                    if (m.busy) {
+                        t.send(silence)
+                        ear = ear ?: spotter?.let(::Ear)
+                        if (ear?.feed(f) == true) { m.cut(); ear = null } // «Booths» lo calla, y se escucha lo que sigue
+                    } else { ear = null; t.send(Sound.bytes(f)) }
+                }
+            } finally { mic.release() }
+        }
+    }
+
     /** Devuelve lo grabado desde que empezó a oírse el nombre, orden incluida; null si hay que soltar el micrófono. */
     private suspend fun waitForName(mic: Mic, spotter: Recognizer): ShortArray? = withContext(Dispatchers.IO) {
         val ear = Ear(spotter)
-        while (isActive && !hold) {
+        while (isActive && !hold && !wanted) {
             if (ear.feed(mic.frame() ?: return@withContext null)) return@withContext record(mic, ear.recent.toList(), ear.gate)
         }
         null
@@ -234,7 +342,7 @@ class WakeService : Service() {
         // «Booths, pausa» puede haber terminado antes de reconocer el nombre: entonces ya está grabado y no hay que esperar más.
         val whole = before.count { gate.isLoud(Sound.rms(it)) } * Sound.MS >= 900
         val all = before.toMutableList(); val end = Endpointer(patience = if (whole) 1500 else 5000)
-        while (isActive && !hold) {
+        while (isActive && !hold && !wanted) {
             val f = mic.frame() ?: return@withContext null
             all += f
             val state = end.feed(gate.isLoud(Sound.rms(f)), Sound.MS)
@@ -270,13 +378,17 @@ class WakeService : Service() {
             if (text.isEmpty()) { say("¿Sí?"); text = ask(model) }
             for (turn in 1..4) {
                 if (text.isEmpty() || Speech.isStop(text)) return
+                if (Orders.isTalk(text)) {
+                    if (store.talkExplained) wanted = true else say("La primera vez entra desde la app, con el botón Plática. Ahí te explico adónde va el sonido.")
+                    return
+                }
                 tell("«${text.take(80)}»")
                 val answer = carryOut(model, text)
                 say(answer)
                 if (!answer.trimEnd().endsWith("?")) return
                 text = ask(model)
             }
-        } finally { tell("Di «Booths» y lo que quieras.") }
+        } finally { tell(CALL_ME) }
     }
 
     private suspend fun carryOut(model: Model, text: String): String {
@@ -312,20 +424,25 @@ class WakeService : Service() {
 
     private suspend fun say(text: String) = withContext(Dispatchers.Main) {
         if (text.isBlank()) return@withContext
-        val audio = getSystemService(AudioManager::class.java)
-        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
-        audio.requestAudioFocus(focus)
-        try {
-            val end = CompletableDeferred<Unit>().also { spoken = it }
-            voice.speak(text)
-            withTimeoutOrNull(90_000) { end.await() } ?: voice.shutUp()
-        } finally { audio.abandonAudioFocusRequest(focus) }
+        val end = CompletableDeferred<Unit>().also { spoken = it }
+        try { focused { voice.speak(text); withTimeoutOrNull(90_000) { end.await() } } } finally { voice.shutUp() }
         Unit
+    }
+    /** Baja la música mientras habla. */
+    private suspend fun focused(block: suspend () -> Unit) {
+        val audio = getSystemService(AudioManager::class.java)
+        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(Player.SPEECH).build()
+        audio.requestAudioFocus(focus)
+        try { block() } finally { audio.abandonAudioFocusRequest(focus) }
     }
 
     companion object {
         private const val STOP = "booths.PARAR"
+        private const val TALK = "booths.PLATICA"
+        private const val HUSH = "booths.CALLAR"
+        private const val LEAVE = "booths.SALIR"
+        private const val CALL_ME = "Di «Booths» y lo que quieras."
+        private const val HELLO = "Qué tal. Soy Booths, una inteligencia artificial. Voy a escuchar la plática y me meto si puedo aportar. Si alguien prefiere que no, díganlo y me voy."
         private const val ID = 7001
         private const val RESUME = 7002
         /** La propia app está usando el micrófono o hablando: el servicio se aparta. */
@@ -333,8 +450,14 @@ class WakeService : Service() {
         /** Se cambia en las pruebas del emulador, que no tiene a nadie que le hable. */
         internal var microphone: () -> Mic? = ::phoneMic
 
-        fun can(c: Context) = Store(c).run { wake && session != null } && WakeModel.ready(c) &&
-            ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        /** Está dentro de una plática ahora mismo. */
+        val talking = MutableStateFlow(false)
+
+        fun canTalk(c: Context) = Store(c).session != null && ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        fun can(c: Context) = Store(c).wake && WakeModel.ready(c) && canTalk(c)
+        /** Entra en la plática que haya alrededor. Solo desde la app abierta: Android no deja encender el micrófono desde el fondo. */
+        fun talk(c: Context) { if (canTalk(c)) ContextCompat.startForegroundService(c, Intent(c, WakeService::class.java).setAction(TALK)) }
+        fun leave(c: Context) { if (talking.value) c.startService(Intent(c, WakeService::class.java).setAction(LEAVE)) }
         fun start(c: Context) {
             if (!can(c)) return
             try { ContextCompat.startForegroundService(c, Intent(c, WakeService::class.java)) } catch (e: IllegalStateException) { Log.w("booths", "No puedo escuchar desde aquí", e); askToResume(c) }

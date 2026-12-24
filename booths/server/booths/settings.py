@@ -17,6 +17,12 @@ class UserSettings(BaseModel):
     user_name: str = Field("", max_length=60)
     timezone: str = "UTC"
     humor: Literal["bajo", "normal", "alto"] = "normal"
+    # Lo que el usuario cuenta de sí mismo. Viaja con cada petición al modelo, salvo con el teléfono bloqueado.
+    profile: str = Field("", max_length=20_000)
+    # Voz propia de BOOTHS (voces de catálogo de Gemini); «telefono» usa la de Android.
+    voice: Literal["Algenib", "Charon", "Umbriel", "Zubenelgenubi", "Gacrux", "Sulafat", "telefono"] = "Algenib"
+    # Cuánto interviene en una plática sin que lo llamen.
+    talk_level: Literal["llamado", "justo", "activo"] = "justo"
 
     # Coste. En dólares; 0 = no gastar nada.
     daily_budget: float = Field(0.25, ge=0, le=1000)

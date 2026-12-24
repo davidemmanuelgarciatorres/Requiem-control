@@ -79,6 +79,7 @@ val boothsJson = Json { ignoreUnknownKeys = true; coerceInputValues = true; enco
 
 @Serializable data class Settings(
     @SerialName("user_name") val userName: String = "", val timezone: String = "UTC", val humor: String = "normal", val mode: String = "economico",
+    val profile: String = "", val voice: String = "Algenib", @SerialName("talk_level") val talkLevel: String = "justo",
     @SerialName("daily_budget") val dailyBudget: Double = 0.0, @SerialName("monthly_budget") val monthlyBudget: Double = 0.0,
     @SerialName("run_budget") val runBudget: Double = 0.0, val secrets: List<String> = emptyList(),
 )

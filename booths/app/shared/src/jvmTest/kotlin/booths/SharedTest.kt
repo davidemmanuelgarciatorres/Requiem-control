@@ -44,6 +44,8 @@ class SharedTest {
         assertEquals("Título\nMira esto y enlace\nuno", Speech.clean("## Título\n\nMira **esto** y https://x.y/z\n- uno"))
         assertTrue(Speech.chunks("palabra ".repeat(200)).all { it.length <= 300 })
         assertEquals("palabra ".repeat(200).trim(), Speech.chunks("palabra ".repeat(200)).joinToString(" "))
+        val long = "Una frase que mide bastante más de cuarenta letras seguidas. ".repeat(20).trim()
+        assertEquals(listOf(long), Speech.pages(long)); assertTrue(Speech.pages(long, 500).let { it.size == 3 && it.joinToString(" ") == long })
         assertTrue(Speech.isStop("¡Cállate!")); assertFalse(Speech.isStop("para mañana compra pan"))
     }
 }

@@ -39,6 +39,13 @@ class ListeningTest {
         assertEquals("busca gatos", Orders.withoutName("busca gatos")); assertEquals("pon la 5", Orders.withoutName("Buzz: pon la 5"))
     }
 
+    @Test fun `entra en la platica solo si se lo piden`() {
+        for (s in listOf("únete a la plática", "Únete a la conversación, por favor.", "escucha la reunión", "métete en la plática y opina", "modo plática", "acompáñanos en la junta", "participa en esta charla"))
+            assertTrue(Orders.isTalk(s), s)
+        for (s in listOf("escucha, apunta que tengo reunión mañana", "entra a la reunión de Zoom", "escucha la conversación con Ana en WhatsApp", "recuérdame la reunión", "¿a qué hora es la reunión?", "pon la plática", ""))
+            assertFalse(Orders.isTalk(s), s)
+    }
+
     @Test fun `un permiso solo vale con un si claro`() {
         assertEquals(true, Orders.yesNo("Sí, hazlo.")); assertEquals(false, Orders.yesNo("¡No!"))
         for (s in listOf("", "sí pero mañana", "no sé", "pon música")) assertNull(Orders.yesNo(s), s)

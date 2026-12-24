@@ -350,6 +350,10 @@ class GeminiProvider(CompatibleProvider):
 
     def __init__(self, api_key: str, url: str | None = None) -> None:
         super().__init__(url or GEMINI_URL, api_key, vision=True)
+        # La API propia de Google lleva la clave en otra cabecera; con «Authorization» la tomaría por una de OAuth.
+        self.native = httpx2.AsyncClient(
+            headers={"x-goog-api-key": api_key}, timeout=httpx2.Timeout(20.0, connect=10.0)
+        )
 
     def _schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         return simple_schema(schema)
@@ -395,6 +399,35 @@ class GeminiProvider(CompatibleProvider):
         usage = data.get("usage") or {}
         silent = not text or "[silencio]" in text.lower()
         return "" if silent else text, usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+
+    async def speak(self, model: str, text: str, voice: str, style: str) -> AsyncIterator[bytes | tuple[int, int]]:
+        """Lee un texto. Da PCM de 24 kHz, mono y 16 bits según llega, y al final los tokens usados si vienen."""
+        note = {"type": "speech_metadata", "style": style}
+        body = {
+            "model": model, "stream": True, "store": False, "response_format": {"type": "audio"},
+            "generation_config": {"speech_config": [{"voice": voice}]},
+            "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [note]}]}],
+        }  # fmt: skip
+        try:
+            async with self.native.stream("POST", f"{self.url.rsplit('/', 1)[0]}/interactions", json=body) as r:
+                if r.status_code >= 400:
+                    raise self._failure(r.status_code, (await r.aread()).decode(errors="replace"))
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                        continue
+                    event = json.loads(line[5:])
+                    delta = event.get("delta") or {}
+                    if event.get("event_type") == "step.delta" and delta.get("type") == "audio" and delta.get("data"):
+                        yield base64.b64decode(delta["data"])
+                    elif event.get("event_type") == "interaction.completed":
+                        usage = (event.get("interaction") or {}).get("usage") or {}
+                        yield usage.get("total_input_tokens", 0), usage.get("total_output_tokens", 0)
+                    elif event.get("event_type") == "error":
+                        raise ProviderError("Gemini no pudo leer el texto.", billed=True)
+        except httpx2.HTTPError as e:
+            raise ProviderError("No hay conexión con Gemini.") from e
+        except (ValueError, AttributeError) as e:
+            raise ProviderError("Gemini envió un audio ilegible.", billed=True) from e
 
     async def turn(self, req: TurnRequest, on_text: OnText) -> Turn:
         for _ in range(2):
