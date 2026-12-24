@@ -29,7 +29,7 @@ proot-distro login booths --isolated -- true >/dev/null 2>&1 ||
   proot-distro install python:3.13-slim --name booths || fallo "no se pudo descargar Python."
 
 echo "3/4  Instalando BOOTHS… (puede tardar unos minutos)"
-[ -x "$ORDEN" ] && "$ORDEN" parar >/dev/null 2>&1 || true
+if [ -x "$ORDEN" ]; then "$ORDEN" parar >/dev/null 2>&1 || true; fi
 proot-distro login booths --isolated -- \
   pip install --quiet --no-cache-dir --disable-pip-version-check --root-user-action=ignore --only-binary=:all: \
   --no-binary=booths-server --upgrade --force-reinstall "booths-server @ $FUENTE#subdirectory=booths/server" ||

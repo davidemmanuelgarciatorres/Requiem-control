@@ -114,9 +114,10 @@ enum class Tab(val label: String, val glyph: Glyph) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         Core(if (busy) Mood.THINKING else Mood.IDLE, 0f, Modifier.size(140.dp))
         Text("BOOTHS", fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-        Text("Conecta este teléfono con tu servidor. La dirección y el código aparecen en su terminal.", color = C.soft, textAlign = TextAlign.Center)
+        Text("Conecta este teléfono con tu servidor. La dirección y el código aparecen en su terminal, o en Termux si lo tienes aquí mismo.", color = C.soft, textAlign = TextAlign.Center)
         OutlinedTextField(url, { url = it; error = null }, Modifier.fillMaxWidth().widthIn(max = 420.dp), label = { Text("Dirección del servidor") }, placeholder = { Text("192.168.1.20:8765") }, singleLine = true,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next))
+        if (url.isBlank()) TextButton({ url = "127.0.0.1:8765" }) { Text("El servidor está en este teléfono") }
         OutlinedTextField(code, { code = it.uppercase(Locale.ROOT).take(12); error = null }, Modifier.fillMaxWidth().widthIn(max = 420.dp), label = { Text("Código") }, singleLine = true,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done))
         error?.let { Text(it, color = C.red) }

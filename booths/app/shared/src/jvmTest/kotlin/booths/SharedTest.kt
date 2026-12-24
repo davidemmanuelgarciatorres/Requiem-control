@@ -8,6 +8,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SharedTest {
+    @Test fun servidorEnElPropioTelefono() {
+        assertTrue("Termux" in Address.unreachable(ok("127.0.0.1:8765").url))
+        assertTrue("Termux" !in Address.unreachable(ok("192.168.1.20:8765").url))
+    }
+
     private fun ok(s: String) = assertIs<Address.Ok>(Address.parse(s))
 
     @Test fun `el token nunca viaja sin cifrar por internet`() {
