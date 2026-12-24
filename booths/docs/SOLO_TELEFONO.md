@@ -1,0 +1,62 @@
+# BOOTHS solo con el teléfono
+
+El servidor puede vivir en tu propio teléfono, dentro de Termux, una app gratuita que da un terminal de Linux sin necesidad de root. No cuesta nada, no pide cuentas ni tarjeta, y tus datos no salen del teléfono salvo lo que envíes a Gemini.
+
+Necesitas un Android de 64 bits (casi todos desde 2017), algo más de 1 GB libre y wifi para la instalación.
+
+## Instalar
+
+1. Descarga **Termux** desde [F-Droid](https://f-droid.org/en/packages/com.termux/) (enlace «Download APK» de la primera versión de la lista) e instálalo. No uses el de Google Play: es una edición distinta, todavía incompleta.
+2. Ábrelo, pega esto y pulsa Intro. Tarda unos minutos:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/davidemmanuelgarciatorres/requiem-control/claude/dreamy-clarke-b2wetw/booths/telefono/instalar.sh -o b.sh && bash b.sh
+   ```
+3. Al final muestra un código. En la app BOOTHS pulsa **El servidor está en este teléfono**, escribe el código y empareja.
+4. En la app, **Sistemas → Cerebro**: pega tu clave gratuita de Gemini.
+
+## Para que Android no lo apague
+
+Android cierra lo que trabaja en segundo plano. Haz esto una vez:
+
+- **Batería:** Ajustes del teléfono → Aplicaciones → Termux → Batería → **Sin restricciones**. Lo mismo con BOOTHS.
+- **Android 14 o posterior:** Opciones de desarrollador → activa **Inhabilitar restricciones de procesos secundarios**, si aparece.
+- No cierres Termux deslizándolo en la lista de apps recientes.
+
+Aun así, algunos fabricantes lo cerrarán de vez en cuando. No se pierde nada: abre Termux y escribe `booths`. Los recordatorios que la app ya había guardado suenan aunque el servidor esté apagado; los trabajos programados y las respuestas no.
+
+## Cada día
+
+Abre Termux y escribe:
+
+| Orden | Qué hace |
+|---|---|
+| `booths` | Enciende el servidor. Hazlo tras reiniciar el teléfono |
+| `booths parar` | Lo apaga y deja de gastar batería |
+| `booths estado` | Dice si está encendido |
+| `booths codigo` | Código para otro dispositivo |
+| `booths copia` | Copia de seguridad en `~/.booths/backups` |
+| `booths registro` | Últimos mensajes, por si algo falla |
+| `booths actualizar` | Instala la última versión sin tocar tus datos |
+
+Para que arranque solo al encender el teléfono, instala también [Termux:Boot](https://f-droid.org/en/packages/com.termux.boot/) y ábrelo una vez.
+
+## Lo que debes saber
+
+- **Si pierdes el teléfono o desinstalas Termux, pierdes los datos.** Las copias están en el mismo teléfono: guarda una fuera de vez en cuando. `termux-setup-storage` da acceso a Descargas; después, `cp ~/.booths/backups/*.db ~/storage/downloads/`.
+- El servidor solo escucha dentro del teléfono: nadie de tu red puede entrar.
+- Gasta algo de batería. Si te importa, enciéndelo solo cuando lo uses.
+- La lectura de texto en fotos la hace la app. Los PDF escaneados no se pueden leer en esta instalación.
+
+## Por qué no una nube gratuita
+
+Consultado el 24-12-2026: no encontré ninguna que fuera a la vez gratuita, sin tarjeta, siempre encendida y que conservara los datos.
+
+| Servicio | Problema |
+|---|---|
+| Render | Se duerme a los 15 minutos y [borra los datos](https://render.com/docs/free) al hacerlo |
+| Hugging Face Spaces | Los servidores Docker [exigen la suscripción](https://huggingface.co/docs/huggingface_hub/en/guides/manage-spaces) |
+| Fly.io | Gratis solo una semana sin tarjeta, según comparativas |
+| Blitz.cloud | Se duerme a los 30 minutos; es poco conocido para confiarle tu memoria personal |
+
+Además, en cualquiera de ellos tu memoria y tus documentos estarían en el equipo de otra empresa.

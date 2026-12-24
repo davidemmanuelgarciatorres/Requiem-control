@@ -1,6 +1,6 @@
 # Estado de BOOTHS
 
-Actualizado: 23-12-2026. «Comprobado» significa que se ejecutó de verdad y se vio funcionar, no solo que compila.
+Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se vio funcionar, no solo que compila.
 
 ## A. Terminado y comprobado
 
@@ -12,6 +12,7 @@ Actualizado: 23-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Web en móvil y escritorio | Prueba en Chromium real contra el servidor real |
 | App Android: emparejar, conversar en directo, alarma, recordatorio, memoria, proyectos, misiones, sistemas, autorizar y rechazar un borrado, desemparejar | Prueba de la app completa contra el servidor real en Robolectric (código de Android en un PC, **no un teléfono**) |
 | Alarmas, temporizadores, calendario, mapas, enlaces, apps, recordatorios locales y token cifrado | Pruebas de lo que la app pide al sistema |
+| Servidor en el propio teléfono: instalar, emparejar, recuperarse de una caída, copia y reinstalar sin perder datos | Termux real en un procesador ARM de GitHub, **no en un teléfono**: falta ver cuánto lo deja vivir Android en segundo plano |
 | APK de depuración | Se compila y pasa lint |
 | Lectura de Crossref, arXiv y Wikipedia | Consultas reales. Wikipedia limitó varias peticiones desde la red de pruebas |
 

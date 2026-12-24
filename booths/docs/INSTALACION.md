@@ -1,5 +1,7 @@
 # Instalación
 
+¿Solo tienes el teléfono? Sigue [SOLO_TELEFONO.md](SOLO_TELEFONO.md).
+
 ## 1. El servidor
 
 Necesitas un equipo que se quede encendido: un PC, un portátil viejo o una Raspberry Pi de 64 bits. Los datos se guardan ahí, en `~/.booths`.

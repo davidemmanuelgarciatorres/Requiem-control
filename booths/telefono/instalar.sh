@@ -21,8 +21,8 @@ libre=$(df -Pk "$HOME" | awk 'NR==2 {print $4}')
 echo "1/4  Preparando Termux…"
 export DEBIAN_FRONTEND=noninteractive
 opciones=(-y -o Dpkg::Options::=--force-confold)
-pkg upgrade "${opciones[@]}" >/dev/null || fallo "Termux no pudo actualizarse. Revisa la conexión y repite."
-pkg install "${opciones[@]}" proot-distro curl procps >/dev/null || fallo "no se pudo instalar proot-distro."
+pkg upgrade "${opciones[@]}" >/dev/null 2>&1 || fallo "Termux no pudo actualizarse. Revisa la conexión y repite."
+pkg install "${opciones[@]}" proot-distro curl procps >/dev/null 2>&1 || fallo "no se pudo instalar proot-distro."
 
 echo "2/4  Descargando Python…"
 proot-distro login booths --isolated -- true >/dev/null 2>&1 ||

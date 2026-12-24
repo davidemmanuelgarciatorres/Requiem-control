@@ -24,6 +24,8 @@ booths serve           # muestra la dirección y un código para emparejar
 
 Abre `http://127.0.0.1:8765`, escribe el código y ya está. No hace falta ninguna clave: arranca en modo limitado.
 
+**¿Solo tienes un teléfono?** El servidor también funciona ahí: [docs/SOLO_TELEFONO.md](docs/SOLO_TELEFONO.md).
+
 Para el teléfono, el APK, Gemini, Ollama y las copias: **[docs/INSTALACION.md](docs/INSTALACION.md)**.
 
 - [docs/ESTADO.md](docs/ESTADO.md): qué está comprobado, qué no, y qué falta. Léelo antes de confiar en algo.
