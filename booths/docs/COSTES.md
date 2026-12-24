@@ -14,7 +14,7 @@ Si activas la facturación, marca la casilla en Ajustes para que cuente en tus t
 
 ## Búsqueda en internet
 
-BOOTHS busca con [Tavily](https://docs.tavily.com/documentation/keyless), que permite hacerlo sin registrarse hasta un límite que no publica. Con una clave gratuita, sin tarjeta, son [1000 búsquedas al mes](https://docs.tavily.com/guides/api-credits). Al agotarse, BOOTHS lo dice y sigue con Wikipedia. No hay forma de que te cobre: sin tarjeta, simplemente se para.
+BOOTHS busca con [Tavily](https://docs.tavily.com/documentation/keyless), que permite hacerlo sin registrarse hasta un límite que no publica y que es **por conexión a internet**: con datos móviles la compartes con más gente y puede estar agotado antes de que empieces. Con una clave gratuita, sin tarjeta, son [1000 búsquedas al mes](https://docs.tavily.com/guides/api-credits). Al agotarse, BOOTHS lo dice y sigue con Wikipedia. No hay forma de que te cobre: sin tarjeta, simplemente se para.
 
 ## Precios de Claude usados en el cálculo
 

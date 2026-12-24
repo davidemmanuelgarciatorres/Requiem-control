@@ -3,6 +3,7 @@ import io
 import json
 import shutil
 import threading
+import time
 import zipfile
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -234,6 +235,8 @@ class FakeWeb:
                 data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("content-length", str(len(data)))
+                if status == 429:
+                    self.send_header("retry-after", "600")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -264,13 +267,13 @@ def test_searches_the_whole_web_without_a_key(core, tavily):
 
 
 def test_web_search_limit_is_told_and_a_key_is_used(core, tavily):
-    limit = {"error": {"code": "keyless_limit", "message": "x", "retry_after_seconds": 3600}}
+    limit = {"error": {"code": "ip_rate_limit_exceeded", "message": "x", "retry_after_seconds": 60}}
     tavily.queue = [(429, limit), (200, {"results": []})]
-    with pytest.raises(FetchError, match="clave gratuita de Tavily"):
+    with pytest.raises(FetchError, match="clave gratuita de"):
         run(core.research.search("uno"))
-    with pytest.raises(FetchError, match="descansando"):
+    with pytest.raises(FetchError, match="clave gratuita de"):
         run(core.research.search("dos"))
-    assert len(tavily.seen) == 1
+    assert len(tavily.seen) == 1 and 590 < core.research._web_rest - time.monotonic() <= 600  # manda el plazo más largo
     core.vault.set("tavily_api_key", "tvly-prueba")
     core.research.wake()
     run(core.research._web("tres"))

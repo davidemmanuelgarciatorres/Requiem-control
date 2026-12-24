@@ -102,10 +102,9 @@ import kotlinx.coroutines.launch
 }
 
 /** Por qué se apaga solo y qué lo evita. Los pasos los da el usuario: BOOTHS no puede cambiar esos ajustes. */
-@Composable private fun StayOn(lost: Boolean, go: (Array<Intent>) -> Unit) {
+@Composable private fun StayOn(go: (Array<Intent>) -> Unit) {
     val c = LocalContext.current
     val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}"))
-    if (lost) Text("Estaba activado y se apagó. Cuando el ahorro de batería o «Limpiar» cierran BOOTHS a la fuerza, Android le quita este permiso.", color = C.amber)
     if (Hands.shielded(c)) Text("Tienes encendida la Protección avanzada de Android. Desde Android 17 apaga este permiso en todas las apps que no son de accesibilidad, y mientras siga encendida no durará. Protege más que esta función: decide tú cuál prefieres.", color = C.amber)
     val xiaomi = Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")
     Soft("Para que no se apague solo:\n" + (if (xiaomi) "1. En la ficha de BOOTHS: «Ahorro de batería», «Sin restricciones».\n2. Enciende su «Inicio automático».\n3. En recientes, deja pulsado BOOTHS y ponle el candado. No lo cierres con «Limpiar» ni deslizándolo.\n"
@@ -119,11 +118,12 @@ import kotlinx.coroutines.launch
 @Composable private fun UseApps(a: Assistant, hands: Boolean, turn: Int, go: (Array<Intent>) -> Unit, settings: () -> Unit) {
     val c = LocalContext.current
     val lost = remember(turn) { Hands.lost(c) }
-    StayOn(lost, go)
+    if (lost) Text("Estaba activado y se apagó. Cuando el ahorro de batería o «Limpiar» cierran BOOTHS a la fuerza, Android le quita este permiso.", color = C.amber)
     if (hands) Good("Activado.") else {
         Soft("Permiso de accesibilidad: deja a BOOTHS leer la pantalla, tocar y escribir. Solo lo hace en las apps que marques y cuando se lo pides. Lo que lea ahí se manda a Gemini, que en su plan gratis puede usarlo para mejorar sus productos: no marques apps con cosas privadas.")
         OutlinedButton({ settings() }) { Text("Activar uso de apps") }
     }
+    if (hands || lost) StayOn(go)
     var choosing by remember { mutableStateOf(false) }
     val chosen = remember(turn, choosing) { a.store.handsApps }
     val names = remember(chosen) { Apps.installed(c).filterValues { it in chosen }.keys.sorted() }

@@ -61,7 +61,7 @@ Antes de usarlo:
 - En el Espacio Económico Europeo, Suiza y Reino Unido, Google exige el servicio de pago para ofrecer la app a usuarios.
 - Viene en automático: el modelo más capaz que tu cuota permita, y uno ligero para órdenes sueltas. Puedes fijar uno en **Ajustes → Modelo de Gemini**. El 2.5 Flash-Lite Google solo lo abre a quien ya usaba modelos 2.5.
 
-**Buscar en internet** funciona sin configurar nada, con Tavily y Wikipedia. Tavily recibe lo que se busca. Si te dice que llegó al límite, una clave gratuita de [tavily.com](https://app.tavily.com) da 1000 búsquedas al mes, sin tarjeta: pégala en **Ajustes → Búsqueda en internet** (web) o en **Sistemas** (app).
+**Buscar en internet** funciona sin configurar nada, con Tavily y Wikipedia. Tavily recibe lo que se busca. Sin registro limita cada conexión a internet, así que conviene poner clave: una gratuita de [tavily.com](https://app.tavily.com) da 1000 búsquedas al mes, sin tarjeta: pégala en **Ajustes → Búsqueda en internet** (web) o en **Sistemas** (app).
 
 **Claude, de pago.** Crea una clave en platform.claude.com y pégala en Ajustes. Se paga por uso; la suscripción a Claude.ai **no** incluye la API. Se guarda cifrada en tu servidor y nunca vuelve a la app. Antes de nada, mira los topes en [COSTES.md](COSTES.md).
 

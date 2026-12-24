@@ -63,7 +63,7 @@ class Research:
         self.tmp = tmp
         self.fetcher = fetcher
         self.web_url, self.web_key = web_url, web_key
-        self._web_rest = 0.0
+        self._web_rest, self._web_why = 0.0, ""
         self._found: set[str] = set()
 
     # --- búsqueda ---
@@ -72,12 +72,12 @@ class Research:
         import httpx2
 
         if time.monotonic() < self._web_rest:
-            raise FetchError("descansando: se llegó al límite gratuito")
+            raise FetchError(self._web_why)
         key = self.web_key()
         who = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
         try:
             async with httpx2.AsyncClient(timeout=httpx2.Timeout(12.0, connect=6.0)) as c:
-                r = await c.post(f"{self.web_url}/{path}", json=body, headers={**who, "X-Client-Source": "booths"})
+                r = await c.post(f"{self.web_url}/{path}", json=body, headers=who)
             data = r.json() if r.status_code < 500 else {}
         except (httpx2.HTTPError, ValueError) as e:
             raise FetchError("el buscador web no contesta") from e
@@ -87,10 +87,18 @@ class Research:
             raise FetchError("la clave de Tavily no es válida")
         if r.status_code in (401, 403, 429, 432, 433):
             error = data.get("error") if isinstance(data, dict) else None
-            after = error.get("retry_after_seconds") if isinstance(error, dict) else None
-            self._web_rest = time.monotonic() + min(max(float(after or 600), 30), 6 * 3600)
-            hint = "" if key else ". Con una clave gratuita de Tavily en Ajustes hay más"
-            raise FetchError(f"se llegó al límite gratuito de búsquedas{hint}")
+            asked = [
+                r.headers.get("retry-after"),
+                error.get("retry_after_seconds") if isinstance(error, dict) else None,
+            ]
+            waits = [float(str(x)) for x in asked if str(x).isdigit()]
+            self._web_rest = time.monotonic() + min(max(waits, default=600.0), 6 * 3600)
+            self._web_why = (
+                "se llegó al límite de búsquedas de tu clave de Tavily" if key else
+                "sin registrarse, el buscador limita cada conexión a internet, y esta ya llegó. Con una clave gratuita de "
+                "tavily.com, pegada en Sistemas o Ajustes, no depende de eso"
+            )  # fmt: skip
+            raise FetchError(self._web_why)
         raise FetchError(f"el buscador web respondió {r.status_code}")
 
     def wake(self) -> None:

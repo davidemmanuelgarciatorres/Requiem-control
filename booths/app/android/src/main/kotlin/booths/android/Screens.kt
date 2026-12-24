@@ -179,8 +179,9 @@ fun whenText(iso: String?): String = runCatching {
     OutlinedTextField(secret, { secret = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Clave de la API de Gemini") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
     Button({ a.attempt { saveSecret("gemini_api_key", secret); secret = ""; reload() } }, enabled = secret.length >= 8) { Text("Guardar clave") }
     var search by remember { mutableStateOf("") }
-    Muted(if ("tavily_api_key" in s.secrets) "Busco en internet con tu clave de Tavily." else "Busco en internet con Tavily, sin registrarte, hasta cierto límite. Una clave gratis de tavily.com, sin tarjeta, da 1000 búsquedas al mes; es opcional. Tavily recibe lo que se busca.")
-    OutlinedTextField(search, { search = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Clave de Tavily (opcional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+    Muted(if ("tavily_api_key" in s.secrets) "Busco en internet con tu clave de Tavily." else "Busco en internet con Tavily. Sin clave, el límite es por conexión, y con datos móviles la compartes con más gente. Con una clave gratis y sin tarjeta tienes 1000 búsquedas al mes para ti. Tavily recibe lo que se busca.")
+    OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://app.tavily.com"))) }) { Text("Conseguir la clave de Tavily") }
+    OutlinedTextField(search, { search = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Clave de Tavily") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
     if (search.length >= 8) Button({ a.attempt { saveSecret("tavily_api_key", search); search = ""; reload() } }) { Text("Guardar clave de Tavily") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("economico" to "Económico", "equilibrado" to "Equilibrado", "maximo" to "Máximo").forEach { (k, v) ->

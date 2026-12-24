@@ -50,7 +50,7 @@ El servidor hace de puente: la clave no sale de él y él decide las herramienta
 | El modelo más capaz primero y varios de reserva (`core/models.py`) | En el nivel gratuito cada modelo tiene su cuota. Esperar a que vuelva uno hacía esperar al usuario; cambiar, no. Con facturación no sube solo de precio |
 | Al cambiar de modelo, lo hecho se cuenta como texto | Las llamadas a herramientas llevan una firma que solo entiende el modelo que las hizo |
 | «Pausa», «siguiente» y similares no pasan por ningún modelo; en las órdenes sueltas contesta el teléfono | No hay nada que pensar, y la segunda vuelta al modelo doblaba la espera |
-| Tavily para buscar en la web | Es gratis sin cuenta. La búsqueda de Google dentro de Gemini se cobra; un SearXNG exige otro servidor |
+| Tavily para buscar en la web | Es gratis, también sin cuenta aunque con un límite por conexión. La búsqueda de Google dentro de Gemini se cobra; un SearXNG exige otro servidor |
 | `gemini-4-live` también como última voz de reserva | Está hecho para conversar: se comprueba con la transcripción que lea el texto y no lo conteste, antes de que suene nada |
 | Callar el micrófono mientras BOOTHS habla | Si no, se oiría a sí mismo y se contestaría |
 | Bucle propio en vez de un framework de agentes | El permiso, el presupuesto y la pausa se comprueban en cada paso |

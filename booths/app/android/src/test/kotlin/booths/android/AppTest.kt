@@ -116,6 +116,7 @@ class AppTest {
         ui.onNode(hasSetTextAction()).performTextReplacement("Elegir servos"); ui.onNodeWithText("Añadir").performClick(); see("0 de 1 tareas")
         ui.onNode(isToggleable()).performClick(); see("1 de 1 tareas"); shot("a-proyecto")
         tab("Misiones"); see("comprar pan"); shot("a-misiones")
+        org.robolectric.shadows.ShadowBuild.setManufacturer("Xiaomi"); Store(ApplicationProvider.getApplicationContext()).handsOn = true // lo tuvo activado y Android lo apagó
         tab("Sistemas"); see("Este teléfono"); shot("a-sistemas")
         ui.onNode(hasSetTextAction() and hasText("Tu perfil")).performScrollTo().performTextReplacement("Vivo en Marte.")
         ui.onNodeWithText("Guardar perfil").performScrollTo().performClick(); see("ya sé con quién hablo")
@@ -125,6 +126,9 @@ class AppTest {
         ui.waitUntil(15_000) { runBlocking { kept.settings() }.let { it.profile == "Vivo en Marte." && it.voice == "Charon" && it.talkLevel == "llamado" } }
         ui.onNodeWithText("Entrar en la plática").performScrollTo(); shot("a-trato"); ui.onNodeWithText("Entrar en la plática").performClick()
         see("Antes de entrar"); shot("a-platica"); ui.onNodeWithText("Cancelar").performClick()
+        ui.onNode(hasText("Estaba activado y se apagó", substring = true)).performScrollTo(); ui.onNodeWithText("Elegir apps").performScrollTo()
+        ui.onNode(hasText("ponle el candado", substring = true)).assertExists(); shot("a-permiso-apagado")
+        ui.onNodeWithText("Conseguir la clave de Tavily").performScrollTo(); shot("a-tavily")
         ui.onNodeWithText("Desemparejar este teléfono").performScrollTo().performClick(); ui.onNodeWithText("¿Seguro?").performClick()
         see("Conecta este teléfono")
         assertNull(Store(ApplicationProvider.getApplicationContext()).session)
