@@ -1,0 +1,135 @@
+# BOOTHS (carpeta booths/): pruebas y APK. Independiente del CI de Requiem Control. No despliega nada ni usa claves.
+name: BOOTHS
+
+on:
+  push:
+    paths: ["booths/**", ".github/workflows/booths.yml"]
+  pull_request:
+    paths: ["booths/**", ".github/workflows/booths.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: booths-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: booths/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: booths/server/pyproject.toml
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-spa
+      - run: pip install -e ".[dev]"
+      - name: Estilo y tipos
+        run: |
+          ruff check booths tests
+          ruff format --check booths tests
+          mypy booths
+      - run: pytest -q -n auto
+      - name: Web en un navegador real
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" playwright
+          npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node webtest/web.test.js
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t booths booths/server
+      - name: Arranca, responde y empareja
+        run: |
+          docker run -d --name booths -p 127.0.0.1:8765:8765 booths
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8765/api/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:8765/api/health
+          docker exec booths booths pair
+          docker exec booths tesseract --list-langs | grep spa
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: pip install ./booths/server
+      - run: mkdir -p ~/.gradle/init.d && cp booths/app/gradle/espejo.gradle ~/.gradle/init.d/
+      - name: Pruebas, lint y APK
+        working-directory: booths/app
+        env:
+          BOOTHS_PYTHON: python
+          ROBOLECTRIC_REPO: https://maven-central.storage-download.googleapis.com/maven2
+        run: ./gradlew --console=plain :shared:jvmTest :android:testDebugUnitTest :android:lintDebug :android:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: booths-apk
+          path: booths/app/android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  # Un Android de verdad (emulado): escuchar con la pantalla apagada, música sin abrir la app y manejar otra app.
+  emulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: pip install ./booths/server
+      - run: mkdir -p ~/.gradle/init.d && cp booths/app/gradle/espejo.gradle ~/.gradle/init.d/
+      - run: shellcheck booths/app/emulador.sh
+      - name: Compila la app, sus pruebas y la app de música de mentira
+        working-directory: booths/app
+        run: ./gradlew --console=plain :android:assembleDebug :android:assembleDebugAndroidTest :prueba:assembleDebug
+      - name: Arranca Android
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/avd
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          BIN=$ANDROID_HOME/cmdline-tools/latest/bin; IMG="system-images;android-35;default;x86_64"
+          yes | "$BIN/sdkmanager" emulator platform-tools "$IMG" > /dev/null
+          echo no | "$BIN/avdmanager" create avd -n p -k "$IMG" -d pixel_5
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd p -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulador.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -n 40 emulador.log; exit 1; }
+      - run: booths/app/emulador.sh
+        env:
+          BOOTHS_PYTHON: python
+
+  # El servidor en el propio teléfono: el instalador real dentro de Termux, en un procesador ARM como el de un móvil.
+  telefono:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -s bash booths/telefono/*.sh
+      - run: >
+          docker run --rm --privileged -v "$PWD:/repo:ro"
+          -e BOOTHS_FUENTE="https://github.com/${{ github.repository }}/archive/${{ github.sha }}.tar.gz"
+          termux/termux-docker:aarch64 bash /repo/booths/telefono/prueba.sh
