@@ -38,6 +38,8 @@ En la app, **Sistemas → Con la app cerrada**. Todo viene apagado:
 En **Sistemas**:
 
 - **Sobre ti.** Escribe o abre un archivo de texto con quién eres y cómo quieres que te trate. Se guarda en tu teléfono, pero acompaña a cada mensaje que va a Gemini: deja fuera lo que no quieras contarle a Google.
+- **Lo que aprende.** Al acabar una plática puede proponerte algo que recordar de ti. Está en **Memoria → Por aprobar**: toca «Conservar» o bórralo. Mientras no lo apruebes, no lo usa. Si no lo quieres, dile «ya no me propongas recuerdos».
+- **Lo que ya hablaron.** Puedes decirle «¿en qué quedamos con…?» en una conversación nueva. Si borras una conversación, también se le olvida.
 - **Mi voz.** Elige una y pulsa «Probar la voz».
 - **Pláticas.** Elige cuánto se mete y pulsa «Entrar en la plática», o el botón **Plática** de la pantalla principal. Con «Escuchar siempre» activado también vale decir «Booths, únete a la plática». Avisa en voz alta, escucha a todos y habla cuando aporta algo, también con la pantalla apagada. Para que se vaya, díselo o toca «Salir» en la notificación.
 

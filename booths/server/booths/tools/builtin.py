@@ -88,6 +88,24 @@ async def memory_update(ctx: ToolContext, a: MemoryUpdateArgs) -> Any:
     return {"id": m["id"], "content": m["content"], "updated": True}
 
 
+class ChatSearchArgs(Args):
+    query: str = Field("", max_length=200, description="Palabras del tema. Vacío: las últimas conversaciones")
+
+
+async def chat_search(ctx: ToolContext, a: ChatSearchArgs) -> Any:
+    past, here = ctx.core.past, ctx.conversation_id
+    return past.search(a.query, besides=here, limit=6, sure=False) if a.query else past.recent(here, 6)
+
+
+class SuggestArgs(Args):
+    on: bool
+
+
+async def memory_suggestions(ctx: ToolContext, a: SuggestArgs) -> Any:
+    ctx.core.settings.update({"learn": a.on})
+    return {"proposes_memories": a.on}
+
+
 class IdArgs(Args):
     id: Id
 
@@ -570,6 +588,11 @@ def register(reg: Registry) -> None:
              category="memoria"),
         Tool("memory_update", "Corrige un recuerdo existente, p. ej. al resolver una contradicción.",
              MemoryUpdateArgs, W, memory_update, category="memoria"),
+        Tool("memory_suggestions", "Activa o desactiva que BOOTHS proponga qué recordar al acabar una plática. Solo si "
+             "el usuario lo pide.", SuggestArgs, W, memory_suggestions, category="memoria"),
+        Tool("chat_search", "Busca en conversaciones anteriores con el usuario: lo que se habló, decidió o recomendó. "
+             "Úsala antes de decir que no lo recuerdas o de pedirle que lo repita.", ChatSearchArgs, R, chat_search,
+             category="memoria"),
         Tool("memory_delete", "Borra para siempre un recuerdo.", IdArgs, D, memory_delete, category="memoria"),
         Tool("calendar_add", "Añade un evento a la agenda de BOOTHS (no a la del teléfono).", EventArgs, W,
              calendar_add, category="agenda"),

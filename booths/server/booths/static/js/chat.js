@@ -5,6 +5,7 @@ import { Voice, canListen } from "./voice.js";
 
 export const TOOL_NAMES = {
   calculate: "Calcular", daily_briefing: "Revisar el día", memory_save: "Guardar recuerdo", memory_search: "Buscar en memoria",
+  chat_search: "Buscar en lo que hablamos", memory_suggestions: "Proponer recuerdos",
   memory_update: "Corregir recuerdo", memory_delete: "Borrar recuerdo", calendar_add: "Añadir evento", calendar_list: "Ver agenda",
   calendar_delete: "Borrar evento", reminder_add: "Crear recordatorio", reminder_list: "Ver recordatorios",
   reminder_cancel: "Cancelar recordatorio", project_create: "Crear proyecto", project_list: "Ver proyectos",

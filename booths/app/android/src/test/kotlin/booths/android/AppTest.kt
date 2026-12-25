@@ -86,7 +86,7 @@ class AppTest {
         shot("a-inicio")
 
         say("¿Cuánto es (19*23)+4?"); see("441")
-        say("pon una alarma a las 7:30"); see("Poner alarma")
+        say("pon una alarma a las 7:30 de la mañana"); see("Poner alarma")
         val alarms = mutableListOf<android.content.Intent>()
         fun collect() = ui.activityRule.scenario.onActivity { a -> generateSequence { shadowOf(a).nextStartedActivity }.filterTo(alarms) { it.action == AlarmClock.ACTION_SET_ALARM } }
         ui.waitUntil(15_000) { collect(); alarms.isNotEmpty() }

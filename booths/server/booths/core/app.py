@@ -11,6 +11,7 @@ from booths import clock
 from booths.config import Config
 from booths.core.costs import GEMINI_PRICES, Costs
 from booths.core.intent import Tier
+from booths.core.learn import Learner
 from booths.core.limited import LimitedProvider
 from booths.core.models import EARS, FAST, SMART, Rests
 from booths.core.orchestrator import Orchestrator
@@ -20,6 +21,7 @@ from booths.db import DB, Row, new_id
 from booths.engines.agenda import Agenda
 from booths.engines.knowledge import Knowledge
 from booths.engines.memory import Memory
+from booths.engines.past import Past
 from booths.engines.planning import Planning
 from booths.engines.research import Research
 from booths.engines.search import Vectors
@@ -49,6 +51,7 @@ class Core:
         self.costs = Costs(self.db, self.settings)
         self.vectors = Vectors(self.db, self._embedder)
         self.memory = Memory(self.db, self.vectors)
+        self.past = Past(self.db, self.at_home)
         self.knowledge = Knowledge(self.db, self.vectors, config.data_dir / "documents")
         self.planning = Planning(self.db)
         self.agenda = Agenda(self.db)
@@ -64,7 +67,9 @@ class Core:
         self.rests = Rests()
         self.voice = Voice(self)
         self.orchestrator = Orchestrator(self)
+        self.learner = Learner(self)
         self._scheduler: asyncio.Task[None] | None = None
+        self._learning: asyncio.Task[None] | None = None
 
     # --- proveedores ---
     def gemini_key(self) -> str:
@@ -142,6 +147,10 @@ class Core:
             with contextlib.suppress(ProviderError):
                 return self.provider(name).name
         return "limitado"
+
+    def at_home(self) -> bool:
+        """¿Lo que se escriba se queda en el modelo propio, sin que otro pueda tomar el relevo?"""
+        return {p.name for p, _ in self.candidates("economy")} <= {"compatible", "limitado"}
 
     async def transcribe(self, wav: bytes) -> str:
         """Con Gemini. Sin él, el teléfono usa su reconocedor local."""
@@ -236,9 +245,23 @@ class Core:
                 log_error(self.db, f"planificador:{part.__name__}", f"{type(e).__name__}: {e}")
         self.heartbeat = clock.iso()
 
+    def _learn(self) -> None:
+        """Aparte del planificador: un modelo lento no puede retrasar un recordatorio."""
+
+        async def review() -> None:
+            try:
+                await self.learner.review()
+            except Exception as e:
+                log.warning("Aprender: %s", e)
+                log_error(self.db, "aprender", f"{type(e).__name__}: {e}")
+
+        if self._learning is None or self._learning.done():
+            self._learning = asyncio.create_task(review())
+
     async def _forever(self) -> None:
         while True:
             await self.tick()
+            self._learn()
             await asyncio.sleep(self.config.scheduler_seconds)
 
     async def start(self) -> None:
@@ -246,8 +269,9 @@ class Core:
         self._scheduler = asyncio.create_task(self._forever())
 
     async def stop(self) -> None:
-        if self._scheduler:
-            self._scheduler.cancel()
-            await asyncio.gather(self._scheduler, return_exceptions=True)
+        for task in (self._scheduler, self._learning):
+            if task:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         await self.orchestrator.shutdown()
         self.db.close()

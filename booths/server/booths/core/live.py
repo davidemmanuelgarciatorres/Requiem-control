@@ -102,7 +102,8 @@ class Talk:
     # --- Google ---
     def _setup(self) -> dict[str, Any]:
         s = self.core.settings.current
-        system = talk_prompt(s.humor, s.talk_level, "" if self.locked else s.profile)
+        facts = [] if self.locked else [f"{m['subject']}: {m['content']}" for m in self.core.memory.about()]
+        system = talk_prompt(s.humor, s.talk_level, "" if self.locked else "\n".join([s.profile, *facts]))
         local = clock.now().astimezone(clock.zone(s.timezone))
         system += f"\nAhora: {local:%Y-%m-%dT%H:%M} ({s.timezone}, día {local:%u} de la semana, 1=lunes)."
         if s.user_name and not self.locked:

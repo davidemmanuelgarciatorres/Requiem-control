@@ -1,12 +1,12 @@
 # Estado de BOOTHS
 
-Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se vio funcionar, no solo que compila.
+Actualizado: 25-12-2026. «Comprobado» significa que se ejecutó de verdad y se vio funcionar, no solo que compila.
 
 ## A. Terminado y comprobado
 
 | Qué | Cómo se comprobó |
 |---|---|
-| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 118 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
+| Servidor: conversación, herramientas, permisos, pausas, reanudación tras reinicio, cancelación, topes de gasto | 138 pruebas automáticas. Los modelos se sustituyen por un servidor falso que habla su protocolo HTTP |
 | Memoria, proyectos y tareas con dependencias, agenda, recordatorios, trabajos programados, biblioteca (PDF, DOCX, CSV, HTML, OCR), copias y restauración | Las mismas pruebas |
 | Cambio de modelo cuando uno se agota, se satura o tarda, a mitad de tarea y sin repetir lo hecho; más razonamiento cuanto más difícil es lo que pides | Las mismas pruebas, con un Gemini de mentira que se agota a propósito. **No se ha medido la mejora con Gemini de verdad** |
 | Aviso cuando Android apaga «Usar apps por ti» | Robolectric. Falta verlo en un Xiaomi |
@@ -19,6 +19,7 @@ Actualizado: 24-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Manejar una app: abrirla, buscar, tocar, desplazarse, y negarse a enviar sin permiso | El mismo emulador, con la app de mentira |
 | Entrar en una plática, avisar en voz alta, oír, contestar por el altavoz sin que lo llamen y salir | El mismo emulador, con la pantalla apagada y **un Gemini de mentira** que habla el protocolo publicado por Google y contesta con un pitido. Falta oírlo opinar de verdad |
 | `booths parar` duerme la app y `booths` la despierta: micrófono, avisos y vista de la pantalla, con el permiso conservado | El mismo emulador, con las mismas órdenes que da Termux. En Termux real solo se ha visto que las da: **falta verlo todo junto en un teléfono** |
+| Lo ya hablado vuelve cuando viene al caso, y propone qué recordar sin usarlo hasta que lo apruebas | Las pruebas del servidor, con respuestas de modelo escritas a mano. **Falta ver con Gemini de verdad si acierta en lo que propone y cuánto mejora el trato** |
 | Tu perfil: llega al modelo, no con el teléfono bloqueado, y no da permisos | Las pruebas del servidor y de la app |
 | Acierto del oído | Ocho voces sintéticas en silencio: 128 de 128 llamadas y ninguna falsa en 160 frases. Con ruido fuerte falló en torno a la mitad. Palabras muy parecidas al principio («busto», «buzón») pueden despertarlo |
 | APK de depuración | Se compila y pasa lint |

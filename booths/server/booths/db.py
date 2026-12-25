@@ -90,6 +90,17 @@ MIGRATIONS: list[str] = [
     """,
     # 2: qué dispositivo pidió cada tarea; solo ese ejecuta sus acciones locales.
     "ALTER TABLE runs ADD COLUMN device TEXT;",
+    # 3: buscar en lo hablado, y hasta dónde se ha revisado cada conversación. Lo anterior a esto se busca, no se revisa.
+    """
+    CREATE VIRTUAL TABLE messages_fts USING fts5(ref UNINDEXED, body, tokenize="unicode61 remove_diacritics 2");
+    INSERT INTO messages_fts(rowid, ref, body) SELECT id, id, text FROM messages;
+    CREATE TRIGGER messages_ai AFTER INSERT ON messages
+      BEGIN INSERT INTO messages_fts(rowid, ref, body) VALUES(new.id, new.id, new.text); END;
+    CREATE TRIGGER messages_ad AFTER DELETE ON messages
+      BEGIN DELETE FROM messages_fts WHERE rowid=old.id; END;
+    ALTER TABLE conversations ADD COLUMN learned_upto INTEGER NOT NULL DEFAULT 0;
+    UPDATE conversations SET learned_upto=(SELECT COALESCE(MAX(id),0) FROM messages);
+    """,
 ]
 
 
@@ -114,6 +125,10 @@ class DB:
         version = int(self.conn.execute("PRAGMA user_version").fetchone()[0])
         if version > len(MIGRATIONS):
             raise RuntimeError("La base de datos es de una versión más nueva de BOOTHS. Actualiza el servidor.")
+        if 0 < version < len(MIGRATIONS):  # antes de tocar datos que ya existen, una copia a la que poder volver
+            copy = self.path.parent / "backups" / f"antes-de-v{len(MIGRATIONS)}.db"
+            if not copy.exists():
+                self.backup(copy)
         for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
             self.conn.executescript(f"BEGIN; {script}; PRAGMA user_version={i}; COMMIT;")
 

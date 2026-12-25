@@ -19,6 +19,8 @@ class UserSettings(BaseModel):
     humor: Literal["bajo", "normal", "alto"] = "normal"
     # Lo que el usuario cuenta de sí mismo. Viaja con cada petición al modelo, salvo con el teléfono bloqueado.
     profile: str = Field("", max_length=20_000)
+    # Al acabar una plática, proponer qué recordar del usuario. Nada se usa hasta que lo aprueba.
+    learn: bool = True
     # Voz propia de BOOTHS (voces de catálogo de Gemini); «telefono» usa la de Android.
     voice: Literal["Algenib", "Charon", "Umbriel", "Zubenelgenubi", "Gacrux", "Sulafat", "telefono"] = "Algenib"
     # Cuánto interviene en una plática sin que lo llamen.

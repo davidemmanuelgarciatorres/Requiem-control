@@ -4,7 +4,7 @@ Todo lo imprescindible es gratis: servidor, base de datos, app, voz de Android, 
 
 ## Gemini
 
-En el nivel gratuito BOOTHS cuenta 0 $. El límite es la cuota, distinta para cada modelo: Google no publica una cifra fija. BOOTHS usa el modelo más capaz que esté disponible, deja las órdenes sueltas a uno ligero y, cuando uno se agota, sigue con otro: así aprovecha las cuotas de seis modelos. La tuya aparece en [AI Studio](https://aistudio.google.com/rate-limit). Cada mensaje gasta una petición, y una más por cada paso con herramientas. Una orden por voz con la app cerrada gasta unas tres; manejar una app, una por toque: entre cinco y veinte.
+En el nivel gratuito BOOTHS cuenta 0 $. El límite es la cuota, distinta para cada modelo: Google no publica una cifra fija. BOOTHS usa el modelo más capaz que esté disponible, deja las órdenes sueltas a uno ligero y, cuando uno se agota, sigue con otro: así aprovecha las cuotas de seis modelos. La tuya aparece en [AI Studio](https://aistudio.google.com/rate-limit). Cada mensaje gasta una petición, y una más por cada paso con herramientas. Una orden por voz con la app cerrada gasta unas tres; manejar una app, una por toque: entre cinco y veinte. Proponerte qué recordar gasta una al acabar cada plática con miga, diez al día como mucho, y solo con un modelo gratuito: si el tuyo cobra, no lo hace.
 
 La **voz propia** (`gemini-3.8-flash-lite-tts`) y las **pláticas** (`gemini-4-live`) también son gratis en ese nivel. Google no publica la cuota de la voz; al agotarse, la misma voz sigue con otros tres modelos, y solo si fallan todos habla la del teléfono. En las pláticas el límite conocido es de 65 000 tokens por minuto: BOOTHS solo mantiene unos minutos de conversación para no pasarse.
 

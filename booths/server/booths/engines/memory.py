@@ -113,7 +113,18 @@ class Memory:
         return [active[i] for i in ranked if i in active][:limit]
 
     async def context(self, query: str) -> list[Row]:
-        """Lo que acompaña a cada mensaje: perfil y preferencias (pocos) y lo relacionado con la pregunta."""
-        base = [m for m in self.all("activa") if m["kind"] in ("perfil", "preferencia")][:6]
+        """Lo que acompaña a cada mensaje: quién es, qué prefiere y qué busca, y lo relacionado con la pregunta."""
+        base = self.about()
         seen = {m["id"] for m in base}
-        return base + [m for m in await self.search(query, 4) if m["id"] not in seen]
+        return base + [m for m in await self.search(query, 6) if m["id"] not in seen]
+
+    def about(self, size: int = 3000) -> list[Row]:
+        """Lo que hace falta para tratar bien al usuario en cualquier tema: lo más reciente, hasta un tamaño razonable."""
+        out = []
+        for m in self.all("activa"):
+            if m["kind"] in ("perfil", "preferencia", "objetivo"):
+                size -= len(m["subject"]) + len(m["content"])
+                if size < 0:
+                    break
+                out.append(m)
+        return out
