@@ -53,7 +53,7 @@ class RemoteActions(
 )
 
 @Composable
-fun RemoteScreen(device: TvDevice, link: Link, client: TvClient, actions: RemoteActions) {
+fun RemoteScreen(device: TvDevice, link: Link, searching: Boolean, client: TvClient, actions: RemoteActions) {
     @Composable
     fun IconKey(key: RemoteKey, label: String, @DrawableRes icon: Int, modifier: Modifier, repeats: Boolean = false) =
         Key(label, modifier, client.supports(key), repeats, onPress = { actions.press(key) }) { KeyIcon(icon) }
@@ -66,7 +66,9 @@ fun RemoteScreen(device: TvDevice, link: Link, client: TvClient, actions: Remote
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
             Header(device, link, client, actions)
-            if (link is Link.Failed) FailureCard(link.message, actions.reconnect)
+            if (link is Link.Failed) {
+                FailureCard(if (searching) "No contestó donde siempre. La estoy buscando en tu Wi‑Fi…" else link.message, actions.reconnect)
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val hasInputs = client.inputs.isNotEmpty()

@@ -65,6 +65,8 @@ data class UiState(
     val pairing: PairingState? = null,
     val irTest: IrTestState? = null,
     val brands: List<String> = emptyList(),
+    /** La tele no contestó en su dirección de siempre y se está buscando sola en la red. */
+    val searching: Boolean = false,
 ) {
     val current: TvDevice? get() = devices.find { it.id == currentId }
 }
@@ -100,6 +102,8 @@ class MainViewModel(
     private var irDb: IrDatabase? = null
     private var finder: IrFinder? = null
     private var autoJob: Job? = null
+    private var searchJob: Job? = null
+    private var searchedFor: String? = null
 
     init {
         val devices = store.load()
@@ -109,7 +113,13 @@ class MainViewModel(
         )
         viewModelScope.launch { for (n in controller.notices) notices.send(n) }
         viewModelScope.launch {
-            controller.link.collect { if (it is Link.NeedsPairing) startPairing() }
+            controller.link.collect {
+                when {
+                    it is Link.NeedsPairing -> startPairing()
+                    it is Link.Ready -> learnUid()
+                    it is Link.Failed && it.unreachable -> findAgain()
+                }
+            }
         }
         controller.select(current)
     }
@@ -160,9 +170,51 @@ class MainViewModel(
         _ui.value.devices.find { it.id == id }?.let(controller::refresh)
     }
 
+    /** Las teles guardadas con la versión 1.0 no traen identificador: se les pregunta al conectar. */
+    private fun learnUid() {
+        val d = _ui.value.current?.takeIf { it.uid == null && it.kind != TvKind.INFRARED } ?: return
+        viewModelScope.launch {
+            val uid = discovery.identify(d.host)?.takeIf { it.kind == d.kind }?.uid ?: return@launch
+            editDevice(d.id) { it.copy(uid = uid) }
+        }
+    }
+
+    /**
+     * La tele guardada no contestó: puede que el módem le haya cambiado la dirección. Se busca una vez por intento
+     * y solo se acepta la misma tele, nunca otra parecida.
+     */
+    private fun findAgain() {
+        val d = _ui.value.current ?: return
+        val uid = d.uid ?: return
+        if (searchedFor == d.id) return
+        searchedFor = d.id
+        searchJob = viewModelScope.launch {
+            val prefixes = localPrefixes()
+            if (prefixes.isEmpty()) {
+                searchedFor = null // sin Wi‑Fi no contó como intento
+                return@launch
+            }
+            _ui.update { it.copy(searching = true) }
+            val found = try {
+                discovery.find(prefixes, d.kind, uid)
+            } finally {
+                _ui.update { it.copy(searching = false) }
+            }
+            if (found == null || link.value == Link.Ready) return@launch
+            if (found.host != d.host) editDevice(d.id) { it.copy(host = found.host) }
+            controller.select(_ui.value.current)
+        }
+    }
+
+    private fun stopSearch() {
+        searchJob?.cancel()
+        searchedFor = null
+    }
+
     // --- Teles guardadas ---
 
     fun select(id: String) {
+        stopSearch()
         store.lastId = id
         _ui.update { it.copy(currentId = id, screen = Screen.REMOTE) }
         controller.select(_ui.value.current)
@@ -180,6 +232,7 @@ class MainViewModel(
         store.save(_ui.value.devices)
         val next = _ui.value.devices.firstOrNull()
         if (next != null) select(next.id) else {
+            stopSearch()
             _ui.update { it.copy(currentId = null) }
             controller.select(null)
         }
@@ -197,6 +250,7 @@ class MainViewModel(
     fun launchApp(app: TvApp) = controller.submit { it.launch(app) }
     fun type(text: String) { if (text.isNotEmpty()) controller.submit { it.type(text) } }
     fun reconnect() {
+        stopSearch()
         controller.disconnect()
         controller.start()
     }
@@ -212,8 +266,16 @@ class MainViewModel(
         get() = _ui.value.screen == Screen.REMOTE && client?.supports(RemoteKey.VOL_UP) == true
 
     fun onForeground() = controller.start()
+
+    /** El teléfono se acaba de unir al Wi‑Fi. [rerouted]: hasta ahora la app salía por otra red (datos móviles). */
+    fun onWifi(rerouted: Boolean) {
+        val l = link.value
+        if (l is Link.Failed && l.unreachable || l is Link.Connecting && rerouted) reconnect()
+    }
+
     fun onBackground() {
         stopAuto()
+        stopSearch()
         // Durante el emparejamiento no se corta nada: la persona puede salir un momento.
         if (_ui.value.pairing == null) controller.disconnect()
     }
@@ -287,15 +349,17 @@ class MainViewModel(
     fun add(tv: FoundTv) {
         stopScan()
         val s = _ui.value
-        val known = s.devices.find { it.kind == tv.kind && it.host == tv.host }
+        fun couldBe(d: TvDevice) = d.kind == tv.kind && (d.uid == null || tv.uid == null || d.uid == tv.uid)
+        val known = s.devices.find { it.kind == tv.kind && it.uid != null && it.uid == tv.uid }
+            ?: s.devices.find { couldBe(it) && it.host == tv.host }
             // El módem a veces cambia la dirección: misma marca y nombre propio, y la dirección vieja ya no contesta.
             ?: s.devices.find { d ->
-                d.kind == tv.kind && d.name == tv.name && tv.name != GENERIC_LG && s.scan.found.none { it.host == d.host }
+                couldBe(d) && d.name == tv.name && tv.name != GENERIC_LG && s.scan.found.none { it.host == d.host }
             }
         if (known != null) {
-            editDevice(known.id) { it.copy(host = tv.host) }
+            editDevice(known.id) { it.copy(host = tv.host, uid = tv.uid ?: it.uid) }
             select(known.id)
-        } else addDevice(TvDevice(tv.kind, tv.name, tv.host))
+        } else addDevice(TvDevice(tv.kind, tv.name, tv.host, uid = tv.uid))
     }
 
     // --- Emparejar Android TV ---

@@ -27,6 +27,10 @@ import com.requiem.tvremote.ir.IrSignal
 import com.requiem.tvremote.net.Discovery
 import com.requiem.tvremote.ui.App
 import com.requiem.tvremote.ui.AppTheme
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,6 +41,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Recorre la app como lo haría una persona. Con -Dshots=carpeta guarda además capturas. */
 @RunWith(RobolectricTestRunner::class)
@@ -58,12 +64,14 @@ class AppUiTest {
         val texts get() = typed.toList()
     }
 
-    private fun start(ir: Boolean = true, client: ((TvDevice) -> TvClient)? = null): MainViewModel {
+    private fun start(
+        ir: Boolean = true, discovery: Discovery = Discovery(), prefixes: List<String> = emptyList(), client: ((TvDevice) -> TvClient)? = null,
+    ): MainViewModel {
         val blaster = object : IrBlaster {
             override val available = ir
             override fun send(signal: IrSignal) { sent += signal }
         }
-        val vm = MainViewModel(app, blaster, Discovery(), { emptyList() }, client)
+        val vm = MainViewModel(app, blaster, discovery, { prefixes }, client)
         rule.setContent { AppTheme { App(vm) } }
         rule.waitForIdle()
         return vm
@@ -174,6 +182,77 @@ class AppUiTest {
         assertEquals(listOf(a), DeviceStore(app).load())
         rule.runOnIdle { vm.delete(a.id) }
         rule.onNodeWithText("Buscar mi tele").assertIsDisplayed()
+    }
+
+    /** Una Roku de verdad en 127.0.0.1; las demás direcciones 127.0.0.x no tienen nada. */
+    private fun roku(serial: String, answer: CountDownLatch = CountDownLatch(0), block: (Discovery) -> Unit) = MockWebServer().use { s ->
+        s.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                answer.await(3, TimeUnit.SECONDS)
+                return MockResponse()
+                    .setBody("<device-info><serial-number>$serial</serial-number><user-device-name>Roku</user-device-name></device-info>")
+            }
+        }
+        s.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        block(Discovery(s.port, closed, closed, closed, closed, closed))
+    }
+
+    private fun onlyAt(host: String): (TvDevice) -> TvClient = { d -> FakeClient().apply { reachable = d.host == host } }
+
+    @Test
+    fun `al abrir recibe el control de la ultima tele usada`() {
+        val a = TvDevice(TvKind.INFRARED, "Cuarto", irCodes = mapOf(RemoteKey.POWER to "NEC:4:8"))
+        val b = TvDevice(TvKind.INFRARED, "Sala", irCodes = mapOf(RemoteKey.POWER to "NEC:4:8"))
+        DeviceStore(app).apply { save(listOf(a, b)); lastId = b.id }
+        val vm = start()
+        assertEquals(Screen.REMOTE, vm.ui.value.screen)
+        rule.onNodeWithText("Sala").assertIsDisplayed()
+        rule.onNodeWithText("Buscar mi tele").assertDoesNotExist()
+    }
+
+    @Test
+    fun `si el modem le cambio la direccion, la encuentra sola y lo guarda`() = roku("S1") { discovery ->
+        DeviceStore(app).save(listOf(TvDevice(TvKind.ROKU, "Sala", "127.0.0.9", uid = "S1")))
+        val vm = start(discovery = discovery, prefixes = listOf("127.0.0"), client = onlyAt("127.0.0.1"))
+        until(20_000) { vm.link.value == Link.Ready }
+        rule.onNodeWithText("Sala").assertIsDisplayed() // conserva el nombre que le puso la persona
+        assertEquals("127.0.0.1", DeviceStore(app).load().single().host)
+    }
+
+    @Test
+    fun `no se conecta a otra tele parecida`() = CountDownLatch(1).let { answer -> roku("DE-OTRO", answer) { discovery ->
+        DeviceStore(app).save(listOf(TvDevice(TvKind.ROKU, "Sala", "127.0.0.9", uid = "S1")))
+        val vm = start(discovery = discovery, prefixes = listOf("127.0.0"), client = onlyAt("127.0.0.1"))
+        until(5_000) { vm.ui.value.searching }
+        rule.onNodeWithText("La estoy buscando", substring = true).assertIsDisplayed()
+        answer.countDown()
+        until(20_000) { !vm.ui.value.searching }
+        assertTrue(vm.link.value is Link.Failed)
+        assertEquals("127.0.0.9", DeviceStore(app).load().single().host)
+        rule.onNodeWithText("No encuentro la tele", substring = true).assertIsDisplayed()
+    } }
+
+    @Test
+    fun `las teles de la version anterior aprenden su identificador al conectar`() = roku("S1") { discovery ->
+        val old = TvDevice(TvKind.ROKU, "Sala", "127.0.0.1").toJson().apply { remove("uid") }
+        app.getSharedPreferences("teles", 0).edit().putString("lista", "[$old]").commit()
+        val vm = start(discovery = discovery, client = onlyAt("127.0.0.1"))
+        until(5_000) { vm.ui.value.current?.uid == "S1" }
+        assertEquals("S1", DeviceStore(app).load().single().uid)
+    }
+
+    @Test
+    fun `si abre antes de que haya wifi, conecta en cuanto llega`() {
+        DeviceStore(app).save(listOf(TvDevice(TvKind.LG, "Sala", "192.168.1.20", token = "t", uid = "U")))
+        val fake = FakeClient().apply { reachable = false }
+        val vm = start { fake }
+        until(5_000) { vm.link.value is Link.Failed }
+        fake.reachable = true
+        rule.runOnIdle { vm.onWifi(rerouted = false) }
+        until(5_000) { vm.link.value == Link.Ready }
+        rule.runOnIdle { vm.onWifi(rerouted = true) } // ya conectada: no la interrumpe
+        assertEquals(2, fake.connects)
     }
 
     @Test

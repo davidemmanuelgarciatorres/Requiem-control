@@ -1,11 +1,13 @@
 package com.requiem.tvremote.net
 
 import com.requiem.tvremote.core.TvKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -14,7 +16,8 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket as TcpSocket
 
-data class FoundTv(val kind: TvKind, val host: String, val name: String)
+/** [uid] es propio de cada tele y no cambia con la red; null si la tele no lo dice. */
+data class FoundTv(val kind: TvKind, val host: String, val name: String, val uid: String? = null)
 
 /**
  * Busca teles preguntando a cada dirección de la red de la casa. Es más lento que los anuncios automáticos
@@ -43,6 +46,16 @@ class Discovery(
         Unit
     }
 
+    /** Busca una tele en particular y termina en cuanto aparece. */
+    suspend fun find(prefixes: List<String>, kind: TvKind, uid: String): FoundTv? = coroutineScope {
+        val hit = CompletableDeferred<FoundTv?>()
+        val search = launch {
+            scan(prefixes, onProgress = {}, onFound = { if (it.kind == kind && it.uid == uid) hit.complete(it) })
+            hit.complete(null)
+        }
+        hit.await().also { search.cancel() }
+    }
+
     /** Dice qué tele hay en [host], o null si no hay ninguna conocida. */
     suspend fun identify(host: String): FoundTv? = coroutineScope {
         val ports = listOf(rokuPort, samsungPort, lgSecurePort, lgPlainPort, androidPort)
@@ -52,7 +65,7 @@ class Discovery(
             ?: (if (samsungPort in open) samsung(host) else null)
             ?: (if (lgSecurePort in open) lg(host, "wss://$host:$lgSecurePort") else null)
             ?: (if (lgPlainPort in open) lg(host, "ws://$host:$lgPlainPort") else null)
-            ?: (if (androidPort in open) FoundTv(TvKind.ANDROID_TV, host, castName(host) ?: "Android TV") else null)
+            ?: (if (androidPort in open) FoundTv(TvKind.ANDROID_TV, host, castName(host) ?: "Android TV", certificateId(host, androidPort)) else null)
     }
 
     private fun isOpen(host: String, port: Int) = runCatching {
@@ -64,14 +77,14 @@ class Discovery(
         if ("<device-info" !in xml) return null
         fun tag(name: String) = Regex("<$name>([^<]+)</$name>").find(xml)?.groupValues?.get(1)?.trim()
             ?.replace("&quot;", "\"")?.replace("&apos;", "'")?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&amp;", "&")
-        return FoundTv(TvKind.ROKU, host, tag("user-device-name") ?: tag("friendly-device-name") ?: tag("model-name") ?: "Roku")
+        return FoundTv(TvKind.ROKU, host, tag("user-device-name") ?: tag("friendly-device-name") ?: tag("model-name") ?: "Roku", tag("serial-number"))
     }
 
     private suspend fun samsung(host: String): FoundTv? {
         val device = runCatching { JSONObject(LocalHttp.get("http://$host:$samsungPort/api/v2/").second) }.getOrNull()
             ?.optJSONObject("device") ?: return null
         val name = device.optString("name").ifBlank { device.optString("modelName") }.removePrefix("[TV] ")
-        return FoundTv(TvKind.SAMSUNG, host, name.ifBlank { "Samsung" })
+        return FoundTv(TvKind.SAMSUNG, host, name.ifBlank { "Samsung" }, device.optString("duid").ifBlank { device.optString("id") }.ifBlank { null })
     }
 
     private suspend fun lg(host: String, url: String): FoundTv? {
@@ -81,7 +94,7 @@ class Discovery(
             val answer = withTimeoutOrNull(3_000) { socket.incoming.receiveCatching().getOrNull() } ?: return null
             val payload = JSONObject(answer).optJSONObject("payload") ?: return null
             if (payload.optString("deviceOS").equals("webOS", true) || payload.optString("deviceType").equals("tv", true)) {
-                FoundTv(TvKind.LG, host, "LG webOS")
+                FoundTv(TvKind.LG, host, "LG webOS", payload.optString("deviceUUID").ifBlank { null })
             } else null
         } catch (e: java.io.IOException) {
             null

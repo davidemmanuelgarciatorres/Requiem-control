@@ -18,8 +18,10 @@ import java.net.SocketException
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
+import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
 private fun openTls(identity: Identity, host: String, port: Int, readTimeoutMs: Int): SSLSocket {
@@ -35,6 +37,27 @@ private fun openTls(identity: Identity, host: String, port: Int, readTimeoutMs: 
         runCatching { plain.close() }
         throw e
     }
+}
+
+/**
+ * Huella del certificado de la tele. No hace falta estar emparejado: la tele lo muestra antes de revisar el nuestro.
+ */
+internal suspend fun certificateId(host: String, port: Int): String? = withContext(Dispatchers.IO) {
+    var seen: X509Certificate? = null
+    val spy = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, type: String?) = Unit
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, type: String?) { seen = chain?.firstOrNull() }
+        override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+    }
+    runCatching {
+        val factory = SSLContext.getInstance("TLS").apply { init(null, arrayOf(spy), null) }.socketFactory
+        Socket().use { plain ->
+            plain.connect(InetSocketAddress(host, port), 2_000)
+            plain.soTimeout = 3_000
+            (factory.createSocket(plain, host, port, true) as SSLSocket).startHandshake()
+        }
+    } // que la tele nos rechace al final es lo normal: para entonces ya se vio su certificado
+    seen?.let { cert -> MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) } }
 }
 
 /**

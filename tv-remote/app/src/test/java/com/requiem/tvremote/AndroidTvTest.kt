@@ -6,6 +6,7 @@ import com.requiem.tvremote.core.TvException
 import com.requiem.tvremote.net.AndroidTvClient
 import com.requiem.tvremote.net.AndroidTvPairing
 import com.requiem.tvremote.net.Identity
+import com.requiem.tvremote.net.certificateId
 import kotlinx.coroutines.runBlocking
 import okhttp3.tls.HeldCertificate
 import org.junit.After
@@ -192,6 +193,14 @@ class AndroidTvTest {
         assertThrows(TvException.NeedsPairing::class.java) { runBlocking { AndroidTvClient(identity, HOST, rejects).connect() } }
         val (drops, _) = tv { s, input -> s.say("tv_configure"); input.expect("configure"); s.close() }
         assertThrows(TvException.Unreachable::class.java) { runBlocking { AndroidTvClient(identity, HOST, drops).connect() } }
+    }
+
+    @Test
+    fun `reconoce a la tele por su certificado aunque todavia no este emparejada`() = runBlocking {
+        val expected = MessageDigest.getInstance("SHA-256").digest(tvCert.certificate.encoded).joinToString("") { "%02x".format(it) }
+        val (port, _) = tv({ false }) { _, _ -> }
+        assertEquals(expected, certificateId(HOST, port))
+        assertNull(certificateId(HOST, java.net.ServerSocket(0).use { it.localPort }))
     }
 
     @Test

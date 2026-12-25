@@ -20,7 +20,8 @@ sealed interface Link {
     data object Idle : Link
     data class Connecting(val hint: String?) : Link
     data object Ready : Link
-    data class Failed(val message: String) : Link
+    /** [unreachable]: no contestó nadie en su dirección (apagada, otra red, o el módem se la cambió). */
+    data class Failed(val message: String, val unreachable: Boolean = false) : Link
 
     /** Android TV pide código; la interfaz abre el emparejamiento. */
     data object NeedsPairing : Link
@@ -165,7 +166,7 @@ class RemoteController(
             notices.trySend(e.message.orEmpty())
             _link.value = if (client?.isConnected == true) Link.Ready else Link.Failed(e.message.orEmpty())
         } catch (e: TvException) {
-            _link.value = Link.Failed(e.message.orEmpty())
+            _link.value = Link.Failed(e.message.orEmpty(), unreachable = e is TvException.Unreachable)
         } catch (e: Exception) {
             // Una respuesta rara de la tele no debe cerrar la app.
             client?.close()

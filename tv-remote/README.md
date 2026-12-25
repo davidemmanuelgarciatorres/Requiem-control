@@ -29,6 +29,12 @@ esta carpeta, no usa servidor, no tiene cuentas, anuncios ni costos, y nada sale
 Pruebas automáticas con teles simuladas de cada tipo, y el APK instalado en un emulador de Android 10 emparejado con un
 Android TV simulado. **Falta probarla con teles reales** y con un emisor infrarrojo real.
 
+## Teles guardadas
+
+La app recuerda las teles agregadas y abre directo en el control de la última que se usó. Cada una se guarda con un
+identificador propio (número de serie, UUID o certificado, según la marca): si el módem le cambia la dirección, la app
+la busca sola en el Wi‑Fi y actualiza la dirección, sin confundirla con otra tele parecida.
+
 ## Compilar
 
 Requisitos: JDK 17 o 21, Gradle 8.14 y el SDK de Android 36 (`ANDROID_HOME`).

@@ -7,7 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** Una tele guardada. [token] es la clave que ella misma nos dio; en Android TV, "ok" si ya se emparejó. */
+/**
+ * Una tele guardada. [token] es la clave que ella misma nos dio; en Android TV, "ok" si ya se emparejó.
+ * [uid] la identifica aunque el módem le cambie la dirección; null si todavía no se conoce.
+ */
 data class TvDevice(
     val kind: TvKind,
     val name: String,
@@ -16,10 +19,11 @@ data class TvDevice(
     val macs: List<String> = emptyList(),
     val irCodes: Map<RemoteKey, String> = emptyMap(),
     val id: String = UUID.randomUUID().toString(),
+    val uid: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("kind", kind.name).put("name", name).put("host", host)
-        .put("token", token).put("macs", JSONArray(macs))
+        .put("token", token).put("uid", uid).put("macs", JSONArray(macs))
         .put("ir", JSONObject().also { o -> irCodes.forEach { (k, v) -> o.put(k.name, v) } })
 
     companion object {
@@ -34,6 +38,7 @@ data class TvDevice(
                 macs = List(macs.length()) { macs.getString(it) },
                 irCodes = ir.keys().asSequence().associate { RemoteKey.valueOf(it) to ir.getString(it) },
                 id = o.getString("id"),
+                uid = if (o.isNull("uid")) null else o.getString("uid"), // la versión 1.0 no lo guardaba
             )
         }
     }

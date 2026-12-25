@@ -79,7 +79,7 @@ fun App(vm: MainViewModel) {
         val client = vm.client
         when (ui.screen) {
             Screen.REMOTE -> if (current != null && client != null) RemoteScreen(
-                current, link, client,
+                current, link, ui.searching, client,
                 remember(vm) {
                     RemoteActions(
                         press = vm::press, launch = vm::launchApp, reconnect = vm::reconnect,

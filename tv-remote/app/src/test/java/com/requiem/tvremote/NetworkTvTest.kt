@@ -107,7 +107,7 @@ class NetworkTvTest {
     // --- Samsung ---
 
     private fun samsungInfo(tokenAuth: String = "true") = MockResponse().setBody(
-        """{"device":{"name":"[TV] Sala","modelName":"UN55","wifiMac":"a0:b1:c2:d3:e4:f5","TokenAuthSupport":"$tokenAuth"}}"""
+        """{"device":{"duid":"uuid:s1","name":"[TV] Sala","modelName":"UN55","wifiMac":"a0:b1:c2:d3:e4:f5","TokenAuthSupport":"$tokenAuth"}}"""
     )
 
     @Test
@@ -185,7 +185,7 @@ class NetworkTvTest {
                 log += if (m.getString("type") == "request") m.getString("uri") else m.getString("type")
                 fun reply(type: String, payload: String) = ws.send("""{"id":"$id","type":"$type","payload":$payload}""")
                 when {
-                    m.getString("type") == "hello" -> reply("hello", """{"deviceOS":"webOS","deviceType":"tv"}""")
+                    m.getString("type") == "hello" -> reply("hello", """{"deviceOS":"webOS","deviceType":"tv","deviceUUID":"lg-1"}""")
                     m.getString("type") == "register" -> {
                         val p = m.getJSONObject("payload")
                         val signed = p.getJSONObject("manifest").has("signatures")
@@ -256,7 +256,7 @@ class NetworkTvTest {
 
     @Test
     fun `identifica cada tele y descarta lo que no es`() = runBlocking {
-        val roku = server { MockResponse().setBody("<device-info><user-device-name>Cuarto &amp; Sala</user-device-name></device-info>") }
+        val roku = server { MockResponse().setBody("<device-info><user-device-name>Cuarto &amp; Sala</user-device-name><serial-number>YN00</serial-number></device-info>") }
         val samsung = server { samsungInfo() }
         val lg = lg(false, false, CopyOnWriteArrayList(), CopyOnWriteArrayList())
         val web = server { MockResponse().setBody("<html>router</html>") }
@@ -267,6 +267,7 @@ class NetworkTvTest {
         assertEquals(TvKind.ROKU to "Cuarto & Sala", find(roku = roku.port)!!.let { it.kind to it.name })
         assertEquals(TvKind.SAMSUNG to "Sala", find(samsung = samsung.port)!!.let { it.kind to it.name })
         assertEquals(TvKind.LG, find(lg = lg.port)!!.kind)
+        assertEquals(listOf("YN00", "uuid:s1", "lg-1"), listOf(find(roku = roku.port), find(samsung = samsung.port), find(lg = lg.port)).map { it?.uid })
         val cast = server { MockResponse().setBody("""{"name":"Tele del cuarto"}""") }
         assertEquals("Tele del cuarto", find(android = web.port, cast = cast.port)!!.name)
         assertNull(find(roku = web.port, samsung = web.port, plain = web.port))

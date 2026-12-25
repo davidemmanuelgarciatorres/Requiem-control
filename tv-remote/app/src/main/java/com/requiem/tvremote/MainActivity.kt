@@ -25,7 +25,9 @@ class MainActivity : ComponentActivity() {
      */
     private val wifi = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            val rerouted = connectivity.activeNetwork != network
             connectivity.bindProcessToNetwork(network)
+            runOnUiThread { vm.onWifi(rerouted) }
         }
 
         override fun onLost(network: Network) {
