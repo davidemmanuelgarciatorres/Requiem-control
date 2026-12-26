@@ -21,7 +21,7 @@ describe('Diseño de tabla (menú contextual)', () => {
     expect(within(bar).queryByRole('button', { name: 'Diseño de tabla' })).toBeNull();
   });
 
-  it('shows the style options as check boxes and the pending tools as «Próximamente»', () => {
+  it('shows the style options as check boxes and every table tool available', () => {
     const handlers = open(['tableDesign'], { tableHeaderRow: true, tableTotalRow: false, tableBandedRows: true, tableFilterButton: true });
     const bar = screen.getByRole('navigation', { name: 'Menús' });
     const buttons = within(bar).getAllByRole('button');
@@ -32,8 +32,7 @@ describe('Diseño de tabla (menú contextual)', () => {
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' })).toHaveAttribute('aria-checked', 'false');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Filas con bandas' })).toHaveAttribute('aria-checked', 'true');
     expect(within(menu).getByRole('menuitemcheckbox', { name: 'Botón de filtro' })).toHaveAttribute('aria-checked', 'true');
-    // «Quitar duplicados» todavía no está: no aparenta funcionar. La segmentación y «Resumir con tabla dinámica» ya funcionan.
-    expect(within(menu).getByRole('menuitem', { name: /Quitar duplicados/ })).toBeDisabled();
+    expect(within(menu).getByRole('menuitem', { name: /Quitar duplicados/ })).toBeEnabled();
     expect(within(menu).getByRole('menuitem', { name: /Segmentaciones/ })).toBeEnabled();
     expect(within(menu).getByRole('menuitem', { name: /Resumir con tabla dinámica/ })).toBeEnabled();
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Fila de totales' }));

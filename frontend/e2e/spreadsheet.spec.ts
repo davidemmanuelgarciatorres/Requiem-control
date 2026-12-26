@@ -2996,6 +2996,143 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     expect(errors).toEqual([]);
   });
 
+  test.describe('data tools', () => {
+    const toast = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
+    /** Un libro nuevo con estas celdas. */
+    const start = async (page: Page, rows: string[][]) => {
+      await page.goto('/sheets');
+      await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
+      await expect(page).toHaveURL(/\/sheets\/[0-9a-f-]+$/);
+      await expect(page.getByRole('grid')).toBeVisible();
+      for (const [r, row] of rows.entries()) for (const [c, text] of row.entries()) if (text) await typeIn(page, `${String.fromCharCode(65 + c)}${r + 1}`, text);
+    };
+    const tool = async (page: Page, name: string, from = 'Datos') => {
+      await menu(page, from).click();
+      // Sin `exact`: el nombre puede terminar con el atajo («Relleno rápido Ctrl+E»).
+      await page.getByRole('menuitem', { name }).click();
+    };
+    const noBadAxe = async (page: Page) => {
+      const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+      expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+    };
+
+    test('remove duplicates: chosen columns, headers, count, undo, and inside a table', async ({ page }) => {
+      test.setTimeout(120_000);
+      await start(page, [['Nombre', 'Zona'], ['Ana', 'Norte'], ['ana', 'Sur'], ['Beto', 'Norte'], ['Ana', 'Norte']]);
+      await goTo(page, 'A2');
+      await tool(page, 'Quitar duplicados');
+      const dialog = page.getByRole('dialog', { name: 'Quitar duplicados' });
+      const titled = dialog.getByRole('checkbox', { name: 'Mis datos tienen encabezados' });
+      await titled.check();
+      await expect(dialog.getByRole('checkbox', { name: 'Zona' })).toBeChecked();
+      await noBadAxe(page);
+      await dialog.getByRole('button', { name: 'Aceptar' }).click();
+      await expect(toast(page, 'Filas duplicadas quitadas: 1. Valores únicos que quedan: 3.')).toBeVisible();
+      await expect(cell(page, 'A5')).toHaveText('');
+      await goTo(page, 'A2');
+      await tool(page, 'Quitar duplicados');
+      await titled.check();
+      await dialog.getByRole('checkbox', { name: 'Zona' }).uncheck();
+      await dialog.getByRole('button', { name: 'Aceptar' }).click();
+      await expect(cell(page, 'A3')).toHaveText('Beto');
+      await page.getByRole('grid').focus();
+      await page.keyboard.press('Control+z');
+      await expect(cell(page, 'A3')).toHaveText('ana');
+      await page.reload();
+      await expect(cell(page, 'B4')).toHaveText('Norte');
+    });
+
+    test('text to columns: guesses the comma, keeps codes as text, asks before replacing', async ({ page }) => {
+      test.setTimeout(120_000);
+      await start(page, [['Ana,007,12', 'ocupada'], ['Beto,010,8']]);
+      await goTo(page, 'A1:A2');
+      await tool(page, 'Texto en columnas');
+      const dialog = page.getByRole('dialog', { name: 'Texto en columnas' });
+      await expect(dialog.getByRole('checkbox', { name: 'Coma', exact: true })).toBeChecked();
+      await dialog.getByRole('combobox', { name: 'Formato de la columna 2' }).selectOption('text');
+      await noBadAxe(page);
+      await dialog.getByRole('button', { name: 'Aceptar' }).click();
+      await dialog.getByRole('button', { name: 'Reemplazar' }).click();
+      await expect(toast(page, 'Celdas divididas: 2, en 3 columnas.')).toBeVisible();
+      await expect(cell(page, 'A1')).toHaveText('Ana');
+      await expect(cell(page, 'B1')).toHaveText('007');
+      await typeIn(page, 'D1', '=C1+C2');
+      await expect(cell(page, 'D1')).toHaveText('20');
+    });
+
+    test('trim spaces and auto cleanup: only fixes what is accepted, then nothing is left', async ({ page }) => {
+      test.setTimeout(120_000);
+      await start(page, [['  Ana   López '], ["'12"], ["'007"], [' Beto ']]);
+      await goTo(page, 'A4');
+      await tool(page, 'Recortar espacios');
+      await expect(toast(page, 'Celdas arregladas: 1.')).toBeVisible();
+      await goTo(page, 'A1');
+      await tool(page, 'Limpieza automática');
+      const dialog = page.getByRole('dialog', { name: 'Limpieza automática' });
+      await expect(dialog.getByText('Rango revisado: A1:A4')).toBeVisible();
+      await noBadAxe(page);
+      await dialog.getByRole('button', { name: 'Arreglar: Celdas con espacios de más: 1' }).click();
+      await dialog.getByRole('button', { name: 'Arreglar: Números guardados como texto: 1' }).click();
+      await expect(dialog.getByText('No hay nada que limpiar en este rango.')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cerrar' }).last().click();
+      await expect(cell(page, 'A1')).toHaveText('Ana López');
+      await expect(cell(page, 'A3')).toHaveText('007');
+      await typeIn(page, 'B1', '=ISNUMBER(A2)');
+      await expect(cell(page, 'B1')).toHaveText('VERDADERO');
+    });
+
+    test('column statistics: count, average and most frequent values, column by column', async ({ page }) => {
+      test.setTimeout(120_000);
+      await start(page, [['Zona', 'Venta'], ['Norte', '10'], ['Sur', '20'], ['Norte', '60']]);
+      await goTo(page, 'B2');
+      await tool(page, 'Estadísticas de columna');
+      const dialog = page.getByRole('dialog', { name: 'Estadísticas de columna' });
+      await expect(dialog.getByText('Columna B · filas 2 a 4')).toBeVisible();
+      await expect(dialog.locator('dl > div').filter({ hasText: 'Promedio' })).toContainText('30');
+      await noBadAxe(page);
+      await dialog.getByRole('button', { name: 'Columna anterior' }).click();
+      await expect(dialog.getByRole('region', { name: 'Valores más frecuentes' }).getByRole('listitem').first()).toHaveText('Norte2');
+    });
+
+    test('consolidate two ranges by their labels', async ({ page }) => {
+      test.setTimeout(120_000);
+      await start(page, [['Ana', '10', '', 'Beto', '5'], ['Beto', '20', '', 'Ana', '7']]);
+      await goTo(page, 'A1:B2');
+      await tool(page, 'Consolidar');
+      const dialog = page.getByRole('dialog', { name: 'Consolidar' });
+      const ref = dialog.getByRole('textbox', { name: 'Referencia' });
+      await expect(ref).toHaveValue('$A$1:$B$2');
+      await dialog.getByRole('button', { name: 'Agregar' }).click();
+      await ref.fill('D1:E2');
+      await dialog.getByRole('button', { name: 'Agregar' }).click();
+      await dialog.getByRole('checkbox', { name: 'Columna izquierda' }).check();
+      await dialog.getByRole('textbox', { name: 'Destino' }).fill('A5');
+      await noBadAxe(page);
+      await dialog.getByRole('button', { name: 'Aceptar' }).click();
+      await expect(toast(page, 'Datos consolidados en A5:B6.')).toBeVisible();
+      await expect(cell(page, 'A5')).toHaveText('Ana');
+      await expect(cell(page, 'B5')).toHaveText('17');
+      await expect(cell(page, 'B6')).toHaveText('25');
+    });
+
+    test('flash fill with Ctrl+E: learns from one example, says so when there is no pattern', async ({ page }) => {
+      test.setTimeout(120_000);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await start(page, [['Nombre', 'Correo', 'Nota'], ['José López', 'jose.lopez@acme.mx', 'zz9'], ['Ana Peña'], ['Beto Ruiz']]);
+      await goTo(page, 'B3');
+      await page.keyboard.press('Control+e');
+      await expect(toast(page, 'Relleno rápido: 2 celdas.')).toBeVisible();
+      await expect(cell(page, 'B3')).toHaveText('ana.pena@acme.mx');
+      await expect(cell(page, 'B4')).toHaveText('beto.ruiz@acme.mx');
+      await goTo(page, 'C3');
+      await tool(page, 'Relleno rápido', 'Inicio');
+      await expect(toast(page, 'No se encontró un patrón.')).toBeVisible();
+      await expect(cell(page, 'C3')).toHaveText('');
+      expect(errors).toEqual([]);
+    });
+  });
+
   test('the workbook list: rename, duplicate, trash and restore', async ({ page }) => {
     await page.goto('/sheets');
     await page.getByRole('button', { name: 'Nuevo libro' }).first().click();
