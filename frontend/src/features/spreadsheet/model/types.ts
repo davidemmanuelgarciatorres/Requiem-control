@@ -104,6 +104,8 @@ export type OpsResult = {
     /** Tabla dinámica: la que se guardó (con el rango que ocupa) y cuántas se actualizaron. */
     pivot?: { id: string; name: string; range: [number, number, number, number] };
     pivots_refreshed?: number;
+    /** Herramientas de datos: filas quitadas y únicas, celdas partidas (filas y columnas), celdas limpias y tamaño consolidado. */
+    removed?: number; unique?: number; split_rows?: number; split_cols?: number; cleaned?: number; consolidated?: [number, number];
     /** Vista → Vistas personalizadas → Mostrar: lo que pone la página (la hoja activa, el zoom y lo que se muestra). */
     view?: { name: string; sheet: string; zoom: number; gridlines: boolean; headings: boolean; formulas: boolean };
   };
@@ -119,6 +121,17 @@ export type TraceResult = {
   formula: string | null;
   precedents: { sheet: string | null; name: string | null; label: string; range: [number, number, number, number] | null }[];
   dependents: { sheet: string; name: string; r: number; c: number }[];
+};
+
+/** Datos → Limpieza automática: cuántas celdas necesitan cada arreglo y cuántas filas repiten otra. */
+export type CleanFix = 'trim' | 'nonprinting' | 'numbers';
+export type CleanupSurvey = Record<CleanFix | 'duplicates' | 'cells' | 'revision', number> & { truncated: boolean };
+/** Datos → Estadísticas de columna (`range` null: la columna está vacía). */
+export type ColumnStats = {
+  revision: number; col: number; range: [number, number, number, number] | null; truncated: boolean; rows: number; filled: number; empty: number; unique: number;
+  kinds: { number: number; text: number; logical: number; error: number };
+  numbers: { sum: number; average: number; median: number; min: number; max: number } | null;
+  top: { value: string; count: number }[];
 };
 
 export type CellError = { r: number; c: number; i: string | null; error: string };

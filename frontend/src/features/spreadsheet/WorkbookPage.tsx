@@ -89,6 +89,7 @@ import {
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
 import { useCondMarks } from './useCondMarks';
+import { useDataTools } from './useDataTools';
 import { usePivots } from './usePivots';
 import { useSlicers } from './useSlicers';
 import { blockCount, useWorkbook } from './useWorkbook';
@@ -1826,6 +1827,10 @@ function WorkbookPage({ id }: { id: string }) {
 
   // ---- tablas dinámicas (Insertar → Tabla dinámica y las pestañas Analizar y Diseño de tabla dinámica)
 
+  const dataTools = useDataTools({
+    workbookId: id, wb: wb ?? null, sheets, sheet, target, rect, areas, readOnly, activeTable, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
+  });
+
   const pivots = usePivots({
     workbookId: id, wb: wb ?? null, sheets, sheet, target, rect, readOnly, activeTable, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
     goTo: goToRange,
@@ -1913,6 +1918,7 @@ function WorkbookPage({ id }: { id: string }) {
     objects: objectCommand,
     charts: chartCommand,
     pivots: pivots.command,
+    dataTools: dataTools.command,
     slicers: (command) => slicers.command(command, drawings),
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -2001,6 +2007,10 @@ function WorkbookPage({ id }: { id: string }) {
     }
     if (ctrl && !e.altKey && !e.shiftKey && (k === 'f' || k === 'h')) {
       openFind(k === 'h' ? 'replace' : 'find');
+      return true;
+    }
+    if (ctrl && !e.altKey && !e.shiftKey && k === 'e') {
+      handlers.flashFill?.();
       return true;
     }
     // Como Excel: Ctrl++ inserta celdas y Ctrl+- las elimina (con filas o columnas completas, esas filas o columnas).
@@ -2420,6 +2430,7 @@ function WorkbookPage({ id }: { id: string }) {
         }} />
       )}
       {pivots.ui}
+      {dataTools.ui}
       {slicers.ui(drawings)}
       {watching && (
         <WatchPanel workbookId={id} revision={wb.revision} sheets={sheets} sheetId={sheet.id} rect={rect} settings={wb.settings} readOnly={readOnly}

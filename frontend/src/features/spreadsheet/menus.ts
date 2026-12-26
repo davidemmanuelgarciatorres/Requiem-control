@@ -38,7 +38,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(1, 'decimalsMore', 'decimalsLess'), ...at(4, 'cellStyles', 'conditionalFormat', 'formatAsTable'), sep,
     ...at(4, 'insertCells'), ...at(1, 'insertRowAbove', 'insertRowBelow', 'insertColLeft', 'insertColRight'), ...at(4, 'deleteCells'),
     ...at(1, 'deleteRows', 'deleteCols', 'rowHeight', 'colWidth', 'hideRows', 'unhideRows', 'hideCols', 'unhideCols'), sep,
-    { id: 'autosum', phase: 2, shortcut: 'Alt+=' }, ...at(5, 'flashFill'), { id: 'find', phase: 4, shortcut: 'Ctrl+F' }, { id: 'replace', phase: 4, shortcut: 'Ctrl+H' },
+    { id: 'autosum', phase: 2, shortcut: 'Alt+=' }, { id: 'flashFill', phase: 5, shortcut: 'Ctrl+E' }, { id: 'find', phase: 4, shortcut: 'Ctrl+F' }, { id: 'replace', phase: 4, shortcut: 'Ctrl+H' },
     ...at(4, 'sortAsc', 'sortDesc', 'sort'), { id: 'filter', phase: 4, shortcut: 'Ctrl+Shift+L' },
     { id: 'fillDown', phase: 1, shortcut: 'Ctrl+D' }, { id: 'fillRight', phase: 1, shortcut: 'Ctrl+R' },
     { id: 'goTo', phase: 1, shortcut: 'Ctrl+G' }, ...at(4, 'goToSpecial', 'selectFormulas', 'selectConstants', 'selectCondFormats', 'selectValidation', 'selectObjects'), sep,
@@ -70,7 +70,7 @@ export const MENUS: Record<MenuId, MenuItem[]> = {
     ...at(4, 'sortAsc', 'sortDesc', 'sort'), { id: 'filter', phase: 4, shortcut: 'Ctrl+Shift+L' },
     // Las vistas de filtro son personales mientras otras personas trabajan en la hoja: llegan con la colaboración.
     ...at(4, 'clearFilter', 'reapplyFilter', 'advancedFilter'), ...at(11, 'filterViews'), ...at(4, 'slicers', 'validation', 'circleInvalid', 'clearCircles', 'dropdown'), sep,
-    ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), sep,
+    { id: 'flashFill', phase: 5, shortcut: 'Ctrl+E' }, ...at(5, 'removeDuplicates', 'trimSpaces', 'splitText', 'textToColumns', 'consolidate'), sep,
     // Esquema y subtotales, como Datos → Esquema de Excel.
     { id: 'group', phase: 4, shortcut: 'Alt+Shift+→' }, { id: 'ungroup', phase: 4, shortcut: 'Alt+Shift+←' },
     ...at(4, 'showDetail', 'hideDetail', 'clearOutline', 'outlineSettings', 'subtotals'), sep,
@@ -183,6 +183,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'symbol', 'alternatingColors', 'accessibility',
   'checkbox',
   'imageInCell',
+  'removeDuplicates', 'textToColumns', 'splitText', 'trimSpaces', 'autoClean', 'columnStats', 'consolidate', 'flashFill',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

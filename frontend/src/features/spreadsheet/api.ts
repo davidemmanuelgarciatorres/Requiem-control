@@ -12,7 +12,7 @@ import type { SpecialRequest, SpecialResult } from './model/special';
 import type { ListChoice, ValidationRule } from './model/validation';
 import type { WatchItem } from './model/watches';
 import type {
-  A11yReport, Cell, CellError, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
+  A11yReport, Cell, CellError, CleanupSurvey, ColumnStats, ExportFormat, HistoryEntry, ImportIntoResult, ImportPlace, ImportResult, Op, OpsResult, Rect, TraceResult, Workbook, WorkbookSettings,
   WorkbookSummary,
 } from './model/types';
 
@@ -69,6 +69,12 @@ export const sheetsApi = {
   /** Ordenar: el rango que se ordenaría (con `expand`, el bloque de datos de la selección), encabezados y títulos. */
   region: (id: string, sheet: string, r: Rect, expand: boolean) =>
     api<SortRegion>(`${base}/${id}/sheets/${sheet}/region?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}&expand=${expand}`),
+  /** Limpieza automática: qué se puede arreglar en un rango. */
+  cleanup: (id: string, sheet: string, r: Rect) =>
+    api<CleanupSurvey>(`${base}/${id}/sheets/${sheet}/cleanup?r0=${r.r0}&c0=${r.c0}&r1=${r.r1}&c1=${r.c1}`),
+  /** Estadísticas de una columna, de la fila `r0` a la `r1`. */
+  columnStats: (id: string, sheet: string, c: number, r0: number, r1: number) =>
+    api<ColumnStats>(`${base}/${id}/sheets/${sheet}/column-stats?c=${c}&r0=${r0}&r1=${r1}`),
   /** La lista del botón de una columna del filtro (valores, vacías, tipo de dato y colores). */
   /** La lista «Por valores» de una columna del filtro de la hoja o, con `table`, del filtro de esa tabla. */
   filterValues: (id: string, sheet: string, col: number, table?: string) =>

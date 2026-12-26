@@ -966,3 +966,28 @@
 .rc-sheet-a11y__kind { border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); padding: 6px 10px; }
 .rc-sheet-a11y__kind > summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
 .rc-sheet-a11y__kind > summary:focus-visible { outline: 2px solid var(--rc-accent); outline-offset: 2px; }
+
+/* Herramientas de datos: quitar duplicados, texto en columnas, limpieza, estadísticas y consolidar */
+.rc-sheet-dedupe__list { display: grid; gap: 8px; max-height: 240px; overflow: auto; padding: 4px; }
+.rc-sheet-textcols__marks { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
+.rc-sheet-textcols__other { width: 52px; text-align: center; }
+.rc-sheet-textcols { max-width: 100%; max-height: 260px; overflow: auto; border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); }
+.rc-sheet-textcols:focus-visible { outline: 2px solid var(--rc-accent); outline-offset: 2px; }
+.rc-sheet-textcols table { border-collapse: collapse; font-size: var(--rc-fs-sm); }
+.rc-sheet-textcols th, .rc-sheet-textcols td { padding: 6px 8px; border: 1px solid var(--rc-glass-border); text-align: left; white-space: pre; }
+.rc-sheet-textcols th .rc-input { min-width: 128px; }
+.rc-sheet-textcols td.is-skipped { text-decoration: line-through; color: var(--rc-text-secondary); }
+.rc-sheet-tool-ask { border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); padding: 12px; display: grid; gap: 10px; }
+.rc-sheet-tool-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.rc-sheet-cleanup { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.rc-sheet-cleanup li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.rc-sheet-colstats { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 12px 0; }
+.rc-sheet-colstats > div { border: 1px solid var(--rc-glass-border); border-radius: var(--rc-radius-md); padding: 8px 10px; min-width: 0; }
+.rc-sheet-colstats dt { font-size: var(--rc-fs-sm); color: var(--rc-text-secondary); }
+.rc-sheet-colstats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rc-sheet-colstats__nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rc-sheet-colstats__top { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; font-size: var(--rc-fs-sm); }
+.rc-sheet-colstats__top li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.rc-sheet-colstats__value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-sheet-colstats__bar { height: 8px; border-radius: 4px; background: var(--rc-glass-border); overflow: hidden; }
+.rc-sheet-colstats__bar > span { display: block; height: 100%; background: var(--rc-accent); }
