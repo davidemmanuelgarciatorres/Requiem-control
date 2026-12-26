@@ -83,6 +83,8 @@ export type CommandContext = {
   customViews: () => void;
   symbol: () => void;
   accessibility: () => void;
+  /** Revisar → Ortografía. */
+  spelling: () => void;
   alternatingColors: () => void;
   checkbox: () => void;
   imageInCell: () => void;
@@ -415,6 +417,7 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     customViews: () => ctx.customViews(),
     symbol: () => ctx.symbol(),
     accessibility: () => ctx.accessibility(),
+    spelling: () => ctx.spelling(),
     alternatingColors: () => ctx.alternatingColors(),
     checkbox: () => ctx.checkbox(),
     imageInCell: () => ctx.imageInCell(),

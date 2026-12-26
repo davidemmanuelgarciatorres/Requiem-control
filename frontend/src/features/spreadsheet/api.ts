@@ -8,6 +8,7 @@ import type { FunctionInfo } from './model/formula';
 import type { FilterValues } from './model/filter';
 import type { PivotItem } from './model/pivots';
 import type { SlicerData } from './model/slicers';
+import type { SpellIssue, SpellLang } from './model/spelling';
 import type { SortRegion } from './model/sort';
 import type { SpecialRequest, SpecialResult } from './model/special';
 import type { ListChoice, ValidationRule } from './model/validation';
@@ -45,6 +46,10 @@ export const sheetsApi = {
   /** Fórmulas → Evaluar fórmula: los pasos con los que se calcula la fórmula de la celda. */
   evaluate: (id: string, sheet: string, r: number, c: number) => api<EvalResult>(`${base}/${id}/sheets/${sheet}/evaluate?r=${r}&c=${c}`),
   /** Fórmulas → Ventana Inspección: las celdas que se vigilan en el libro, con su valor y su fórmula. */
+  spelling: (id: string, sheet: string, language: SpellLang, ignore: string[]) =>
+    api<{ revision: number; issues: SpellIssue[]; truncated: boolean }>(`${base}/${id}/sheets/${sheet}/spelling`, { method: 'POST', body: { language, ignore } }),
+  suggestions: (word: string, language: SpellLang) =>
+    api<{ word: string; suggestions: string[] }>(`${base}/spelling/suggestions?word=${encodeURIComponent(word)}&language=${language}`),
   askAI: (id: string, body: AIRequest) => api<AIRun>(`${base}/${id}/ai`, { method: 'POST', body }),
   applyAI: (id: string, run: string, items?: string[]) => api<OpsResult>(`${base}/${id}/ai/${run}/apply`, { method: 'POST', body: { items: items ?? null } }),
   discardAI: (id: string, run: string) => api<void>(`${base}/${id}/ai/${run}/discard`, { method: 'POST' }),

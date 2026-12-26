@@ -52,6 +52,7 @@ import { ShiftCellsDialog } from './ShiftCellsDialog';
 import { GroupDialog, OutlineSettingsDialog, SubtotalDialog } from './OutlineDialogs';
 import { defaultSubtotal, hasOutline, hideTarget, showTarget, subtotalOp, summaryAfter, type OutlineAxis, type SubtotalSpec } from './model/outline';
 import { SortDialog, SortWarningDialog } from './SortDialog';
+import { SpellingDialog } from './SpellingDialog';
 import { CreateTableDialog, ResizeTableDialog, TableStyleGallery, useStyleName } from './TableDialogs';
 import { ValidationAlert, ValidationConfirm, ValidationDialog, ValidationList, type ListAnchor } from './ValidationDialogs';
 import { selRect, type Editing, type Move, type Pos, type Selection } from './Grid';
@@ -111,6 +112,7 @@ type DialogState =
   | { kind: 'customViews' }
   | { kind: 'symbol' }
   | { kind: 'accessibility' }
+  | { kind: 'spelling'; sheet: string; name: string }
   | { kind: 'banding'; sheet: string; rect: Rect }
   | { kind: 'sort'; sheet: string; region: SortRegion }
   | { kind: 'sortWarning'; sheet: string; mode: SortMode; sel: Rect; wide: SortRegion }
@@ -1903,6 +1905,7 @@ function WorkbookPage({ id }: { id: string }) {
     customViews: () => setDialog({ kind: 'customViews' }),
     symbol: () => setDialog({ kind: 'symbol' }),
     accessibility: () => setDialog({ kind: 'accessibility' }),
+    spelling: () => sheet && setDialog({ kind: 'spelling', sheet: sheet.id, name: sheet.name }),
     alternatingColors: () => void openBanding(),
     checkbox: () => insertCheckboxes(),
     imageInCell: () => imageInCell(),
@@ -2366,6 +2369,10 @@ function WorkbookPage({ id }: { id: string }) {
       {dialog?.kind === 'errors' && <ErrorCheckDialog workbookId={id} sheetId={sheet.id} onGo={(r, c) => goToRange(sheet.id, [r, c, r, c])} onClose={closeDialog} />}
       {dialog?.kind === 'special' && <GoToSpecialDialog run={runSpecial} onClose={closeDialog} />}
       {dialog?.kind === 'symbol' && <SymbolDialog onInsert={insertSymbol} onClose={closeDialog} />}
+      {dialog?.kind === 'spelling' && (
+        <SpellingDialog workbookId={id} sheet={dialog.sheet} sheetName={dialog.name} send={wbs.sendChecked} describeError={errorText}
+          onReveal={(r, c) => revealCell(dialog.sheet, r, c)} onClose={closeDialog} />
+      )}
       {dialog?.kind === 'accessibility' && (
         <AccessibilityDialog workbookId={id} onClose={closeDialog} onGo={(x) => {
           if (x.r === undefined || x.c === undefined) {

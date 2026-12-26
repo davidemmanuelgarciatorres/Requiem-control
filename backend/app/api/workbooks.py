@@ -4,7 +4,7 @@ Leer requiere `data.read`; cambiar requiere `data.write` (como el resto de los d
 aislado por organización (RLS) y cada cambio se registra en el historial del libro.
 """
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Path, Query, Response, UploadFile
@@ -17,7 +17,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError, not_found
 from app.security.rate_limit import RateLimiter
-from app.sheets import filtering, search, service, sorting, special
+from app.sheets import filtering, search, service, sorting, special, spelling
 from app.sheets import images as imgs
 from app.sheets import tables as tbl
 from app.sheets.ai import runs as ai_runs
@@ -461,6 +461,36 @@ def cleanup_survey(
     except ValueError as e:
         raise ApiError(422, "sheet.invalid_range", str(e)) from e
     return service.cleanup_survey(db, wb, sheet_id, rect)
+
+
+class SpellingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    language: spelling.Language
+    ignore: list[Annotated[str, Field(max_length=spelling.MAX_WORD)]] = Field(default_factory=list, max_length=5000)
+
+
+@router.post("/{workbook_id}/sheets/{sheet_id}/spelling")
+def check_spelling(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    body: SpellingIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Revisar → Ortografía: las palabras de la hoja que no están en el diccionario. Solo lee."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    sheet = service._live_sheet(db, wb, sheet_id)
+    return {"revision": wb.revision, **spelling.check(db, sheet.id, body.language, {x.casefold() for x in body.ignore})}
+
+
+@router.get("/spelling/suggestions")
+def spelling_suggestions(
+    word: str = Query(min_length=1, max_length=spelling.MAX_WORD),
+    language: spelling.Language = Query(),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+) -> dict[str, Any]:
+    ctx.require_org()
+    return {"word": word, "suggestions": list(spelling.suggest(word, language))}
 
 
 @router.get("/{workbook_id}/sheets/{sheet_id}/column-stats")

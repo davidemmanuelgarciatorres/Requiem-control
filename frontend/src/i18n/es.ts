@@ -792,6 +792,13 @@ export const es = {
       barH: "División horizontal. Arrástrala o usa las flechas para moverla; doble clic o Suprimir la quita.",
       barV: "División vertical. Arrástrala o usa las flechas para moverla; doble clic o Suprimir la quita.",
     },
+    spelling: {
+      title: "Ortografía", language: "Idioma del diccionario", es: "Español (México)", en: "Inglés (EE. UU.)",
+      changeTo: "Cambiar «{word}» por", suggestions: "Sugerencias", noSuggestions: "No hay sugerencias.",
+      skip: "Omitir", skipAll: "Omitir todas", add: "Agregar al diccionario", change: "Cambiar", changeAll: "Cambiar todas",
+      done: "No hay más palabras por revisar.", doneChanged: "Revisión terminada. Palabras cambiadas: {n}.",
+      truncated: "La hoja tiene muchas palabras por revisar: al terminar, vuelve a abrir Ortografía para seguir.",
+    },
     a11y: {
       title: "Comprobar accesibilidad", none: "No se encontraron problemas de accesibilidad. Todos podrán leer este libro sin dificultad.",
       failed: "No se pudo comprobar el libro. Inténtalo de nuevo.", error: "Errores", warning: "Advertencias", tip: "Sugerencias",

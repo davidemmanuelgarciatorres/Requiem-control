@@ -850,6 +850,13 @@ export const en: Dictionary = {
       barH: "Horizontal split. Drag it or use the arrow keys to move it; double-click or Delete removes it.",
       barV: "Vertical split. Drag it or use the arrow keys to move it; double-click or Delete removes it.",
     },
+    spelling: {
+      title: "Spelling", language: "Dictionary language", es: "Spanish (Mexico)", en: "English (US)",
+      changeTo: "Change «{word}» to", suggestions: "Suggestions", noSuggestions: "No suggestions.",
+      skip: "Ignore once", skipAll: "Ignore all", add: "Add to dictionary", change: "Change", changeAll: "Change all",
+      done: "There are no more words to check.", doneChanged: "Check complete. Words changed: {n}.",
+      truncated: "The sheet has many words to check: when you finish, open Spelling again to continue.",
+    },
     a11y: {
       title: "Check accessibility", none: "No accessibility issues found. Everyone will be able to read this workbook.",
       failed: "The workbook couldn't be checked. Try again.", error: "Errors", warning: "Warnings", tip: "Tips",

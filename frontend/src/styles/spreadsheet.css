@@ -447,6 +447,9 @@
 .rc-sheet-eval__count, .rc-sheet-eval__hint, .rc-sheet-eval__note { margin: 0; font-size: var(--rc-fs-xs); color: var(--rc-text-muted); }
 .rc-sheet-eval__note { color: var(--rc-warning, var(--rc-text-secondary)); }
 .rc-sheet-eval__actions { flex-wrap: wrap; }
+.rc-sheet-spell__text { margin: 0; overflow-wrap: anywhere; }
+.rc-sheet-spell__text mark { padding: 0 2px; border-radius: 3px; background: var(--rc-accent-soft, rgba(125, 211, 252, 0.25)); color: inherit; font-weight: 600; }
+
 /* IA en la hoja: panel, propuestas y su historial */
 .rc-sheet-ai { width: min(440px, calc(100vw - 32px)); }
 .rc-sheet-ai p { margin: 0; }

@@ -16,6 +16,7 @@ dependencies = [
   "openpyxl>=3.1,<4",
   "defusedxml>=0.7.1,<1",  # XML de archivos subidos sin entidades (openpyxl también lo usa)
   "xlrd>=2.0.2,<3",  # libros .xls antiguos (solo lectura de valores y formatos; licencia BSD)
+  "spylls>=0.1.7,<1",  # ortografía con diccionarios Hunspell (Python puro, MPL 2.0; app/sheets/dictionaries)
   "python-multipart>=0.0.20",
   "anthropic>=2.14,<3",
   "httpx2>=2.16,<3",
