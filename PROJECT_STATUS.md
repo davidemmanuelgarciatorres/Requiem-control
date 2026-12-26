@@ -1,6 +1,6 @@
 # PROJECT_STATUS — REQUIEM CONTROL
 
-Última actualización: 2026-12-22 · Estado: **candidata a lanzamiento público** (misión de lanzamiento de cuatro días terminada; reportes en `release/` A–F). **No está publicada:** falta contratar servidor y dominio, correo SMTP y la revisión legal. REQUIEM Spreadsheet: Fases 1, 2 y 3 de 11 terminadas; Fase 4 (análisis) casi terminada (falta 4m)
+Última actualización: 2026-12-22 · Estado: **candidata a lanzamiento público** (misión de lanzamiento de cuatro días terminada; reportes en `release/` A–F). **No está publicada:** falta contratar servidor y dominio, correo SMTP y la revisión legal. REQUIEM Spreadsheet: Fases 1 a 4 de 11 terminadas; Fase 5 (datos) en curso
 
 ## 🚀 Misión de lanzamiento público (2026-12-21)
 Auditoría, recorrido principal, seguridad y candidata a lanzamiento. Todo lo hecho, lo probado y lo que falta está en:
@@ -22,7 +22,7 @@ si llega justo cuando vence el anterior y un cuadro ya no se queda «ocupado» s
 
 ## ✅ Implementado y probado
 
-### REQUIEM Spreadsheet — Fases 1 (núcleo), 2 (cálculo), 3 (compatibilidad) y 4 (análisis, en curso) (detalle y registro de funciones en SPREADSHEET.md)
+### REQUIEM Spreadsheet — Fases 1 (núcleo), 2 (cálculo), 3 (compatibilidad) y 4 (análisis) (detalle y registro de funciones en SPREADSHEET.md)
 | Funcionalidad | Cómo se verificó |
 |---|---|
 | Libros con papelera, hojas (agregar, renombrar, duplicar, mover, ocultar, color, eliminar), celdas dispersas en PostgreSQL con RLS; la hoja nunca se baja completa (bloques visibles) | pytest (incluye aislamiento entre organizaciones y Observador sin edición) + e2e escritorio y Pixel 7 |

@@ -1,6 +1,6 @@
 # REQUIEM Spreadsheet — documentación técnica
 
-Última actualización: 2026-12-11 · Estado: **Fases 1 (Núcleo), 2 (Cálculo) y 3 (Compatibilidad) terminadas y probadas · Fase 4 (Análisis) en desarrollo: buscar y reemplazar, ordenar, filtrar, validación de datos, formato condicional, insertar y eliminar celdas, subíndice y superíndice, orientación del texto y reducir hasta ajustar listos**
+Última actualización: 2026-12-26 · Estado: **Fases 1 (Núcleo), 2 (Cálculo), 3 (Compatibilidad) y 4 (Análisis) terminadas y probadas · Fase 5 (Datos) en desarrollo**
 
 Especificación principal: «Documento maestro — REQUIEM Spreadsheet, Data Intelligence & Business Automation».
 El documento llegó en dos partes; con las secciones 14 a 28 (recibidas el 2026-12-01) está **completo**. La
