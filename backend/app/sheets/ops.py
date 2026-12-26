@@ -23,7 +23,9 @@ from app.models import Workbook, WorkbookSheet
 from app.sheets import advanced_filter as af
 from app.sheets import (
     cell_styles,
+    cleanup,
     condformat,
+    consolidate,
     display,
     filtering,
     links,
@@ -33,6 +35,7 @@ from app.sheets import (
     sorting,
     special,
     table_looks,
+    textcols,
     validation,
     values,
 )
@@ -132,6 +135,9 @@ _AXIS_SQL = {
 
 def _limit(code: str, message: str, **extra: Any) -> ApiError:
     return ApiError(422, code, message, extra or None)
+
+
+CellRef = tuple[Annotated[int, Field(ge=0, lt=MAX_ROWS)], Annotated[int, Field(ge=0, lt=MAX_COLS)]]
 
 
 class CellPatch(BaseModel):
@@ -675,6 +681,64 @@ class SortRange(_SheetOp):
     case_sensitive: bool = False
 
 
+class RemoveDuplicates(_SheetOp):
+    """Datos → Quitar duplicados, como Excel: de las filas que se ven igual en `columns` (columnas de la hoja, sin
+    distinguir mayúsculas) queda la primera; las demás se quitan y las de abajo del rango suben. Lo que está fuera del
+    rango no cambia."""
+
+    type: Literal["remove_duplicates"]
+    range: list[int]
+    columns: list[Annotated[int, Field(ge=0, lt=MAX_COLS)]] = Field(min_length=1, max_length=MAX_COLS)
+    header: bool = False
+
+
+class TextToColumns(_SheetOp):
+    """Datos → Texto en columnas: parte el texto de una columna por separadores o en posiciones fijas y lo escribe
+    desde `dest` (o en su lugar). Sin `replace`, no escribe encima de celdas con datos."""
+
+    type: Literal["text_to_columns"]
+    range: list[int]
+    mode: Literal["delimited", "fixed"] = "delimited"
+    delimiters: str = Field(default="\t", max_length=8)
+    consecutive: bool = False
+    qualifier: Literal['"', "'", ""] = '"'
+    widths: list[Annotated[int, Field(gt=0, le=values.MAX_INPUT)]] = Field(
+        default_factory=list, max_length=textcols.MAX_PIECES
+    )
+    formats: list[Literal["general", "text", "skip"]] = Field(default_factory=list, max_length=textcols.MAX_PIECES)
+    dest: CellRef | None = None
+    replace: bool = False
+
+
+class CleanText(_SheetOp):
+    """Recortar espacios y Limpieza automática: arregla los textos de los rangos (nunca fórmulas ni números)."""
+
+    type: Literal["clean_text"]
+    ranges: list[list[int]] = Field(min_length=1, max_length=64)
+    fixes: list[cleanup.Fix] = Field(min_length=1, max_length=len(cleanup.FIXES))
+
+
+class ConsolidateSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: uuid.UUID
+    range: list[int]
+
+
+class Consolidate(_SheetOp):
+    """Datos → Consolidar: junta varios rangos (de cualquier hoja del libro) en `at` con una función, por posición o
+    por los rótulos de la fila superior (`top`) y de la columna izquierda (`left`)."""
+
+    type: Literal["consolidate"]
+    at: CellRef
+    function: Literal[
+        "sum", "count", "average", "max", "min", "product", "count_numbers", "stdev", "stdevp", "var", "varp"
+    ] = "sum"
+    sources: list[ConsolidateSource] = Field(min_length=1, max_length=consolidate.MAX_SOURCES)
+    top: bool = False
+    left: bool = False
+    replace: bool = False
+
+
 class ExactInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     r: int = Field(ge=0, lt=MAX_ROWS)
@@ -905,6 +969,7 @@ class RecalcOp(BaseModel):
     scope: Literal["all", "volatile"] = "all"
 
 
+DATA_OPS = {"remove_duplicates", "text_to_columns", "clean_text", "consolidate"}  # herramientas de datos
 PIVOT_OBJECTS = ("chart", "slicer")  # los objetos que pueden ser de una tabla dinámica (su campo `pivot`)
 
 Op = Annotated[
@@ -941,6 +1006,10 @@ Op = Annotated[
     | PageSetupOp
     | ReplaceText
     | SortRange
+    | RemoveDuplicates
+    | TextToColumns
+    | CleanText
+    | Consolidate
     | Permute
     | FilterSet
     | FilterColumn
@@ -1522,6 +1591,171 @@ class Applier:
         if not pairs:
             return []
         return self._permute(sheet, used, rows, pairs, {}, cells)
+
+    # ---- herramientas de datos (Fase 5)
+
+    def _shown(self, x: Any) -> str:
+        """Lo que se ve en una celda."""
+        settings = {"locale": "es-MX", "decimal": ".", **self.settings}
+        return display.display(x.value, (x.style or {}).get("nf"), settings)
+
+    def _op_remove_duplicates(self, op: RemoveDuplicates) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._rect(sheet, op.range)
+        if len(set(op.columns)) != len(op.columns) or not all(rect.c0 <= c <= rect.c1 for c in op.columns):
+            raise _limit("sheet.dedupe_column", "Elige columnas del rango, sin repetir.")
+        self.info.update({"removed": 0, "unique": 0})
+        if op.header:
+            if rect.rows < 2:
+                return []
+            rect = Rect(rect.r0 + 1, rect.c0, rect.r1, rect.c1)
+        used = sorting.trim(self.db, sheet, rect)
+        if used is None:
+            return []
+        if any(used.intersects(Rect(*m)) for m in sheet.merges or []):
+            raise _limit("sheet.dedupe_merged", "Para quitar duplicados, quita primero la combinación de celdas.")
+        if used.rows > sorting.MAX_LINES:
+            raise _limit("sheet.range_too_large", "El rango es demasiado grande.", limit=sorting.MAX_LINES)
+        spans = [*(sheet.hidden_rows or []), *filtering.filtered_spans(sheet)]
+        if any(a <= used.r1 and b >= used.r0 for a, b in spans):  # quitar filas que no se ven sería una sorpresa
+            raise _limit("sheet.dedupe_hidden", "Hay filas ocultas o filtradas en el rango. Muéstralas primero.")
+        cells = self._cells_in(sheet, used, limit=MAX_SHEET_CELLS)
+        wanted = {c: i for i, c in enumerate(op.columns)}
+        keys = {r: [""] * len(op.columns) for r in range(used.r0, used.r1 + 1)}
+        for x in cells:
+            if x.col in wanted:
+                keys[x.row][wanted[x.col]] = self._shown(x).casefold()
+        seen: set[tuple[str, ...]] = set()
+        keep: list[int] = []
+        drop: list[int] = []
+        for r, parts in keys.items():
+            key = tuple(parts)
+            if key in seen:
+                drop.append(r)
+                continue
+            if any(parts):  # las filas vacías en esas columnas se quedan: no son un dato repetido
+                seen.add(key)
+            keep.append(r)
+        self.info.update({"removed": len(drop), "unique": len(seen)})
+        if not drop:
+            return []
+        pairs = [(a, b) for b, a in enumerate([*keep, *drop], used.r0) if a != b]
+        moved = self._permute(sheet, used, True, pairs, {}, cells) if pairs else []
+        tail = [used.r0 + len(keep), used.c0, used.r1, used.c1]
+        cleared = self._op_clear(Clear(type="clear", sheet=op.sheet, range=tail, what="contents"))
+        return [*cleared, *moved]
+
+    def _op_text_to_columns(self, op: TextToColumns) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        rect = self._rect(sheet, op.range)
+        if rect.c0 != rect.c1:
+            raise _limit("sheet.split_one_column", "Texto en columnas parte una sola columna a la vez.")
+        if not (op.delimiters if op.mode == "delimited" else op.widths):
+            raise _limit("sheet.split_no_delimiter", "Elige al menos un separador.")
+        self.info.update({"split_rows": 0, "split_cols": 0})
+        used = sorting.trim(self.db, sheet, rect)
+        if used is None:
+            return []
+        top, first = op.dest or (used.r0, used.c0)
+        patches: list[CellPatch] = []
+        source: set[tuple[int, int]] = set()
+        width = rows = 0
+        for x in self._cells_in(sheet, used, limit=MAX_SHEET_CELLS):
+            if x.value is None:
+                continue
+            # Un número o una fecha se parten como se ven.
+            raw = str(x.value.get("v") or "") if x.value.get("t") == "s" else self._shown(x)
+            parts = (
+                textcols.split_delimited(raw, op.delimiters, op.consecutive, op.qualifier)
+                if op.mode == "delimited"
+                else textcols.split_fixed(raw, op.widths)
+            )
+            pieces: list[str] = []
+            for j, piece in enumerate(parts):
+                how = op.formats[j] if j < len(op.formats) else "general"
+                if how == "skip":
+                    continue
+                # Un pedazo que empieza con «=» queda como texto: partir datos no debe crear fórmulas.
+                as_text = piece and (how == "text" or piece[0] in "='")
+                pieces.append("'" + piece if as_text else piece)
+            r = top + x.row - used.r0
+            if len(pieces) > textcols.MAX_PIECES or first + len(pieces) > MAX_COLS or r >= MAX_ROWS:
+                raise _limit("sheet.split_too_wide", "El resultado no cabe en la hoja.", limit=textcols.MAX_PIECES)
+            if any(len(p) > values.MAX_INPUT for p in pieces):
+                raise _limit("sheet.split_too_wide", "Un texto es demasiado largo.", limit=values.MAX_INPUT)
+            source.add((x.row, x.col))
+            patches += [CellPatch(r=r, c=first + j, input=p) for j, p in enumerate(pieces)]
+            if len(patches) > MAX_BATCH_CELLS:
+                raise _limit("sheet.range_too_large", "El rango es demasiado grande.", limit=MAX_BATCH_CELLS)
+            width, rows = max(width, len(pieces)), rows + 1
+        if not patches:
+            return []
+        if not op.replace:
+            there = self._cells_at(sheet, [(p.r, p.c) for p in patches])
+            taken = sum(1 for at, x in there.items() if x.input is not None and at not in source)
+            if taken:
+                raise _limit("sheet.split_overwrite", "Ya hay datos en las celdas de destino.", cells=taken)
+        self.info.update({"split_rows": rows, "split_cols": width})
+        return self._op_set_cells(SetCells(type="set_cells", sheet=op.sheet, cells=patches))
+
+    def _op_clean_text(self, op: CleanText) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        patches: dict[tuple[int, int], CellPatch] = {}
+        for v in op.ranges:
+            for x in self._cells_in(sheet, self._rect(sheet, v), limit=MAX_SHEET_CELLS):
+                new = cleanup.fixed_input(x.input, op.fixes, decimal=decimal, dmy=dmy)
+                if new is not None:
+                    patches[(x.row, x.col)] = CellPatch(r=x.row, c=x.col, input=new)
+        self.info["cleaned"] = len(patches)
+        if not patches:
+            return []
+        return self._op_set_cells(SetCells(type="set_cells", sheet=op.sheet, cells=list(patches.values())))
+
+    def _op_consolidate(self, op: Consolidate) -> list[dict[str, Any]]:
+        sheet = self.sheet(op.sheet)
+        blocks: list[consolidate.Block] = []
+        read = 0
+        areas: list[Rect] = []
+        for s in op.sources:
+            home = self.sheet(s.sheet)
+            used = sorting.trim(self.db, home, self._rect(home, s.range))
+            if used is None:
+                continue
+            if home.id == sheet.id:
+                areas.append(used)
+            rows = self._cells_in(home, used, limit=MAX_SHEET_CELLS)
+            read += len(rows)
+            if read > MAX_SHEET_CELLS:
+                raise _limit("sheet.range_too_large", "Los orígenes tienen demasiadas celdas.", limit=MAX_SHEET_CELLS)
+            block = consolidate.Block(used.rows, used.c1 - used.c0 + 1, {}, {})
+            for x in sorted(rows, key=lambda x: (x.row, x.col)):
+                if x.value is None:
+                    continue
+                at = (x.row - used.r0, x.col - used.c0)
+                block.values[at] = x.value
+                if (op.top and at[0] == 0) or (op.left and at[1] == 0):
+                    block.labels[at] = self._shown(x)
+            blocks.append(block)
+        got = consolidate.consolidate(blocks, op.function, op.top, op.left)
+        self.info["consolidated"] = [got.rows, got.cols]
+        if not got.cells:
+            return []
+        r0, c0 = op.at
+        if len(got.cells) > MAX_BATCH_CELLS or r0 + got.rows > MAX_ROWS or c0 + got.cols > MAX_COLS:
+            raise _limit("sheet.consolidate_too_big", "El resultado no cabe en la hoja.", limit=MAX_BATCH_CELLS)
+        out = Rect(r0, c0, r0 + got.rows - 1, c0 + got.cols - 1)
+        if any(out.intersects(a) for a in areas):
+            raise _limit("sheet.consolidate_overlap", "El resultado quedaría encima de los datos de origen.")
+        there = [x for x in self._cells_in(sheet, out, limit=MAX_SHEET_CELLS) if x.input is not None]
+        if there and not op.replace:
+            raise _limit("sheet.consolidate_overwrite", "Ya hay datos en las celdas de destino.", cells=len(there))
+        decimal, dmy = self.settings.get("decimal", "."), self.settings.get("dmy", True)
+        patches = {(x.row, x.col): CellPatch(r=x.row, c=x.col, input="") for x in there}
+        for (r, c), value in got.cells.items():
+            raw = values.value_to_input(value, decimal=decimal, dmy=dmy)
+            patches[(r0 + r, c0 + c)] = CellPatch(r=r0 + r, c=c0 + c, input=raw)
+        return self._op_set_cells(SetCells(type="set_cells", sheet=op.sheet, cells=list(patches.values())))
 
     def _op_permute(self, op: Permute) -> list[dict[str, Any]]:
         sheet = self.sheet(op.sheet)
@@ -5081,6 +5315,8 @@ def batch_kind(ops: list[Any]) -> str:
         return "pivot"
     if types <= {"view_add", "view_delete", "view_show", "views_restore"}:
         return "views"
+    if types <= DATA_OPS:
+        return "data"
     if types <= {"style", "cell_style", "resize", "hide", "unhide", "merge", "unmerge", "freeze", "grid_size"}:
         return "format"
     return "cells"

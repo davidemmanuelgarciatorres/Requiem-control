@@ -12,7 +12,18 @@ from app import audit
 from app.errors import ApiError, not_found
 from app.models import User, Workbook, WorkbookOp, WorkbookSheet
 from app.sheets import accessibility as a11y
-from app.sheets import chart_data, condformat, pivot_charts, ranged, slicers, validation
+from app.sheets import (
+    chart_data,
+    cleanup,
+    column_stats,
+    condformat,
+    display,
+    pivot_charts,
+    ranged,
+    slicers,
+    sorting,
+    validation,
+)
 from app.sheets import drawings as dw
 from app.sheets import images as imgs
 from app.sheets import pivot_engine as pve
@@ -807,3 +818,46 @@ def cell_errors(db: Session, wb: Workbook, sheet_id: uuid.UUID, limit: int = 500
         {"s": sheet_id, "lim": limit},
     ).all()
     return [{"r": x.row, "c": x.col, "i": x.input, "error": x.value["v"]} for x in rows]
+
+
+def _area_cells(db: Session, sheet: WorkbookSheet, rect: Rect, limit: int) -> tuple[list[Any], bool]:
+    """Las celdas de un rango, por filas, y si había más de `limit` (se leen las primeras)."""
+    rows = db.execute(
+        text(
+            "SELECT row, col, input, value, style FROM sheet_cells WHERE sheet_id = :s "
+            "AND row BETWEEN :r0 AND :r1 AND col BETWEEN :c0 AND :c1 ORDER BY row, col LIMIT :lim"
+        ),
+        {"s": sheet.id, "r0": rect.r0, "r1": rect.r1, "c0": rect.c0, "c1": rect.c1, "lim": limit + 1},
+    ).all()
+    return list(rows[:limit]), len(rows) > limit
+
+
+def cleanup_survey(db: Session, wb: Workbook, sheet_id: uuid.UUID, rect: Rect, limit: int = 200_000) -> dict[str, Any]:
+    """Limpieza automática: qué se puede arreglar en un rango (sin cambiar nada)."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
+    cells, truncated = _area_cells(db, sheet, rect, limit)
+    counts = cleanup.survey(
+        ((x.row, x.col, x.input, display.display(x.value, (x.style or {}).get("nf"), settings)) for x in cells),
+        decimal=settings["decimal"],
+        dmy=settings["dmy"],
+    )
+    return {"revision": wb.revision, "cells": len(cells), "truncated": truncated, **counts}
+
+
+def column_statistics(
+    db: Session, wb: Workbook, sheet_id: uuid.UUID, rect: Rect, limit: int = 200_000
+) -> dict[str, Any]:
+    """Estadísticas de columna: `rect` es de una sola columna; las filas vacías del final no cuentan."""
+    sheet = _live_sheet(db, wb, sheet_id)
+    settings = {**DEFAULT_SETTINGS, **(wb.settings or {})}
+    used = sorting.trim(db, sheet, rect)
+    cells, truncated = _area_cells(db, sheet, used, limit) if used else ([], False)
+    got = column_stats.stats(used.rows if used else 0, [(x.value, (x.style or {}).get("nf")) for x in cells], settings)
+    return {
+        "revision": wb.revision,
+        "col": rect.c0,
+        "range": used.to_list() if used else None,
+        "truncated": truncated,
+        **got,
+    }

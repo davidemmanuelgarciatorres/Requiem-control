@@ -438,6 +438,46 @@ def region(
     return {"revision": wb.revision, **sorting.describe(db, sheet, rect, settings, expand=expand)}
 
 
+@router.get("/{workbook_id}/sheets/{sheet_id}/cleanup")
+def cleanup_survey(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    r0: int = Query(ge=0),
+    c0: int = Query(ge=0),
+    r1: int = Query(ge=0),
+    c1: int = Query(ge=0),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Limpieza automática: cuántas celdas del rango tienen espacios de más, caracteres invisibles o números guardados
+    como texto, y cuántas filas repiten otra. Solo lee."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    try:
+        rect = Rect.of(r0, c0, r1, c1)
+    except ValueError as e:
+        raise ApiError(422, "sheet.invalid_range", str(e)) from e
+    return service.cleanup_survey(db, wb, sheet_id, rect)
+
+
+@router.get("/{workbook_id}/sheets/{sheet_id}/column-stats")
+def column_stats(
+    workbook_id: UUID,
+    sheet_id: UUID,
+    c: int = Query(ge=0),
+    r0: int = Query(ge=0),
+    r1: int = Query(ge=0),
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Estadísticas de una columna (o de un tramo de ella). Solo lee."""
+    wb = service.get(db, ctx.require_org().id, workbook_id)
+    try:
+        rect = Rect.of(r0, c, r1, c)
+    except ValueError as e:
+        raise ApiError(422, "sheet.invalid_range", str(e)) from e
+    return service.column_statistics(db, wb, sheet_id, rect)
+
+
 @router.get("/{workbook_id}/sheets/{sheet_id}/filter/values")
 def filter_values(
     workbook_id: UUID,
