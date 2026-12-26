@@ -740,3 +740,23 @@ class WorkbookOp(Base):
     undoes: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("workbook_ops.id", ondelete="SET NULL"))
     undone: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = _created_at()
+
+
+class WorkbookAiRun(Base):
+    """Una petición a la IA de un libro y su propuesta de cambios (se aplica solo si una persona la autoriza)."""
+
+    __tablename__ = "workbook_ai_runs"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = _org_fk()
+    workbook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workbooks.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID | None] = _user_fk()
+    task: Mapped[str] = mapped_column(String(16), nullable=False)
+    request: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    base_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    ops: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    applied_revision: Mapped[int | None] = mapped_column(Integer)
+    applied_by: Mapped[uuid.UUID | None] = _user_fk()
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()

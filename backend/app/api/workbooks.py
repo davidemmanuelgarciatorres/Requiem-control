@@ -11,19 +11,23 @@ from fastapi import APIRouter, Depends, File, Form, Path, Query, Response, Uploa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app import audit
 from app.api.deps import AuthContext, require_permission
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError, not_found
+from app.security.rate_limit import RateLimiter
 from app.sheets import filtering, search, service, sorting, special
 from app.sheets import images as imgs
 from app.sheets import tables as tbl
+from app.sheets.ai import runs as ai_runs
 from app.sheets.calc.functions.catalog import catalog
 from app.sheets.files import service as files
 from app.sheets.ops import OpsIn
 from app.sheets.refs import MAX_COLS, MAX_ROWS, Rect
 
 router = APIRouter(prefix="/api/workbooks", tags=["spreadsheet"])
+ai_limiter = RateLimiter(60, 3600)  # peticiones a la IA de la hoja, por persona y hora
 
 
 class SettingsIn(BaseModel):
@@ -606,3 +610,72 @@ def errors(
 ) -> list[dict[str, Any]]:
     """Celdas con error de la hoja (Fórmulas → Comprobar errores)."""
     return service.cell_errors(db, service.get(db, ctx.require_org().id, workbook_id), sheet_id)
+
+
+@router.post("/{workbook_id}/ai", status_code=201)
+def ask_ai(
+    workbook_id: UUID,
+    body: ai_runs.AskIn,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Pregunta o pide una propuesta a la IA de la hoja. Nunca cambia el libro: eso lo hace `…/apply`."""
+    org = ctx.require_org()
+    wb = service.get(db, org.id, workbook_id)
+    if not ai_limiter.hit(f"sheet-ai:{ctx.user.id}"):
+        raise ApiError(429, "assistant.rate_limited", "Llegaste al límite por hora. Intenta más tarde.", {"limit": 60})
+    out = ai_runs.create(db, wb, ctx.user.id, body)
+    audit.record(
+        db,
+        "workbook.ai",
+        organization_id=org.id,
+        user_id=ctx.user.id,
+        target_type="workbook",
+        target_id=wb.id,
+        details={"task": body.task, "run": out["id"], "model": out["result"]["engine"]["model"]},
+    )
+    return out
+
+
+@router.get("/{workbook_id}/ai")
+def ai_history(
+    workbook_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.read")),
+    db: Session = Depends(get_db, scope="function"),
+) -> list[dict[str, Any]]:
+    return ai_runs.history(db, service.get(db, ctx.require_org().id, workbook_id))
+
+
+@router.post("/{workbook_id}/ai/{run_id}/apply")
+def apply_ai(
+    workbook_id: UUID,
+    run_id: UUID,
+    body: ai_runs.ApplyIn,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
+) -> dict[str, Any]:
+    """Una persona con permiso de edición autoriza la propuesta: se aplica como cualquier cambio, con deshacer."""
+    org = ctx.require_org()
+    wb = service.get(db, org.id, workbook_id, lock=True)
+    out = ai_runs.apply(db, wb, ctx.user.id, run_id, body)
+    audit.record(
+        db,
+        "workbook.ai_apply",
+        organization_id=org.id,
+        user_id=ctx.user.id,
+        target_type="workbook",
+        target_id=wb.id,
+        details={"run": str(run_id), "revision": out["revision"]},
+    )
+    return out
+
+
+@router.post("/{workbook_id}/ai/{run_id}/discard", status_code=204)
+def discard_ai(
+    workbook_id: UUID,
+    run_id: UUID,
+    ctx: AuthContext = Depends(require_permission("data.write")),
+    db: Session = Depends(get_db, scope="function"),
+) -> Response:
+    ai_runs.discard(db, service.get(db, ctx.require_org().id, workbook_id), run_id)
+    return Response(status_code=204)
