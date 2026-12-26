@@ -447,7 +447,7 @@
 .rc-sheet-eval__count, .rc-sheet-eval__hint, .rc-sheet-eval__note { margin: 0; font-size: var(--rc-fs-xs); color: var(--rc-text-muted); }
 .rc-sheet-eval__note { color: var(--rc-warning, var(--rc-text-secondary)); }
 .rc-sheet-eval__actions { flex-wrap: wrap; }
-.rc-sheet-spell__text { margin: 0; overflow-wrap: anywhere; }
+.rc-sheet-spell__text { margin: 0; overflow-wrap: anywhere; outline: none; }
 .rc-sheet-spell__text mark { padding: 0 2px; border-radius: 3px; background: var(--rc-accent-soft, rgba(125, 211, 252, 0.25)); color: inherit; font-weight: 600; }
 
 /* IA en la hoja: panel, propuestas y su historial */
@@ -469,7 +469,7 @@
   display: block; padding: 6px 8px; border-radius: var(--rc-radius-sm); background: var(--rc-glass-bg-hover); overflow-wrap: anywhere;
   font-family: var(--rc-font-mono, ui-monospace, monospace); font-size: var(--rc-fs-sm);
 }
-.rc-sheet-ai__list { display: grid; gap: 8px; margin: 0; padding: 0 0 0 18px; line-height: 1.4; }
+.rc-sheet-ai__list { display: grid; gap: 8px; margin: 0; padding: 0 0 0 18px; list-style: disc; line-height: 1.4; }
 .rc-sheet-ai__list:has(input) { padding: 0; list-style: none; }
 .rc-sheet-ai__samples { margin: 0 0 0 24px; padding: 0; list-style: none; color: var(--rc-text-secondary); font-size: var(--rc-fs-sm); overflow-wrap: anywhere; }
 .rc-sheet-ai__samples ins { text-decoration: none; color: var(--rc-text-primary); }

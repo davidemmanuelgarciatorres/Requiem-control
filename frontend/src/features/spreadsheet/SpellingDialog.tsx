@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePreferences } from '../../app/preferences';
 import { Skeleton } from '../../components/ui/States';
 import { interpolate } from '../../lib/format';
@@ -85,7 +85,12 @@ export function SpellingDialog({ workbookId, sheet, sheetName, send, onReveal, d
           onReveal={onReveal} onSkip={skip} onSkipAll={() => setSkipped((x) => [...x, now.word.toLowerCase()])} onAdd={add} onChange={(to, all) => void change(to, all)} />
       )}
       {report?.language === language && !now && !busy && (
-        <p role="status">{changed ? interpolate(s.doneChanged, { n: changed }) : s.done}</p>
+        <div className="rc-form">
+          <p role="status">{changed ? interpolate(s.doneChanged, { n: changed }) : s.done}</p>
+          <div className="rc-sheet-find__actions">
+            <button type="button" className="rc-btn rc-btn--primary rc-btn--sm" autoFocus onClick={onClose}>{s.ok}</button>
+          </div>
+        </div>
       )}
       {report?.truncated && <p className="rc-list__meta">{s.truncated}</p>}
     </Modal>
@@ -108,16 +113,19 @@ function Word({ issue, language, place, busy, onReveal, onSkip, onSkipAll, onAdd
     sheetsApi.suggestions(word, language).then((x) => { if (live) setOptions(x.suggestions); }, () => { if (live) setOptions([]); });
     return () => { live = false; };
   }, [word, language]);
+  const context = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     onReveal(r, c);
-    // Solo al llegar a la palabra: se muestra su celda.
+    context.current?.focus();
+    // Solo al llegar a la palabra: se muestra su celda y el foco pasa a ella (el botón que se usó ya no está), así el
+    // lector de pantalla la lee, Escape sigue cerrando y en el teléfono no se abre el teclado.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, c]);
   const to = typed ?? options?.[0] ?? '';
   const ready = !busy && to.trim() !== '' && to !== word;
   return (
     <form className="rc-form" onSubmit={(e) => { e.preventDefault(); if (ready) onChange(to.trim(), false); }}>
-      <p className="rc-sheet-spell__text" role="status">
+      <p ref={context} className="rc-sheet-spell__text" tabIndex={-1}>
         <span className="rc-list__meta">{place}</span>{' '}
         {text.slice(Math.max(0, at - 80), at)}<mark>{word}</mark>{text.slice(at + word.length, at + word.length + 80)}
       </p>

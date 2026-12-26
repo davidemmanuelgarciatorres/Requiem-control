@@ -14,10 +14,12 @@ const NO_MODEL = new Set(['ai_disabled', 'not_configured', 'unknown_model']);
  * El panel de IA de la hoja: no bloquea la hoja, contesta sobre los datos de la selección y propone cambios que solo se
  * aplican al aceptarlos. Siempre dice si contestó un modelo o las reglas del programa.
  */
-export function AIPanel({ task, where, run, busy, error, done, readOnly, onTask, onAsk, onAccept, onDiscard, onUndo, onGo, onHistory, onClose }: {
+export function AIPanel({ task, where, single, run, busy, error, done, readOnly, onTask, onAsk, onAccept, onDiscard, onUndo, onGo, onHistory, onClose }: {
   task: AITask;
   /** Dónde se va a leer: la selección, escrita. */
   where: string;
+  /** Con una sola celda se lee el bloque de datos que la rodea. */
+  single: boolean;
   run: AIRun | null;
   busy: boolean;
   error: string | null;
@@ -49,7 +51,7 @@ export function AIPanel({ task, where, run, busy, error, done, readOnly, onTask,
         ))}
       </div>
       <form className="rc-sheet-ai__form" onSubmit={(e) => { e.preventDefault(); if (!busy && (!written || text.trim())) onAsk(written ? text.trim() : ''); }}>
-        <p className="rc-list__meta" id="rc-ai-hint">{s.hints[task]} {interpolate(s.where, { where })}</p>
+        <p className="rc-list__meta" id="rc-ai-hint">{s.hints[task]} {interpolate(single ? s.around : s.where, { where })}</p>
         {written && (
           <textarea key={task} className="rc-input" rows={2} maxLength={500} value={text} autoFocus aria-label={s.request} aria-describedby="rc-ai-hint"
             placeholder={task === 'formula' ? s.formulaPlaceholder : s.askPlaceholder} onChange={(e) => setText(e.target.value)}
@@ -168,7 +170,7 @@ function Answer({ result, proposed, readOnly, onAccept, onDiscard, onGo, onIdea,
   );
 }
 
-/** IA → Cambios hechos por la IA: todo lo que se le pidió en este libro, quién lo autorizó y qué pasó con cada propuesta. */
+/** IA → Cambios hechos por IA: todo lo que se le pidió en este libro, quién lo autorizó y qué pasó con cada propuesta. */
 export function AIHistoryDialog({ workbook, canUndo, onUndo, onClose }: { workbook: string; canUndo: boolean; onUndo: () => void; onClose: () => void }) {
   const { t, lang } = usePreferences();
   const s = t.sheets.ai;
@@ -184,24 +186,26 @@ export function AIHistoryDialog({ workbook, canUndo, onUndo, onClose }: { workbo
       {failed && <p className="rc-form__error" role="alert">{t.sheets.loadError}</p>}
       {items && items.length === 0 && <p className="rc-list__meta">{s.historyEmpty}</p>}
       {items && items.length > 0 && (
-        <ul className="rc-list rc-sheet-history">
-          {items.map((x) => (
-            <li key={x.id} className="rc-list__item">
-              <div className="rc-list__main">
-                <span className="rc-list__title">{s.tasks[x.task]} · {s.status[x.status]}</span>
-                {x.request && <span>«{x.request}»</span>}
-                {x.formula && <code className="rc-sheet-ai__formula">{x.formula}</code>}
-                {x.sheet && <span>{interpolate(s.historySheet, { name: x.sheet })}</span>}
-                {x.items.map((y) => <span key={y}>{y}</span>)}
-                <span className="rc-list__meta">
-                  {when(x.at)}{x.by ? ` · ${interpolate(s.askedBy, { name: x.by })}` : ''}
-                  {x.applied_by ? ` · ${interpolate(s.acceptedBy, { name: x.applied_by })}` : ''} · {x.model ?? s.rules}
-                </span>
-              </div>
-              {x.can_undo && canUndo && <button type="button" className="rc-btn rc-btn--ghost rc-btn--sm" onClick={onUndo}>{s.undo}</button>}
-            </li>
-          ))}
-        </ul>
+        <div className="rc-sheet-history" role="region" aria-label={s.historyTitle} tabIndex={0}>
+          <ul className="rc-list">
+            {items.map((x) => (
+              <li key={x.id} className="rc-list__item">
+                <div className="rc-list__main">
+                  <span className="rc-list__title">{s.tasks[x.task]} · {s.status[x.status]}</span>
+                  {x.request && <span>«{x.request}»</span>}
+                  {x.formula && <code className="rc-sheet-ai__formula">{x.formula}</code>}
+                  {x.sheet && <span>{interpolate(s.historySheet, { name: x.sheet })}</span>}
+                  {x.items.map((y) => <span key={y}>{y}</span>)}
+                  <span className="rc-list__meta">
+                    {when(x.at)}{x.by ? ` · ${interpolate(s.askedBy, { name: x.by })}` : ''}
+                    {x.applied_by ? ` · ${interpolate(s.acceptedBy, { name: x.applied_by })}` : ''} · {x.model ?? s.rules}
+                  </span>
+                </div>
+                {x.can_undo && canUndo && <button type="button" className="rc-btn rc-btn--ghost rc-btn--sm" onClick={onUndo}>{s.undo}</button>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </Modal>
   );

@@ -36,6 +36,7 @@ const noBadAxe = async (page: Page) => {
   const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
   expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
 };
+test.use({ actionTimeout: 15_000 });
 const SALES = [['Fecha', 'Zona', 'Venta', 'Costo'], ['05/01/2026', 'Norte', '100', '60'], ['20/01/2026', 'Sur', '50', '20'], ['03/02/2026', 'Norte', '80', '30'], ['15/02/2026', 'Sur', '120', '70']];
 
 test('AI panel: a question becomes a formula that is written only when accepted; row calculation, undo, history and reload', async ({ page }) => {
@@ -58,7 +59,7 @@ test('AI panel: a question becomes a formula that is written only when accepted;
   // Quién vendió más, y lo que no se entiende se dice con ejemplos.
   await panel.getByRole('textbox').fill('¿Qué zona vendió más?');
   await panel.getByRole('textbox').press('Enter');
-  await expect(panel.getByText('es «Norte»: 180', { exact: false })).toBeVisible();
+  await expect(panel.getByText('es de «Norte»: 180', { exact: false })).toBeVisible();
   await panel.getByRole('textbox').fill('¿Cuánto gastamos en publicidad?');
   await panel.getByRole('textbox').press('Enter');
   await expect(panel.getByText('No entendí esa petición con tus datos.')).toBeVisible();
@@ -74,8 +75,8 @@ test('AI panel: a question becomes a formula that is written only when accepted;
   await expect(cell(page, 'E5')).toHaveText('');
   await expect(panel).toBeHidden();
 
-  await command(page, 'IA', 'Cambios hechos por la IA');
-  const log = page.getByRole('dialog', { name: 'Cambios hechos por la IA' });
+  await command(page, 'IA', 'Cambios hechos por IA');
+  const log = page.getByRole('dialog', { name: 'Cambios hechos por IA' });
   await expect(log.getByText('Fórmula · Deshecho')).toBeVisible();
   await expect(log.getByText('Preguntar · Aplicado')).toBeVisible();
   await noBadAxe(page);

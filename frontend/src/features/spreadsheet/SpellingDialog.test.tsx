@@ -45,6 +45,7 @@ describe('Ortografía', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Omitir' })).toBeEnabled()); // mientras vuelve a revisar, no
     fireEvent.click(screen.getByRole('button', { name: 'Omitir' }));
     expect(await screen.findByText('Revisión terminada. Palabras cambiadas: 2.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Aceptar' })).toHaveFocus(); // Escape y Entrar cierran
   });
 
   it('agrega al diccionario de este navegador y omite todas', async () => {

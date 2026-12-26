@@ -113,7 +113,7 @@ describe('IA en la hoja', () => {
     };
     vi.spyOn(sheetsApi, 'aiHistory').mockResolvedValue([item, { ...item, id: 'r2', status: 'expired', can_undo: false, applied_by: null }]);
     show({ open: 'aiHistory' });
-    const dialog = await screen.findByRole('dialog', { name: 'Cambios hechos por la IA' });
+    const dialog = await screen.findByRole('dialog', { name: 'Cambios hechos por IA' });
     expect(await within(dialog).findByText('Fórmula · Aplicado')).toBeInTheDocument();
     expect(within(dialog).getByText('Fórmula · Venció: el libro cambió')).toBeInTheDocument();
     expect(within(dialog).getByText(/lo pidió Ana · lo autorizó Luis · Reglas, sin modelo/)).toBeInTheDocument();

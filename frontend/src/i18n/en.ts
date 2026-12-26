@@ -854,7 +854,7 @@ export const en: Dictionary = {
       title: "Spelling", language: "Dictionary language", es: "Spanish (Mexico)", en: "English (US)",
       changeTo: "Change «{word}» to", suggestions: "Suggestions", noSuggestions: "No suggestions.",
       skip: "Ignore once", skipAll: "Ignore all", add: "Add to dictionary", change: "Change", changeAll: "Change all",
-      done: "There are no more words to check.", doneChanged: "Check complete. Words changed: {n}.",
+      ok: "OK", done: "There are no more words to check.", doneChanged: "Check complete. Words changed: {n}.",
       truncated: "The sheet has many words to check: when you finish, open Spelling again to continue.",
     },
     a11y: {
@@ -1554,7 +1554,8 @@ export const en: Dictionary = {
         report: "Prepares a new sheet with key figures, tables and charts.",
         explain: "Explains the selected cell or range.",
       },
-      where: "It reads the data at {where}.",
+      where: "It reads {where}.",
+      around: "It reads the block of data around {where}.",
       request: "Your request",
       askPlaceholder: "How much did the North zone sell in March?",
       formulaPlaceholder: "Average of sales greater than 1000",

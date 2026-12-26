@@ -89,7 +89,7 @@ export function useAI(o: {
   let ui: ReactNode = null;
   if (panel) {
     ui = (
-      <AIPanel task={panel.task} where={where} run={panel.run} busy={panel.busy} error={panel.error} done={panel.done} readOnly={o.readOnly}
+      <AIPanel task={panel.task} where={where} single={area(rect) === 1 && panel.task !== 'explain'} run={panel.run} busy={panel.busy} error={panel.error} done={panel.done} readOnly={o.readOnly}
         onTask={open} onAsk={(text, share) => void ask(panel.task, text, share)} onAccept={(items) => panel.run && void accept(panel.run, items)}
         onDiscard={() => panel.run && void discard(panel.run)}
         onUndo={o.canUndo && panel.revision === o.revision ? () => { o.undo(); setPanel(null); o.notify(s.undone); o.focusGrid(); } : null}

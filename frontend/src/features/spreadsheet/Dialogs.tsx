@@ -39,19 +39,21 @@ export function HistoryDialog({ id, onClose }: { id: string; onClose: () => void
       {failed && <p className="rc-form__error" role="alert">{s.loadError}</p>}
       {items && items.length === 0 && <p className="rc-list__meta">{s.historyEmpty}</p>}
       {items && items.length > 0 && (
-        <ul className="rc-list rc-sheet-history">
-          {items.map((h) => (
-            <li key={h.id} className="rc-list__item">
-              <div className="rc-list__main">
-                <span className="rc-list__title">{kinds[h.kind] ?? h.kind} · {interpolate(s.infoRevision, { n: h.revision })}</span>
-                <span className="rc-list__meta">
-                  {formatDate(new Date(h.at), lang, { dateStyle: 'medium', timeStyle: 'short' })}
-                  {h.by ? ` · ${interpolate(s.by, { name: h.by })}` : ''}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <div className="rc-sheet-history" role="region" aria-label={s.historyTitle} tabIndex={0}>
+          <ul className="rc-list">
+            {items.map((h) => (
+              <li key={h.id} className="rc-list__item">
+                <div className="rc-list__main">
+                  <span className="rc-list__title">{kinds[h.kind] ?? h.kind} · {interpolate(s.infoRevision, { n: h.revision })}</span>
+                  <span className="rc-list__meta">
+                    {formatDate(new Date(h.at), lang, { dateStyle: 'medium', timeStyle: 'short' })}
+                    {h.by ? ` · ${interpolate(s.by, { name: h.by })}` : ''}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </Modal>
   );
