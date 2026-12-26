@@ -89,6 +89,7 @@ import {
 import { useClipboard } from './useClipboard';
 import { rememberFunction, useFunctions } from './useFunctions';
 import { useCondMarks } from './useCondMarks';
+import { useAI } from './useAI';
 import { useDataTools } from './useDataTools';
 import { usePivots } from './usePivots';
 import { useSlicers } from './useSlicers';
@@ -1831,6 +1832,11 @@ function WorkbookPage({ id }: { id: string }) {
     workbookId: id, wb: wb ?? null, sheets, sheet, target, rect, areas, readOnly, activeTable, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
   });
 
+  const ai = useAI({
+    workbookId: id, revision: wb?.revision ?? 0, sheet, target, rect, readOnly, canUndo: wbs.canUndo, undo: wbs.undo, saved: wbs.saved, applyRemote: wbs.applyRemote,
+    notify, describeError: errorText, goTo: goToRange, focusGrid,
+  });
+
   const pivots = usePivots({
     workbookId: id, wb: wb ?? null, sheets, sheet, target, rect, readOnly, activeTable, send: wbs.sendChecked, notify, describeError: errorText, focusGrid,
     goTo: goToRange,
@@ -1919,6 +1925,7 @@ function WorkbookPage({ id }: { id: string }) {
     charts: chartCommand,
     pivots: pivots.command,
     dataTools: dataTools.command,
+    ai: ai.command,
     slicers: (command) => slicers.command(command, drawings),
     pageSetup: (section) => setDialog({ kind: 'pageSetup', section }),
     pageView: (mode) => setView((v) => ({ ...v, pageBreaks: mode === 'pageBreak' })),
@@ -2431,6 +2438,7 @@ function WorkbookPage({ id }: { id: string }) {
       )}
       {pivots.ui}
       {dataTools.ui}
+      {ai.ui}
       {slicers.ui(drawings)}
       {watching && (
         <WatchPanel workbookId={id} revision={wb.revision} sheets={sheets} sheetId={sheet.id} rect={rect} settings={wb.settings} readOnly={readOnly}

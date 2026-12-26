@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../i18n/en';
 import { es } from '../../i18n/es';
-import { availableHandlers, DATA_COMMANDS, defaultShift, mergeSpans, PIVOT_COMMANDS, shiftOps, SINGLE_AREA_ONLY, SLICER_COMMANDS, wholeLines, type CommandContext } from './commands';
+import { AI_COMMANDS, availableHandlers, DATA_COMMANDS, defaultShift, mergeSpans, PIVOT_COMMANDS, shiftOps, SINGLE_AREA_ONLY, SLICER_COMMANDS, wholeLines, type CommandContext } from './commands';
 import { AVAILABLE_COMMANDS, MENUS } from './menus';
 import type { Rect, SheetMeta } from './model/types';
 
@@ -28,7 +28,7 @@ function spyContext(rect = { r0: 2, c0: 1, r1: 4, c1: 3 }, extra: Rect[] = []) {
     addSheet: spy('addSheet'), fill: spy('fill'), functions: spy('functions'), autosum: spy('autosum'), refStyle: spy('refStyle'),
     trace: spy('trace'), errorCheck: spy('errorCheck'), evaluateFormula: spy('evaluateFormula'), watchWindow: spy('watchWindow'), calc: spy('calc'), objects: spy('objects'), charts: spy('charts'), pivots: spy('pivots'), slicers: spy('slicers'), findReplace: spy('findReplace'), sort: spy('sort'),
     filter: spy('filter'), advancedFilter: spy('advancedFilter'), validation: spy('validation'), condFormat: spy('condFormat'), cellStyles: spy('cellStyles'), link: spy('link'), tables: spy('tables'), tableOption: spy('tableOption'),
-    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'), special: spy('special'), split: spy('split'), customViews: spy('customViews'), symbol: spy('symbol'), accessibility: spy('accessibility'), alternatingColors: spy('alternatingColors'), checkbox: spy('checkbox'), imageInCell: spy('imageInCell'), dataTools: spy('dataTools'),
+    shiftCells: spy('shiftCells'), outline: spy('outline'), subtotals: spy('subtotals'), special: spy('special'), split: spy('split'), customViews: spy('customViews'), symbol: spy('symbol'), accessibility: spy('accessibility'), alternatingColors: spy('alternatingColors'), checkbox: spy('checkbox'), imageInCell: spy('imageInCell'), dataTools: spy('dataTools'), ai: spy('ai'),
     t: {
       goToPrompt: 'go', rowHeightPrompt: 'h', colWidthPrompt: 'w', invalidRef: 'bad', printAreaSet: 'area {ref}', pageBreakAdded: 'break {ref}', pageBreakHint: 'hint',
       tooManyBands: 'bands',
@@ -177,6 +177,8 @@ describe('spreadsheet commands', () => {
     const h = availableHandlers(ctx);
     for (const id of DATA_COMMANDS) h[id]!();
     expect((ctx.dataTools as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([...DATA_COMMANDS]);
+    for (const id of AI_COMMANDS) h[id]!();
+    expect((ctx.ai as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([...AI_COMMANDS]);
     expect(MENUS.tableDesign.some((i) => 'id' in i && i.id === 'removeDuplicates')).toBe(true);
     expect(MENUS.home.find((i) => 'id' in i && i.id === 'flashFill')).toMatchObject({ shortcut: 'Ctrl+E' });
   });

@@ -22,6 +22,9 @@ export const SLICER_COMMANDS = ['slicers', 'slicerSettings', 'slicerItems', 'sli
 export type SlicerCommand = (typeof SLICER_COMMANDS)[number];
 /** Herramientas de datos (Inicio → Relleno rápido, Datos y Diseño de tabla; cada id es el del menú). */
 export const DATA_COMMANDS = ['removeDuplicates', 'textToColumns', 'splitText', 'trimSpaces', 'autoClean', 'columnStats', 'consolidate', 'flashFill'] as const;
+/** Menú IA (cada id es el del menú). */
+export const AI_COMMANDS = ['aiAssistant', 'aiFormula', 'aiAnalyze', 'aiClean', 'aiReport', 'aiExplain', 'aiHistory'] as const;
+export type AICommand = (typeof AI_COMMANDS)[number];
 export type DataCommand = (typeof DATA_COMMANDS)[number];
 export type ChartAction = 'insert' | 'changeType' | 'selectData' | 'switchRowCol' | 'elements' | 'colors' | 'saveImage';
 export type ObjectAction =
@@ -124,6 +127,8 @@ export type CommandContext = {
   slicers: (command: SlicerCommand) => void;
   /** Herramientas de datos (ver DATA_COMMANDS). */
   dataTools: (command: DataCommand) => void;
+  /** IA en la hoja (ver AI_COMMANDS). */
+  ai: (command: AICommand) => void;
   t: {
     goToPrompt: string; rowHeightPrompt: string; colWidthPrompt: string; invalidRef: string; printAreaSet: string; pageBreakAdded: string; pageBreakHint: string;
     tooManyBands: string;
@@ -479,5 +484,6 @@ export function availableHandlers(ctx: CommandContext): Record<string, () => voi
     ...Object.fromEntries(PIVOT_COMMANDS.map((id) => [id, () => ctx.pivots(id)])),
     ...Object.fromEntries(SLICER_COMMANDS.map((id) => [id, () => ctx.slicers(id)])),
     ...Object.fromEntries(DATA_COMMANDS.map((id) => [id, () => ctx.dataTools(id)])),
+    ...Object.fromEntries(AI_COMMANDS.map((id) => [id, () => ctx.ai(id)])),
   };
 }

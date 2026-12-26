@@ -1,4 +1,5 @@
 import { api, downloadFile, uploadFile } from '../../lib/api';
+import type { AIHistoryItem, AIRequest, AIRun } from './model/ai';
 import type { ChartData, ChartFields } from './model/charts';
 import type { CfMark, CfRule } from './model/condformat';
 import type { EvalResult } from './model/evaluate';
@@ -44,6 +45,10 @@ export const sheetsApi = {
   /** Fórmulas → Evaluar fórmula: los pasos con los que se calcula la fórmula de la celda. */
   evaluate: (id: string, sheet: string, r: number, c: number) => api<EvalResult>(`${base}/${id}/sheets/${sheet}/evaluate?r=${r}&c=${c}`),
   /** Fórmulas → Ventana Inspección: las celdas que se vigilan en el libro, con su valor y su fórmula. */
+  askAI: (id: string, body: AIRequest) => api<AIRun>(`${base}/${id}/ai`, { method: 'POST', body }),
+  applyAI: (id: string, run: string, items?: string[]) => api<OpsResult>(`${base}/${id}/ai/${run}/apply`, { method: 'POST', body: { items: items ?? null } }),
+  discardAI: (id: string, run: string) => api<void>(`${base}/${id}/ai/${run}/discard`, { method: 'POST' }),
+  aiHistory: (id: string) => api<AIHistoryItem[]>(`${base}/${id}/ai`),
   watches: (id: string) => api<{ revision: number; watches: WatchItem[] }>(`${base}/${id}/watches`),
   /** Insertar → Imagen: sube la imagen al libro (el servidor la revisa y la vuelve a codificar); después la usa un objeto. */
   uploadImage: (id: string, file: File) => uploadFile<{ id: string; width: number; height: number; mime: string }>(`${base}/${id}/images`, file),

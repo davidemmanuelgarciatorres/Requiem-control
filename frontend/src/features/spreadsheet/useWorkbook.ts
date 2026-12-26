@@ -369,15 +369,15 @@ export function useWorkbook(id: string) {
   const undo = useCallback(() => step('undo'), [step]);
   const redo = useCallback(() => step('redo'), [step]);
 
-  /** Importar un archivo a este libro: espera a que se guarde lo pendiente, bloquea la edición mientras llega y
-   * queda en «Deshacer» como cualquier cambio. El error vuelve a quien llama (el diálogo lo explica). */
-  const importInto = useCallback(
-    async (file: File, place: ImportPlace): Promise<ImportIntoResult> => {
+  /** Cambios que hace el servidor fuera de /ops (importar, aceptar una propuesta de la IA): espera a que se guarde lo
+   * pendiente, bloquea la edición mientras llega y queda en «Deshacer» como cualquier cambio. El error vuelve a quien llama. */
+  const applyRemote = useCallback(
+    async <T extends OpsResult>(call: (revision: number) => Promise<T>): Promise<T> => {
       while (queue.current.length > 0) await new Promise((r) => setTimeout(r, 100));
       setShifting((n) => n + 1);
       setSave('saving');
       try {
-        const res = await sheetsApi.importInto(id, file, place, revision.current);
+        const res = await call(revision.current);
         apply(res);
         if (res.inverse.length) {
           undoStack.current.push(res.inverse);
@@ -391,7 +391,11 @@ export function useWorkbook(id: string) {
         setShifting((n) => n - 1);
       }
     },
-    [apply, id],
+    [apply],
+  );
+  const importInto = useCallback(
+    (file: File, place: ImportPlace): Promise<ImportIntoResult> => applyRemote((rev) => sheetsApi.importInto(id, file, place, rev)),
+    [applyRemote, id],
   );
 
   const loadedCells = useCallback((sheet: string) => cells.current.get(sheet) ?? NO_CELLS, []);
@@ -411,7 +415,7 @@ export function useWorkbook(id: string) {
   return {
     wb, setWb, error, sheets, version, epoch, save, lastError, loadError, notice, busy: shifting > 0,
     clearNotice: () => setNotice(null), clearError: () => setLastError(null),
-    ensure, isLoaded, getCell, send, sendChecked, importInto, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
+    ensure, isLoaded, getCell, send, sendChecked, importInto, applyRemote, undo, redo, canUndo: stacks.undo > 0, canRedo: stacks.redo > 0, reload,
     pending, saved, loadedCells,
   };
 }

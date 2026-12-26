@@ -184,6 +184,7 @@ export const READY_EARLY: ReadonlySet<string> = new Set<string>([
   'checkbox',
   'imageInCell',
   'removeDuplicates', 'textToColumns', 'splitText', 'trimSpaces', 'autoClean', 'columnStats', 'consolidate', 'flashFill',
+  'aiAssistant', 'aiFormula', 'aiAnalyze', 'aiClean', 'aiReport', 'aiExplain', 'aiHistory',
 ]);
 
 export const isAvailable = (item: { id: string; phase: number }) => item.phase <= CURRENT_PHASE || READY_EARLY.has(item.id);

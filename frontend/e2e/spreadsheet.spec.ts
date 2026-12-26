@@ -1337,7 +1337,7 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     const totalsBox = page.getByRole('menuitemcheckbox', { name: 'Fila de totales', exact: true });
     await expect(totalsBox).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('menuitemcheckbox', { name: 'Filas con bandas', exact: true })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Quitar duplicados Próximamente', exact: true })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: 'Quitar duplicados', exact: true })).toBeEnabled();
     await expect(page.getByRole('menuitem', { name: 'Segmentaciones', exact: true })).toBeEnabled();
     const axe = await new AxeBuilder({ page }).include('[role="menu"]').analyze();
     expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
