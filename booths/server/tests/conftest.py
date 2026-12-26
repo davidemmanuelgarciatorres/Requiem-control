@@ -223,7 +223,7 @@ def core(tmp_path, model, web):
                 return Page(url, mime, data.encode(), "utf-8")
         raise FetchError("sin conexión")
 
-    core.research.fetcher = fetcher
+    core.research.fetcher = core.weather.fetcher = fetcher
     core.settings.update({"timezone": "America/Mexico_City"})
     return core
 

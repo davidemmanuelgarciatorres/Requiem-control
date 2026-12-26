@@ -45,7 +45,7 @@ HARD_STEPS = 8  # y resolver un problema, probar más de un camino
 ONE_STEP = {"device_media_play", "device_media_control", "device_alarm", "device_timer", "device_open_app",
             "device_map"}  # fmt: skip
 # Con el teléfono bloqueado puede estar hablando cualquiera: nada que lea datos del usuario ni los cambie.
-LOCKED_TOOLS = {"calculate", "reminder_add", "research_search", "device_alarm", "device_timer", "device_media_play",
+LOCKED_TOOLS = {"calculate", "weather", "reminder_add", "research_search", "device_alarm", "device_timer", "device_media_play",
                 "device_media_control", "device_screen", "device_screen_confirm"}  # fmt: skip
 TARGETS = {
     "memory": ("memories", "content"), "project": ("projects", "title"), "task": ("tasks", "title"),
@@ -636,7 +636,7 @@ class Orchestrator:
         self, run_id: str, conversation_id: str, st: Row, tainted: bool
     ) -> tuple[list[Block] | None, bool]:
         """Ejecuta lo permitido y devuelve los resultados; None si algo espera al usuario o al dispositivo."""
-        ctx = ToolContext(self.core, run_id, conversation_id, st["user_text"], set(st["allowed_urls"]))
+        ctx = ToolContext(self.core, run_id, conversation_id, st["user_text"], set(st["allowed_urls"]), st["locked"])
         ctx.allowed_urls |= {w.strip("<>()[],;\"'") for w in st["user_text"].split() if w.startswith("http")}
         # En la misma conversación pudo leerse contenido externo antes: cuenta para no filtrar datos por una URL.
         before = tainted or bool(self.db.value(

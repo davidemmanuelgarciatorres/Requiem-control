@@ -1,6 +1,6 @@
 """Herramientas reales que BOOTHS puede usar. El esquema de entrada sale del modelo Pydantic de cada una."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
@@ -11,6 +11,7 @@ from booths.db import Row
 from booths.engines.calc import CalcError, calculate
 from booths.engines.memory import Kind
 from booths.engines.planning import PlanError, Status
+from booths.engines.weather import WeatherError, home
 from booths.engines.workspace import WorkspaceError
 from booths.net import FetchError
 from booths.tools.registry import Args, Registry, Risk, Tool, ToolContext, ToolError
@@ -42,6 +43,25 @@ async def calc(ctx: ToolContext, a: CalcArgs) -> Any:
     try:
         return {"expression": a.expression, "result": calculate(a.expression)}
     except CalcError as e:
+        raise ToolError(str(e)) from e
+
+
+class WeatherArgs(Args):
+    place: str = Field("", max_length=80, description="Ciudad, y su estado o país si puede confundirse. Vacío: donde vive "
+                       "el usuario")  # fmt: skip
+    day: date | None = Field(
+        None, description="AAAA-MM-DD, hasta 6 días después de hoy. Sin él: ahora y los próximos días"
+    )
+
+
+async def weather(ctx: ToolContext, a: WeatherArgs) -> Any:
+    s = ctx.core.settings.current
+    place = a.place or ("" if ctx.locked else home(s.profile))
+    if not place:
+        raise ToolError("Falta la ciudad. Pregunta cuál; si el usuario quiere que la recuerdes, va en su perfil.")
+    try:
+        return await ctx.core.weather.forecast(place, s.timezone, a.day)
+    except WeatherError as e:
         raise ToolError(str(e)) from e
 
 
@@ -580,6 +600,7 @@ def register(reg: Registry) -> None:
     R, W, C, D = Risk.READ, Risk.WRITE, Risk.CONFIRM, Risk.DESTRUCTIVE
     reg.add(
         Tool("calculate", "Calcula una expresión matemática con exactitud.", CalcArgs, R, calc),
+        Tool("weather", "El tiempo: temperatura, lluvia y viento, ahora y hasta 7 días.", WeatherArgs, R, weather),
         Tool("daily_briefing", "Resumen de lo que hay hoy: agenda, recordatorios, tareas y permisos en espera.",
              NoArgs, R, briefing, category="agenda"),
         Tool("memory_save", "Guarda un dato permanente sobre el usuario. Úsala solo si pide recordarlo.",

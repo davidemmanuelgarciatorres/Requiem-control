@@ -215,3 +215,59 @@ def test_old_data_is_kept_copied_and_searchable(tmp_path):
     copy = sqlite3.connect(tmp_path / "backups" / "antes-de-v3.db")
     assert copy.execute("PRAGMA user_version").fetchone()[0] == 2
     assert copy.execute("SELECT text FROM messages").fetchone()[0] == "el café solo"
+
+
+# --- encontrar lo que viene al caso con frases cortas, como se habla ---
+TALKS = {
+    "precio": ("oye y en cuanto vendo el programa pa taquerias", "Pago único de 300 pesos."),
+    "beca": ("que becas hay para estudiar en japon", "La MEXT cubre todo; la convocatoria sale en primavera."),
+    "bici": ("la cadena de la bici se me sale a cada rato", "Está estirada. Mide con una regla."),
+    "excel": ("como junto dos hojas de excel que tienen los mismos clientes", "BUSCARV por el teléfono."),
+    "guerra": ("en que año empezo la guerra de reforma", "1857, y terminó en 1861."),
+    "novela": ("mi capitan traiciona a su nave al final", "Siembra la duda en el capítulo dos."),
+    "contrato": ("hazme un contrato sencillo para un cliente", "Tres partes: qué entregas, cuándo y cuánto."),
+    "dormir": ("no puedo dormir temprano", "Deja el celular fuera del cuarto."),
+}
+
+
+@pytest.fixture
+def talks(core):
+    for key, (user, answer) in TALKS.items():
+        core.db.run(
+            "INSERT INTO conversations(id,title,created_at,updated_at) VALUES(?,?,'2026-01-01','2026-01-01')", key, key
+        )
+        core.db.run(
+            "INSERT INTO runs(id,conversation_id,kind,title,status,tier,state,provider,created_at,updated_at) "
+            "VALUES(?,?,'chat','t','terminada','economy','{}','gemini','2026-01-01','2026-01-01')", key, key,
+        )  # fmt: skip
+        for role, text in (("user", user), ("assistant", answer)):
+            core.db.run("INSERT INTO messages(conversation_id,run_id,role,text,created_at) VALUES(?,?,?,?,'2026-01-01')",
+                        key, key, role, text)  # fmt: skip
+    return lambda text: [
+        next(k for k, v in TALKS.items() if v[0] == x["user"]) for x in core.past.search(text, besides="otra")
+    ]
+
+
+@pytest.mark.parametrize("text, about", [
+    ("a como dijimos lo de las taquerias?", "precio"), ("ya me postule a la beca", "beca"), ("ya arregle la bici", "bici"),
+    ("no me jala el buscarv", "excel"), ("cuando dijiste que termino la guerra de reforma", "guerra"),
+    ("que tal si el capitan no traiciona a nadie", "novela"), ("agregale una penalizacion al contrato", "contrato"),
+])  # fmt: skip
+def test_short_messages_bring_back_the_right_talk(talks, text, about):
+    assert talks(text)[0] == about
+
+
+@pytest.mark.parametrize("text", [
+    "cual es la capital de mongolia", "cuanto mide la torre eiffel", "cuantas lunas tiene jupiter", "gracias bro",
+    "ponme una alarma mañana temprano", "te quiero contar algo", "quiero comprar unos tenis", "que significa procrastinar",
+])  # fmt: skip
+def test_what_is_unrelated_brings_nothing(talks, text):
+    assert talks(text) == []
+
+
+def test_without_a_model_it_still_remembers_talks(chat, client, core, talks):
+    run = chat.send("¿en qué quedamos con el contrato?")
+    assert run["provider"] == "limitado" and "qué entregas, cuándo y cuánto" in run["message"]["text"]
+    assert "No encuentro" in chat.send("¿qué decidimos sobre los pingüinos?")["message"]["text"]
+    locked = chat.send("¿en qué quedamos con el contrato?", locked=True)["message"]["text"]
+    assert "Desbloquéalo" in locked and "entregas" not in locked

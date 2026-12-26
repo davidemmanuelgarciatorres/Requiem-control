@@ -13,10 +13,28 @@ REFERS = re.compile(
     r"te (dije|conte|comente|pregunte|pedi|mande)|acuerdas|recuerdas|la otra vez|la vez pasada|el otro dia|ayer|antier|"
     r"lo de siempre|como te decia)\b"
 )
-VAGUE = {
-    "ayer", "antier", "otra", "otro", "vez", "dia", "pasada", "cosa", "cosas", "quiero", "puedes", "puedo", "hacer", "haz",
-    "booths", "favor", "decia", "dije", "ahora", "bien", "mejor", "todo", "mas",
-}  # fmt: skip
+# Palabras que salen en cualquier conversación: no dicen de qué va.
+VAGUE = frozenset(
+    re.findall(
+        r"\w+",
+        "ayer antier hoy otra otro otras otros vez veces dia dias pasada cosa cosas algo alguien nada nadie todo toda todos todas "
+        "quiero quieres puedes puedo hacer haces hago haz hice hizo booths favor gracias decia dije dijimos ahora luego despues "
+        "antes bien mal mejor peor mas menos mucho mucha muchos muchas poco poca casi solo cuanto cuanta cuantos cuantas cuando "
+        "donde cual cuales quien quienes nuevo nueva bueno buena buenos buenas grande tiempo hora horas semana mes ano anos manera "
+        "forma parte ejemplo gente persona personas ayudas ayudame ayuda explicame explica dame pasame ponme pon hazme siguiente "
+        "seguimos sigamos sigue sigo entonces aqui alli esto eso estos esas gusta gustan creo siento bro wey guey neta oye jaja "
+        "sirve funciona salio sale paso pasa tema recomiendame recomienda cuentame idea ideas muy tambien siempre nunca seguro tiene tienen "
+        "digo dice dices pongo pones temprano manana tarde noche",
+    )
+)
+# Un verbo suelto («comprar», «jugando») coincide con demasiadas cosas: solo cuenta junto a otra palabra.
+VERB = re.compile(r"(ar|er|ir|ando|iendo|arlo|erlo|irlo|arla|erla|irla|arme|erme|irme|andose|iendose)$")
+
+
+def _same(a: str, b: str) -> bool:
+    """La misma palabra, salvo género y número: «becas» y «beca», pero no «capital» y «capitán»."""
+    a, b = (re.sub(r"(es|[aeo]?s|[aeo])$", "", w) if len(w) > 3 else w for w in (a, b))
+    return a == b
 
 
 def _short(text: str, size: int) -> str:
@@ -45,29 +63,36 @@ class Past:
         answer = next((m["text"] for m in rows if m["role"] == "assistant"), "")
         if said["tainted"] or said["status"] != "terminada":
             answer = ""
-        return {"date": said["created_at"][:10], "title": said["title"], "conversation_id": said["conversation_id"],
+        return {"at": said["created_at"], "date": said["created_at"][:10], "title": said["title"], "conversation_id": said["conversation_id"],
                 "user": said["text"], "booths": answer}  # fmt: skip
 
     def search(self, query: str, *, besides: str | None = None, limit: int = 3, sure: bool = True) -> list[Row]:
-        """`sure`: solo si es claro que viene al caso (se añade sin que nadie lo pida). `besides`: la conversación actual."""
+        """`sure`: solo si viene al caso (se añade sin que nadie lo pida). `besides`: la conversación actual."""
         told = bool(REFERS.search(plain(query)))
         terms = [w for w in words(REFERS.sub(" ", plain(query))) if len(w) > 2 and not w.isdigit() and w not in VAGUE]
-        stems = {w[: max(4, len(w) - 2)] for w in terms}
-        needed = 2 if sure and not told else 1
-        if len(stems) < needed:
-            return []
-        found: dict[str, tuple[int, int, Row]] = {}
-        for i, ref in enumerate(fts(self.db, "messages_fts", " ".join(terms), 60)):
+        stems = {w[: max(4, len(w) - 2)]: w for w in terms}
+        found: dict[str, tuple[int, str, int, Row]] = {}
+        for i, ref in enumerate(fts(self.db, "messages_fts", " ".join(terms), 150)):
             run_id = self.db.value("SELECT run_id FROM messages WHERE id=?", int(ref))
             if not run_id or run_id in found or not (x := self._exchange(run_id)):
                 continue
             if x["conversation_id"] == besides or (sure and is_order(x["user"])):
                 continue
-            has = words(f"{x['user']} {x['booths']}")
-            hits = sum(any(w.startswith(s) for w in has) for s in stems)
-            if hits >= needed:
-                found[run_id] = (-hits, i, x)
-        return [self._out(x) for _, _, x in sorted(found.values(), key=lambda f: f[:2])[:limit]]
+            said, answered = words(x["user"]), words(x["booths"])
+            hits = [s for s in stems if any(w == s or (len(s) > 3 and w.startswith(s)) for w in said + answered)]
+            if len(hits) >= 2 or (hits and (told or not sure or self._clear(stems[hits[0]], said, answered))):
+                found[run_id] = (len(hits), x["at"], -i, x)
+        best = sorted(found.values(), key=lambda f: f[:3], reverse=True)  # a igualdad, lo último que se dijo
+        if sure and best:
+            best = [f for f in best if f[0] * 2 > best[0][0]]  # lo que apenas coincide solo estorba
+        return [self._out(x) for *_, x in best[:limit]]
+
+    @staticmethod
+    def _clear(word: str, said: list[str], answered: list[str]) -> bool:
+        """¿Basta esa palabra para saber que se habla de lo mismo? Las cortas, solo si las dijo el usuario."""
+        if len(word) > 4 and VERB.search(word):
+            return False
+        return any(_same(word, w) for w in (said + answered if len(word) > 5 else said))
 
     def recent(self, besides: str | None = None, limit: int = 3) -> list[Row]:
         """De qué fueron las últimas conversaciones, sin contar órdenes sueltas."""

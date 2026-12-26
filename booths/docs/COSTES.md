@@ -16,6 +16,10 @@ Si activas la facturación, marca la casilla en Ajustes para que cuente en tus t
 
 BOOTHS busca con [Tavily](https://docs.tavily.com/documentation/keyless), que permite hacerlo sin registrarse hasta un límite que no publica y que es **por conexión a internet**: con datos móviles la compartes con más gente y puede estar agotado antes de que empieces. Con una clave gratuita, sin tarjeta, son [1000 búsquedas al mes](https://docs.tavily.com/guides/api-credits). Al agotarse, BOOTHS lo dice y sigue con Wikipedia. No hay forma de que te cobre: sin tarjeta, simplemente se para.
 
+## Clima
+
+Lo da [Open-Meteo](https://open-meteo.com/en/terms), sin clave ni registro: menos de 10 000 consultas al día, que se cuentan por conexión a internet, y **solo para uso no comercial**. Si algún día vendes BOOTHS, el clima necesita su plan de pago. Sus datos son CC BY 4.0: hay que citarlo, y BOOTHS lo cita. Con datos móviles compartes la conexión con más gente; si el límite está gastado, lo dice.
+
 ## Precios de Claude usados en el cálculo
 
 Dólares por millón de tokens, precio de lista a 10-12-2026:

@@ -38,6 +38,7 @@ class ToolContext:
     conversation_id: str | None
     user_text: str
     allowed_urls: set[str] = field(default_factory=set)
+    locked: bool = False
 
 
 Handler = Callable[[ToolContext, Any], Awaitable[Any]]

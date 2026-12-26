@@ -25,8 +25,16 @@ MEDIA = {
 }
 HELP = (
     "Ahora mismo voy sin modelo de IA, así que me limito a lo práctico: recordatorios («recuérdame llamar a Ana mañana "
-    "a las 9»), alarmas, temporizadores, tareas, cálculos, tu agenda («¿qué tengo hoy?»), «recuerda que…», «busca … en "
-    "mis notas» e «investiga …». Para conversar de verdad, conecta Gemini (gratis) u otro modelo en Ajustes."
+    "a las 9»), alarmas, temporizadores, tareas, cálculos, el clima, tu agenda («¿qué tengo hoy?»), lo que ya "
+    "hablamos («¿en qué quedamos con…?»), «recuerda que…», «busca … en mis notas» e «investiga …». Para conversar de verdad, conecta Gemini (gratis) u otro modelo en Ajustes."
+)
+WEATHER = re.compile(
+    r"\b(clima|que tiempo (hace|va a hacer|hara)|va a llover|llovera|esta lloviendo|llueve|pronostico|que temperatura|"
+    r"(hace|hara|va a hacer|va a estar) (mucho |mucha )?(frio|calor|viento)|paraguas)\b"
+)
+PAST = re.compile(
+    r"\bque (?:quedamos|decidimos|dijimos|hablamos|platicamos|vimos|acordamos|me (?:dijiste|recomendaste|aconsejaste))"
+    r"(?: ayer| la otra vez| el otro dia)?((?: (?:de|del|sobre|con|para|en|a)\b.*)?)$"
 )
 WHEN = re.compile(
     r"\b(?:(?P<rel>en (?P<n>\d+|un|una|media) (?P<unit>minutos?|horas?|dias?))"
@@ -110,6 +118,10 @@ class LimitedProvider:
             return await self._say(plan, on_text)
         name, args = plan
         if name not in {t["name"] for t in req.tools}:
+            if not name.startswith("device_"):
+                return await self._say(
+                    "Con el teléfono bloqueado no toco tus cosas. Desbloquéalo y repítemelo.", on_text
+                )
             return await self._say("Eso necesita la app del teléfono conectada. Desde aquí no puedo hacerlo.", on_text)
         return Turn([{"type": "tool_use", "id": "local_1", "name": name, "input": args}], "tools")
 
@@ -141,6 +153,17 @@ class LimitedProvider:
             if not m2:
                 return "¿De cuánto tiempo? Por ejemplo, «temporizador de 10 minutos»."
             return "device_timer", {"seconds": int(m2[1]) * {"s": 1, "m": 60, "h": 3600}[m2[2][0]]}
+        if WEATHER.search(t):
+            where = re.search(
+                r"\b(?:en|de) (?!la\b|el\b|este\b|hoy\b)([a-z .'-]+?)(?= (?:hoy|manana|pasado|ahora|el|este|para)\b|$)",
+                t,
+            )
+            args: dict[str, Any] = {"place": where[1] if where else ""}
+            if (at := parse_when(text, now)) and at[0].date() != now.date():
+                args["day"] = at[0].strftime("%Y-%m-%d")
+            return "weather", args
+        if m := PAST.search(t):
+            return "chat_search", {"query": m[1].strip()}
         if re.search(r"\b(alarma|despiertame)\b", t):
             found = parse_when(text, now)
             if not found:
@@ -223,6 +246,23 @@ class LimitedProvider:
         if tool == "knowledge_search":
             rows = [f"- {r['title']}: {' '.join(r['text'].split())[:220]}" for r in d[:4]]
             return "\n".join(rows) if rows else "No hay nada sobre eso en tu biblioteca."
+        if tool == "weather":
+            now, today = d.get("now"), d["days"][0]
+            parts = [f"{d['place']}."]
+            if now:
+                parts.append(f"Ahora {now['temp_c']} grados, {now['sky']}.")
+            parts.append(f"{'Hoy' if now else 'Ese día'}, {today['sky']}, de {today['min_c']} a {today['max_c']} grados, con "
+                         f"{today['rain_chance'] or 0} % de probabilidad de lluvia.")  # fmt: skip
+            if wet := d["likely_rain_hours"]:
+                parts.append(f"Lo más probable, a partir de las {wet[0]}.")
+            return " ".join([*parts, "Datos de Open-Meteo."])
+        if tool == "chat_search":
+            rows = [
+                f"- {x['date']}. Tú: «{x['user']}»" + (f" Yo: «{x['booths']}»" if x["booths"] else "") for x in d[:3]
+            ]
+            return (
+                "Esto fue lo que hablamos:\n" + "\n".join(rows) if rows else "No encuentro que hayamos hablado de eso."
+            )
         if tool == "memory_search":
             return "\n".join(f"- {m['content']}" for m in d) if d else "No tengo nada guardado sobre eso."
         return "Hecho."

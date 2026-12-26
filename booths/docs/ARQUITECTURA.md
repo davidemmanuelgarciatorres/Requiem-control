@@ -9,6 +9,7 @@
 | Memory | `engines/memory.py` |
 | Knowledge | `engines/knowledge.py`: PDF, DOCX, CSV, HTML, texto, OCR |
 | Research | `engines/research.py` |
+| Clima | `engines/weather.py` |
 | Planning | `engines/planning.py`, `engines/agenda.py` |
 | Automation | trabajos programados en `core/app.py` |
 | Security | `tools/registry.py` (política), `security.py`, `net.py` |
@@ -91,6 +92,7 @@ El servidor hace de puente: la clave no sale de él y él decide las herramienta
 - **Accesibilidad apagada.** Si Android la quita, BOOTHS avisa una vez y explica cómo evitarlo. No la vuelve a encender ni se hace pasar por una herramienta de accesibilidad: ese permiso es del usuario.
 - **Lo que aprende de ti.** Cuando una plática lleva diez minutos parada, un modelo sin coste busca qué convendría recordar. Solo propone: queda pendiente en Memoria y no se usa hasta que lo apruebas. El código descarta lo que no venga con una cita que escribiste de verdad y lo que parezca una clave o un número de cuenta. No revisa lo dicho con el teléfono bloqueado ni lo que contestó otro modelo, y hace diez revisiones al día como mucho.
 - **Lo ya hablado.** Se busca en el servidor, sin gastar, y se añade solo si coincide el tema. Si en aquella tarea se leyeron páginas de internet, vuelve lo que dijiste tú y no la respuesta: así un texto malicioso no pasa de una conversación a otra. Lo que hablaste con tu modelo propio tampoco vuelve si puede contestar uno en la nube.
+- **Clima.** Open-Meteo recibe el nombre de la ciudad y sus coordenadas, nada más. Si no dices cuál, se usa la de tu perfil («Vivo en…»), salvo con el teléfono bloqueado: ahí hay que decirla.
 - **Dormir desde Termux.** `booths parar` abre `Power`, una pantalla exportada que duerme la app. Cualquier app podría abrirla, así que solo obedece si el servidor vive en este teléfono y rechaza la conexión. Despierta al volver a hablar con su servidor, nunca antes.
 - **Acceso a notificaciones.** Android lo exige para manejar la música de otras apps. El código no lee ninguna.
 - La cámara no se activa sola: la abre la app de cámara del sistema.

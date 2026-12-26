@@ -25,6 +25,7 @@ from booths.engines.past import Past
 from booths.engines.planning import Planning
 from booths.engines.research import Research
 from booths.engines.search import Vectors
+from booths.engines.weather import Weather
 from booths.engines.workspace import Workspace
 from booths.security import Sessions, Vault, log_error
 from booths.settings import SettingsStore
@@ -51,6 +52,7 @@ class Core:
         self.costs = Costs(self.db, self.settings)
         self.vectors = Vectors(self.db, self._embedder)
         self.memory = Memory(self.db, self.vectors)
+        self.weather = Weather()
         self.past = Past(self.db, self.at_home)
         self.knowledge = Knowledge(self.db, self.vectors, config.data_dir / "documents")
         self.planning = Planning(self.db)
@@ -149,8 +151,12 @@ class Core:
         return "limitado"
 
     def at_home(self) -> bool:
-        """¿Lo que se escriba se queda en el modelo propio, sin que otro pueda tomar el relevo?"""
-        return {p.name for p, _ in self.candidates("economy")} <= {"compatible", "limitado"}
+        """¿Lo que se escriba se queda en el modelo propio, sin que otro pueda tomar el relevo, ni ahora ni luego?"""
+        for name in self.settings.current.provider_order:
+            with contextlib.suppress(ProviderError):
+                if self.provider(name).name != "compatible":
+                    return False
+        return True
 
     async def transcribe(self, wav: bytes) -> str:
         """Con Gemini. Sin él, el teléfono usa su reconocedor local."""

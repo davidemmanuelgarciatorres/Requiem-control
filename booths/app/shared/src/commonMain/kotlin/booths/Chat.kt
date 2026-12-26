@@ -67,7 +67,7 @@ data class LiveRun(val run: Run, val text: String = "", val progress: String? = 
 }
 
 private val toolNames = mapOf(
-    "calculate" to "Calcular", "daily_briefing" to "Revisar el día", "memory_save" to "Guardar recuerdo", "memory_search" to "Buscar en memoria",
+    "calculate" to "Calcular", "weather" to "Ver el tiempo", "daily_briefing" to "Revisar el día", "memory_save" to "Guardar recuerdo", "memory_search" to "Buscar en memoria",
     "chat_search" to "Buscar en lo que hablamos", "memory_suggestions" to "Proponer recuerdos",
     "memory_update" to "Corregir recuerdo", "memory_delete" to "Borrar recuerdo", "calendar_add" to "Añadir evento", "calendar_list" to "Ver agenda",
     "calendar_delete" to "Borrar evento", "reminder_add" to "Crear recordatorio", "reminder_list" to "Ver recordatorios",
