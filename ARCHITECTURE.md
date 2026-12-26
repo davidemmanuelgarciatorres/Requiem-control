@@ -368,6 +368,13 @@ Las herramientas de datos de la hoja (Fase 5) son operaciones del mismo motor: `
 abre los cuadros y arma cada operación. Relleno rápido busca el patrón en el navegador (`model/flashfill.ts`, sin IA)
 y escribe con `set_cells`, así que pasa por las mismas validaciones y se deshace igual.
 
+La IA de la hoja (Fase 6, `app/sheets/ai/`) no tiene una vía propia para escribir: `runs.py` contesta con reglas (y con
+el modelo del plan, a través de `app/ai_gateway.py`, si hay uno) y guarda la propuesta como operaciones del motor en
+`workbook_ai_runs` (migración `0032`, con RLS). Al aceptarla una persona con permiso de edición, pasan por el mismo
+`Applier` y `service.commit` que cualquier cambio; si el libro cambió antes, se rechaza. `guard.py` quita del texto del
+modelo las cifras que no están en los hechos calculados. `spelling.py` revisa la ortografía con diccionarios Hunspell
+incluidos en `app/sheets/dictionaries` (spylls, MPL 2.0), sin servicios externos.
+
 ### Frontend ↔ API
 Mismo origen: Vite (dev y preview) reenvía `/api` a FastAPI, así la cookie es de primera parte y no hace falta CORS.
 En producción, el CDN/proxy debe enrutar `/api` al backend del mismo dominio. `AuthProvider` carga `/api/auth/me`

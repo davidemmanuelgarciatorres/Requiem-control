@@ -1578,7 +1578,7 @@ export const es = {
       shareHint: "La IA puede encontrar sinónimos y abreviaturas. Para eso se envían al proveedor de IA los valores distintos de tus columnas de categorías (no las filas).",
       share: "Permitir y buscar con IA",
       source: "Datos: {source}.",
-      engineModel: "Usó el modelo {model}; las cifras las calcula la hoja.",
+      engineModel: "Usó el modelo {model} con nombres y resúmenes de tus datos, sin enviar las filas; las cifras las calcula la hoja.",
       engineRules: "Calculado con reglas, sin usar un modelo de IA.",
       engineFailed: "El modelo de IA no estuvo disponible: esto se calculó con reglas.",
       acceptAt: "Escribir en {at}",

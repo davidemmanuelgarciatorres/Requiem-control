@@ -1,6 +1,6 @@
 # REQUIEM Spreadsheet — documentación técnica
 
-Última actualización: 2026-12-26 · Estado: **Fases 1 (Núcleo), 2 (Cálculo), 3 (Compatibilidad), 4 (Análisis) y 5 (Datos) terminadas y probadas · Fase 6 (IA en la hoja) en desarrollo**
+Última actualización: 2026-12-26 · Estado: **Fases 1 (Núcleo), 2 (Cálculo), 3 (Compatibilidad), 4 (Análisis), 5 (Datos) y 6 (IA en la hoja) terminadas · Sigue la Fase 7 (Inteligencia de negocios)**
 
 Especificación principal: «Documento maestro — REQUIEM Spreadsheet, Data Intelligence & Business Automation».
 El documento llegó en dos partes; con las secciones 14 a 28 (recibidas el 2026-12-01) está **completo**. La
@@ -39,7 +39,7 @@ Cada motor tiene una responsabilidad y se comunica por interfaces internas (oper
 | 2 | Calculation Engine | ✅ Fase 2 | `backend/app/sheets/calc/` (lexer, parser, reescritura de referencias, referencias a tablas, evaluador, 191 funciones, recálculo incremental), `frontend/src/features/spreadsheet/` (`FormulaAssist.tsx`, `FormulaDialogs.tsx`, `model/formula.ts`) |
 | 3 | Data Engine | ✅ Fase 5 (faltan conexiones guardadas y el editor de pasos de «Transformar datos») | `backend/app/sheets/` (`textcols.py`, `cleanup.py`, `column_stats.py`, `consolidate.py`), `frontend/src/features/spreadsheet/` (`useDataTools.tsx`, `DataToolDialogs.tsx`, `TextToColumnsDialog.tsx`, `ConsolidateDialog.tsx`, `model/flashfill.ts`, `model/textcols.ts`) |
 | 4 | Visualization Engine | 🔧 Fase 4 (gráficos ✅ en la hoja y en XLSX; tablas dinámicas y gráficos dinámicos ✅ en la hoja y en XLSX; segmentaciones ✅ en la hoja y en XLSX; faltan gráficos y tablas dinámicas en ODS) | `backend/app/sheets/charts.py`, `chart_data.py`, `pivots.py`, `pivot_engine.py`, `pivot_source.py`, `files/xlsx_pivots.py`, `pivot_charts.py`, `slicers.py`, `files/xlsx_slicers.py`; `frontend/src/features/spreadsheet/` (`ChartView.tsx`, `chartPlots.tsx`, `ChartDialog.tsx`, `ChartFormat.tsx`, `model/charts.ts`, `PivotDialogs.tsx`, `PivotPane.tsx`, `usePivots.tsx`, `model/pivots.ts`, `SlicerView.tsx`, `SlicerDialogs.tsx`, `useSlicers.tsx`, `model/slicers.ts`) |
-| 5 | AI Engine | ⏳ Fase 6 | Reutilizará `app/ai_gateway.py` (requiere clave del proveedor de IA para uso real) |
+| 5 | AI Engine | ✅ Fase 6 (contesta con reglas; con una clave de proveedor en el servidor, también con un modelo) | `backend/app/sheets/ai/` (`runs.py`, `table.py`, `ask.py`, `insights.py`, `cleaning.py`, `report.py`, `explain.py`, `guard.py`), `backend/app/sheets/spelling.py`, `frontend/src/features/spreadsheet/` (`useAI.tsx`, `AIPanel.tsx`, `model/ai.ts`, `SpellingDialog.tsx`, `model/spelling.ts`); usa `app/ai_gateway.py` |
 | 6 | Automation Engine | ⏳ Fase 10 | Reutilizará `app/automations.py` y `app/worker.py` |
 | 7 | Database Engine | ⏳ Fase 8 | — |
 | 8 | Business Intelligence Engine | ⏳ Fase 7 | Reutilizará reportes y tablero |
@@ -1412,6 +1412,40 @@ líneas, y las fechas se reconocen con la configuración regional del libro.
 origen que se pueda volver a leer, con sus credenciales) y un editor de pasos; se harán sobre `app/ingestion` y
 `app/integrations`. Hoy «Obtener datos» importa archivos una vez.
 
+### 2.32 IA en la hoja y ortografía (Fase 6)
+
+**El orden siempre es el mismo:** primero las reglas y el motor de cálculo; solo si no entienden la petición, o para
+redactar, el modelo que permita el plan, a través de `app/ai_gateway.py` (presupuesto, límites, caché y registro de
+costos). Sin una clave de proveedor en el servidor todo funciona con reglas y la página dice «Calculado con reglas, sin
+usar un modelo de IA».
+
+| Función | Cómo funciona |
+|---|---|
+| ✅ **Preguntar** y **Fórmula** (`ask.py`) | «¿Cuánto vendió Norte en marzo?» se convierte en una fórmula sobre las columnas de la persona y la respuesta es lo que esa fórmula calcula. Suma, promedio, mínimo, máximo, mediana, contar y distintos, con filtros por valor, comparación, mes o año; «qué zona vendió más», por mes; y cuentas por fila («venta menos costo», «aumenta 10 %»). En español e inglés. **Si no entiende toda la petición lo dice y da ejemplos: no adivina** |
+| ✅ **Analizar** (`insights.py`) | Resumen, tendencia mensual, grupo mayor y menor, valores muy lejanos (regla de Tukey, tres rangos intercuartiles), relación entre columnas y problemas de calidad, cada uno con «Ver» para ir al rango |
+| ✅ **Limpiar** (`cleaning.py`) | Espacios, números guardados como texto, el mismo nombre escrito de varias formas y filas repetidas, con ejemplos de antes y después. Se aplica solo lo marcado |
+| ✅ **Informe** (`report.py`) | Una hoja nueva con indicadores, tablas y gráficos. Las cifras son fórmulas: siguen a los datos |
+| ✅ **Explicar** (`explain.py`) | Qué hace una fórmula, qué lee y sus pasos; por qué da error; o qué lugar ocupa un valor en su columna |
+| ✅ **Cambios hechos por IA** | Quién pidió, quién autorizó, con qué motor y si se aplicó, descartó, venció o deshizo (las últimas 200 por libro) |
+
+**Autorización.** `POST …/ai` nunca cambia el libro: guarda la propuesta en `workbook_ai_runs` (migración `0032`, con
+RLS). `POST …/ai/{id}/apply` exige permiso de edición, aplica las operaciones por el motor de siempre (validación,
+límites, recálculo, deshacer) y rechaza la propuesta si el libro cambió desde que se calculó. Un Observador puede
+preguntar, pero no aplicar. Cada petición cuenta en el límite mensual de consultas del plan, con un máximo de 60 por
+persona y hora, y queda en la auditoría.
+
+**Lo que recibe el modelo.** Nombres, tipos y rangos de las columnas, y hechos ya calculados (que pueden incluir nombres
+de grupos, como «Norte»). Nunca las filas. Los valores distintos de las columnas de categorías solo se envían si la
+persona lo permite en ese momento, para encontrar sinónimos, y el modelo solo puede agrupar valores que existen.
+
+**Lo que contesta el modelo se revisa.** Una fórmula tiene que leerse, usar funciones y hojas que existen y no incluir su
+propia celda; la calcula la hoja. De un texto se quitan las frases con cifras que no están en los hechos (`guard.py`), y
+lo que redactó se marca «Redactado por IA».
+
+**Ortografía** (Revisar y Herramientas; `spelling.py`): palabra por palabra como Excel, con sugerencias, Omitir, Cambiar
+una o todas y Agregar al diccionario (en ese navegador). Usa los diccionarios libres de LibreOffice (español de México) y
+SCOWL (inglés) en el servidor: nada se envía fuera. No revisa fórmulas, mayúsculas, palabras con números ni direcciones.
+
 ## 3. Motor de hojas: capacidades (sección 6 del documento maestro)
 
 | Capacidad | Estado |
@@ -1447,7 +1481,7 @@ parcialmente · 🔧 en desarrollo (fase en curso) · ⏳ pendiente (fase del pl
 externa. Ninguna opción se marca «implementado» sin pruebas: se aplican los criterios de aceptación de la sección 24. «unitaria (comando)» significa que la prueba comprueba que la opción ejecuta la acción
 correcta, pero esa acción de la interfaz no tiene prueba de punta a punta.
 
-Opciones en menús: 393 (contando repetidas en varios menús) · ✅ 299 · 🟡 2 · 🔧 11 · ⏳ 81
+Opciones en menús: 393 (contando repetidas en varios menús) · ✅ 308 · 🟡 2 · 🔧 11 · ⏳ 72
 
 | Menú | Opción | Estado | Verificación / nota |
 |---|---|---|---|
@@ -1656,9 +1690,9 @@ Opciones en menús: 393 (contando repetidas en varios menús) · ✅ 299 · 🟡
 | Datos | Pronóstico | ⏳ Pendiente · Fase 9 (Simulaciones) | — |
 | Datos | Estadísticas de columna | ✅ Implementada | e2e con axe (escritorio y teléfono) + pytest + unitaria |
 | Datos | Limpieza automática | ✅ Implementada | e2e con axe (escritorio y teléfono) + pytest + unitaria |
-| Revisar | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
-| Revisar | Diccionario | ⏳ Pendiente · Fase 6 (IA) | — |
-| Revisar | Sinónimos | ⏳ Pendiente · Fase 6 (IA) | — |
+| Revisar | Ortografía | ✅ Disponible | Diccionarios libres es-MX y en-US en el servidor; ver 2.32 |
+| Revisar | Diccionario | ⏳ Pendiente | Falta una fuente de definiciones y sinónimos en español con licencia para incluirla; ver 2.32 |
+| Revisar | Sinónimos | ⏳ Pendiente | Falta una fuente de definiciones y sinónimos en español con licencia para incluirla; ver 2.32 |
 | Revisar | Comprobar accesibilidad | ✅ Disponible (ver 2.30): errores, advertencias y sugerencias de todo el libro en el servidor, con por qué y cómo arreglarlo, e «Ir» a cada caso | `test_spreadsheet_accessibility.py`, `commands.test.ts`, e2e «check accessibility…» |
 | Revisar | Comentario | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Revisar | Respuestas | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
@@ -1727,13 +1761,13 @@ Opciones en menús: 393 (contando repetidas en varios menús) · ✅ 299 · 🟡
 | Desarrollador | Importar XML | ✅ Implementada | mismo diálogo que «Importar» (XML de Excel 2003): pytest + unitaria (comando) + e2e (escritorio y teléfono) |
 | Desarrollador | Exportar XML | ✅ Implementada | abre «Descargar» con el XML de Excel 2003 elegido: pytest (F1C1, reimportación, LibreOffice) + unitaria (comando) + e2e (escritorio y teléfono) |
 | Desarrollador | Complementos | ⏳ Pendiente · Fase 10 (Automatización) | — |
-| IA | Panel de IA | ⏳ Pendiente · Fase 6 (IA) | — |
-| IA | Fórmula con lenguaje natural | ⏳ Pendiente · Fase 6 (IA) | — |
-| IA | Analizar con IA | ⏳ Pendiente · Fase 6 (IA) | — |
-| IA | Limpiar datos con IA | ⏳ Pendiente · Fase 6 (IA) | — |
-| IA | Generar informe con IA | ⏳ Pendiente · Fase 6 (IA) | — |
-| IA | Explicar con IA | ⏳ Pendiente · Fase 6 (IA) | — |
-| IA | Cambios hechos por IA | ⏳ Pendiente · Fase 6 (IA) | — |
+| IA | Panel de IA | ✅ Disponible | Preguntas sobre los datos; ver 2.32 |
+| IA | Fórmula con lenguaje natural | ✅ Disponible | Una celda o una columna completa; ver 2.32 |
+| IA | Analizar con IA | ✅ Disponible | Tendencia, líderes, valores raros, relaciones y calidad; ver 2.32 |
+| IA | Limpiar datos con IA | ✅ Disponible | Se elige qué arreglar; ver 2.32 |
+| IA | Generar informe con IA | ✅ Disponible | Hoja nueva con fórmulas vivas y gráficos; ver 2.32 |
+| IA | Explicar con IA | ✅ Disponible | Fórmula, error, valor o rango; ver 2.32 |
+| IA | Cambios hechos por IA | ✅ Disponible | Quién pidió, quién autorizó y qué pasó; ver 2.32 |
 | Formato | Temas | 🔧 Próximamente | Necesita referencias al tema en las celdas (ver sección 7) |
 | Formato | Formato de número | ✅ Implementada | pytest + unitaria |
 | Formato | Negrita | ✅ Implementada | e2e (escritorio y teléfono) + pytest |
@@ -1750,7 +1784,7 @@ Opciones en menús: 393 (contando repetidas en varios menús) · ✅ 299 · 🟡
 | Formato | Formato condicional | ✅ Implementada | pytest (los tipos de regla de Excel con sus formatos, prioridad y «Detener si es verdad», fórmulas desde la celda activa, superiores, promedio, duplicados, escalas, barras e iconos calculados en el servidor; las reglas viajan al insertar, eliminar, copiar, rellenar, mover, renombrar y duplicar, con deshacer exacto; «Borrar todo» las quita; límites; Observador y otra organización; XLSX con la extensión de Excel 2010+ y ODS en ambos sentidos, comprobado con LibreOffice) + unitaria (modelo, reglas rápidas, galerías, cuadro de regla y administrador) + e2e (escritorio y teléfono) (regla rápida, galerías, regla de fórmula, administrador, deshacer, recargar y borrar, axe) |
 | Formato | Colores alternos | ✅ Disponible (ver 2.29): ocho estilos o colores propios, encabezado y pie; se hacen con reglas de formato condicional, así que van a XLSX y ODS | `banding.test.ts`, `commands.test.ts`, e2e «alternating colors…» |
 | Formato | Borrar formato | ✅ Implementada | pytest + unitaria |
-| Herramientas | Ortografía | ⏳ Pendiente · Fase 6 (IA) | — |
+| Herramientas | Ortografía | ✅ Disponible | Diccionarios libres es-MX y en-US en el servidor; ver 2.32 |
 | Herramientas | Notificaciones | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Herramientas | Proteger hoja | ⏳ Pendiente · Fase 11 (Colaboración y seguridad) | — |
 | Herramientas | Comprobar accesibilidad | ✅ Disponible (el mismo que Revisar, ver 2.30) | (los mismos) |
@@ -1873,7 +1907,7 @@ Parciales:
 
 | Función | Qué falta |
 |---|---|
-| IA real dentro de la hoja (Fase 6) | Clave de un proveedor de IA configurada en el servidor (REQUIEM ya tiene la integración; sin clave no se llama a ningún modelo) |
+| Que la IA de la hoja use un modelo (sin él contestan las reglas, y la página lo dice) | Clave de un proveedor de IA configurada en el servidor (REQUIEM ya tiene la integración; sin clave no se llama a ningún modelo) |
 | Importar desde Google Sheets a un libro | Cliente OAuth de Google configurado (la integración existe en REQUIEM) |
 
 ## 5. Pruebas
@@ -1952,8 +1986,21 @@ el rango de base de datos del ODS (sin la fila de totales); el HTML con los colo
 | pytest | `backend/tests/test_spreadsheet_data_tools.py` (9) | **Herramientas de datos (servidor):** quitar duplicados (columnas, encabezados, ocultas, combinadas, deshacer), texto en columnas (reglas, formatos, reemplazo), limpieza (códigos que no se vuelven números), estadísticas y consolidar (posición, rótulos, traslape) |
 | Vitest | `DataTools.test.tsx` (6), `model/flashfill.test.ts` (4), `model/textcols.test.ts` (2) | **Herramientas de datos:** cada cuadro y su confirmación; patrones de Relleno rápido y cuándo no hay; la vista previa parte igual que el servidor |
 | Playwright | `frontend/e2e/spreadsheet.spec.ts` («data tools», 6 en escritorio y Pixel 7) | **Herramientas de datos** de punta a punta, con axe en cada cuadro |
+| pytest | `backend/tests/test_spreadsheet_ai.py` (36), `test_spreadsheet_spelling.py` (4) | **IA en la hoja (servidor):** preguntas y su fórmula exacta, lo que no se entiende, cuentas por fila, propuesta vencida, permisos, otra empresa, límite del plan, deshacer; con un modelo simulado: fórmula revisada, respuestas malas, cifras inventadas, valores solo con permiso y caída del proveedor. **Ortografía** |
+| Vitest | `AIPanel.test.tsx` (6), `SpellingDialog.test.tsx` (3) | Aceptar, elegir partes, permiso para compartir, Observador, respuesta tardía e historial; ortografía |
+| Playwright | `frontend/e2e/spreadsheet-ai.spec.ts` (3 en escritorio y Pixel 7) | **IA y ortografía** de punta a punta con axe. En las pruebas no hay clave: contestan las reglas |
 
-## 6. Limitaciones conocidas (Fases 1 a 5)
+## 6. Limitaciones conocidas (Fases 1 a 6)
+
+IA en la hoja (ver 2.32):
+
+- **No se ha probado con un modelo real**: falta la clave del proveedor. Las pruebas usan un modelo simulado.
+- Las reglas entienden una tabla a la vez y peticiones directas; no periodos («enero a marzo», «últimos 7 días»),
+  exclusiones («sin Acme»), «top 3» ni crecimiento. En esos casos lo dicen, o contesta el modelo si está configurado.
+- «Quién vendió más» necesita que se nombre la columna («qué vendedor…»), y con varias columnas de números hay que decir cuál.
+- «Valores distintos» se contesta, pero no se propone como fórmula.
+- Ortografía revisa una hoja a la vez (hasta 50,000 celdas y 500 palabras por revisión) y no revisa gramática.
+- Diccionario y Sinónimos siguen como «Próximamente»: falta una fuente en español que se pueda incluir legalmente.
 
 Gráficos (ver 2.23):
 
@@ -2204,9 +2251,9 @@ Núcleo:
 - Las vistas (zoom, líneas de cuadrícula, encabezados, barra de fórmulas, mostrar fórmulas) no se guardan entre visitas.
 - En la demostración sin servidor el módulo muestra «disponible en la versión con servidor».
 
-## 7. Siguiente iteración: Fase 6 — IA en la hoja
+## 7. Siguiente iteración: Fase 7 — Inteligencia de negocios
 
-Las Fases 0 a 5 están terminadas (la 5, en 2.31). La Fase 4 avanzó en este orden: ~~buscar y reemplazar~~ (✅, ver 2.9),
+Las Fases 0 a 6 están terminadas (la 5, en 2.31; la 6, en 2.32). La Fase 4 avanzó en este orden: ~~buscar y reemplazar~~ (✅, ver 2.9),
 ~~ordenar~~ (✅, ver 2.10), ~~filtrar~~ (✅, ver 2.11, también en XLSX y ODS), ~~validación de datos y listas
 desplegables~~ (✅, ver 2.12, también en XLSX y ODS), ~~formato condicional~~ (✅, ver 2.13, también en XLSX y ODS),
 ~~insertar/eliminar celdas desplazando~~ (✅, ver 2.14), ~~subíndice, superíndice, orientación del texto y reducir
@@ -2233,7 +2280,7 @@ página en ODS y PDF generado en el servidor (Fase 10).
 | 18 Integration Engine | Gmail, Drive, Sheets, Forms, Calendar, Outlook, OneDrive, SharePoint, Teams, PostgreSQL, MySQL, SQL Server, APIs, ERP, CRM, POS | Google (Gmail/Drive/Sheets) ya existe en REQUIEM Control; el resto 🔌 requiere integración externa (credenciales de cada servicio) y se conectará con interfaz documentada, sin simularlo |
 | 19 Formatos | XLSX, XLS, CSV, ODS, TSV, TXT, JSON, XML, HTML, PDF, SQL; macros y conexiones identificadas con advertencia | Fase 3: XLSX, ODS, CSV, TSV ✅; TXT, JSON, XML, HTML, SQL y PDF 🔧; XLS (formato binario antiguo): se pide guardarlo como XLSX; las macros se identifican y se avisa |
 | 20 Funciones exclusivas | Voz, historial de IA, comparar versiones, recuperar datos borrados, detectar fórmulas incorrectas, explicar dependencias, apps internas, formularios, reportes, dashboards, permisos por columna, datos sensibles, validación automática, tareas programadas, aprobaciones, agentes autorizados, modelo empresarial, diccionario y linaje de datos, auditoría, real vs. proyectado, incertidumbre, simulación de decisiones | Ya hay base: detectar fórmulas incorrectas y explicar dependencias (🟡, Fase 2), recuperar datos (deshacer y papelera), auditoría; real vs. proyectado, incertidumbre y simulación existen en el Business Reality Engine de REQUIEM Control y se conectarán en la Fase 9; el resto en sus fases (6 IA, 7 BI, 10 automatización, 11 colaboración) |
-| 21 Experiencia de usuario | Interfaz oscura y modular; menús incluido **Menú IA**; panel lateral de IA; adaptable a teléfono | Menú IA agregado (opciones «Próximamente», Fase 6); panel lateral de IA en la Fase 6; teléfono ✅ (pruebas Pixel 7) |
+| 21 Experiencia de usuario | Interfaz oscura y modular; menús incluido **Menú IA**; panel lateral de IA; adaptable a teléfono | Menú IA y panel de IA ✅ (2.32); teléfono ✅ (pruebas Pixel 7) |
 | 22 Priorización | Fases 1–11 | Coincide con este plan |
 | 23 Requisitos de calidad | Funciones operativas, validación, errores, persistencia, pruebas, compatibilidad, seguridad, rendimiento, diseño adaptable, accesibilidad, documentación | Se aplican a cada iteración (pytest, Vitest, Playwright con axe en escritorio y teléfono) |
 | 24 Criterios de aceptación | 10 condiciones para considerar implementada una función | Son la definición de «✅ probado» del registro (sección 4) |
@@ -2244,7 +2291,7 @@ página en ODS y PDF generado en el servidor (Fase 10).
 
 ## 9. Instalación y mantenimiento (sección 27 del documento maestro)
 
-- **Instalación:** `pip install -r requirements.txt` (incluye xlrd para los `.xls`); las migraciones `0019` a `0021`
+- **Instalación:** `pip install -r requirements.txt` (incluye xlrd para los `.xls` y spylls para la ortografía); las migraciones `0019` a `0021`
   se aplican con `alembic upgrade head`. LibreOffice es opcional y solo se usa en las pruebas como verificador.
 - **Variables de entorno:** `MAX_UPLOAD_BYTES` (10 MB) y `MAX_UNCOMPRESSED_BYTES` (100 MB) limitan los archivos que
   se importan; el resto usa la configuración general de REQUIEM Control.

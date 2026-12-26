@@ -36,7 +36,7 @@ hoy salvo que se diga.
 | 4 | Análisis | ✅ Terminada (auditoría en `G-AUDITORIA-FASE-4.md`) |
 | 4m | ~~«Ir a especial» y la selección de varias áreas~~ (✅ 22 de diciembre), ~~dividir ventana y vistas personalizadas~~ (✅ 22 de diciembre; las vistas en XLSX, después), ~~colores alternos~~ (✅ 22 de diciembre), ~~casilla, símbolo e imagen en celda~~ (✅ 22 de diciembre), ~~comprobador de accesibilidad~~ (✅ 22 de diciembre). Quedan como «Próximamente»: temas del libro, fondo de hoja, ecuación, dibujo y diagrama | ✅ Cerrada |
 | 5 | Datos (duplicados, texto en columnas, limpieza, estadísticas, consolidar, relleno rápido) | ✅ Terminada (auditoría en `H-AUDITORIA-FASE-5.md`); transformar datos y conexiones guardadas, «Próximamente» |
-| 6 | IA en la hoja | En curso |
+| 6 | IA en la hoja y ortografía | ✅ Terminada (auditoría en `I-AUDITORIA-FASE-6.md`); usar un modelo real necesita la clave del proveedor |
 | 7 | BI | Pendiente |
 | 8 | Bases de datos (chips inteligentes) | Pendiente |
 | 9 | Simulaciones en la hoja | Pendiente |

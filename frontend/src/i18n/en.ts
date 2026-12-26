@@ -1572,7 +1572,7 @@ export const en: Dictionary = {
       shareHint: "AI can find synonyms and abbreviations. To do that, the distinct values of your category columns (not the rows) are sent to the AI provider.",
       share: "Allow and search with AI",
       source: "Data: {source}.",
-      engineModel: "Used the {model} model; the sheet calculates the figures.",
+      engineModel: "Used the {model} model with names and summaries of your data, without sending the rows; the sheet calculates the figures.",
       engineRules: "Calculated with rules, without an AI model.",
       engineFailed: "The AI model was not available: this was calculated with rules.",
       acceptAt: "Write in {at}",
