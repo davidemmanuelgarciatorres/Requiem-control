@@ -3008,8 +3008,8 @@ test.describe('REQUIEM Spreadsheet (real API + PostgreSQL)', () => {
     };
     const tool = async (page: Page, name: string, from = 'Datos') => {
       await menu(page, from).click();
-      // Sin `exact`: el nombre puede terminar con el atajo («Relleno rápido Ctrl+E»).
-      await page.getByRole('menuitem', { name }).click();
+      // Por el principio: el nombre puede terminar con el atajo («Relleno rápido Ctrl+E»).
+      await page.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click();
     };
     const noBadAxe = async (page: Page) => {
       const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();

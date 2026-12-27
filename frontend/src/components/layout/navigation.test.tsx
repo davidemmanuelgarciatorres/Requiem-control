@@ -86,6 +86,23 @@ describe('navigation & shell', () => {
     expect((call?.[1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-123');
   });
 
+  it('logout goes straight to login, without showing the public page in between', async () => {
+    // La página pública tiene su propio campo de correo: si aparecía un momento, lo escrito ahí se perdía.
+    const user = userEvent.setup();
+    mockSignedIn({ 'POST /api/auth/logout': json(204) });
+    renderApp('/');
+    await user.click(await screen.findByRole('button', { name: 'Perfil' }));
+    let sawPublicPage = false;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('.rc-public')) sawPublicPage = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await user.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
+    expect(await screen.findByRole('heading', { name: 'Inicia sesión' })).toBeInTheDocument();
+    observer.disconnect();
+    expect(sawPublicPage).toBe(false);
+  });
+
   it('organization switcher switches via the API', async () => {
     const user = userEvent.setup();
     const fetchMock = mockSignedIn({

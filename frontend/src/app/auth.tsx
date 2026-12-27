@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ApiError, setCsrfToken, type SessionInfo } from '../lib/api';
 
 export type AuthState =
@@ -16,7 +16,8 @@ type AuthValue = {
   login: (email: string, password: string) => Promise<SessionInfo | { mfa_token: string }>;
   loginMfa: (mfaToken: string, code: string) => Promise<SessionInfo>;
   register: (input: { email: string; password: string; full_name: string; organization_name?: string; invite_token?: string; preferred_language: 'es' | 'en' }) => Promise<SessionInfo>;
-  logout: () => Promise<void>;
+  /** `leave` navega a la salida en el mismo paso en que se cierra la sesión. */
+  logout: (leave?: () => void) => Promise<void>;
   switchOrganization: (organizationId: string) => Promise<void>;
   createOrganization: (name: string) => Promise<void>;
   /** Sustituye la sesión con una respuesta de la API que la devuelve completa. */
@@ -80,11 +81,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         applySession(s);
         return s;
       },
-      logout: async () => {
+      logout: async (leave) => {
         try {
           await api<void>('/auth/logout', { method: 'POST' });
         } finally {
-          clear('anonymous');
+          // Juntos en una transición: si no, la página pública aparece un momento antes de /login.
+          startTransition(() => {
+            clear('anonymous');
+            leave?.();
+          });
         }
       },
       switchOrganization: async (organization_id) => {

@@ -82,7 +82,7 @@ export function TopBar({ onOpenMenu, menuOpen }: { onOpenMenu: () => void; menuO
           <p className="rc-popover__hint">{t.auth.signedInAs}</p>
           <p><strong>{session?.user.full_name}</strong><br />{session?.user.email}</p>
           {session?.role && <p className="rc-popover__hint">{t.org.roles[session.role]} · {session.active_organization?.name}</p>}
-          <Button variant="glass" size="sm" icon={<LogOut size={14} />} onClick={() => void logout().then(() => navigate('/login'))}>
+          <Button variant="glass" size="sm" icon={<LogOut size={14} />} onClick={() => void logout(() => navigate('/login'))}>
             {t.auth.logout}
           </Button>
         </Popover>
