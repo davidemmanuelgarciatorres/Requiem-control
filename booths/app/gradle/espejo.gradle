@@ -1,0 +1,4 @@
+// Solo para el CI: Maven Central limita las descargas de GitHub (429). Este es su espejo oficial en Google Cloud.
+def m = "https://maven-central.storage-download.googleapis.com/maven2/"
+settingsEvaluated { s -> [s.pluginManagement.repositories, s.dependencyResolutionManagement.repositories].each { rs ->
+  rs.configureEach { if (it instanceof MavenArtifactRepository && it.url.toString().contains("repo.maven.apache.org")) it.url = m } } }

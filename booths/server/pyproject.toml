@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "booths-server"
+version = "0.1.0"
+description = "BOOTHS — asistente personal inteligente (servidor autohospedado)"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.165,<1",
+  "uvicorn>=0.50,<1",
+  "python-multipart>=0.0.20",
+  "pydantic>=2.14,<3",
+  "pydantic-settings>=2.16,<3",
+  "anthropic>=2.14,<3",
+  "httpx2>=2.16,<3",
+  "websockets>=15,<17",
+  "cryptography>=50.0.2",
+  "pillow>=12",
+  "pypdf>=7,<8",
+  "defusedxml>=0.7.1,<1",
+  "tzdata>=2026.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9", "pytest-xdist>=3.8", "httpx>=0.28", "ruff>=0.17", "mypy>=2.4", "types-defusedxml"]
+
+[project.scripts]
+booths = "booths.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["booths*"]
+
+[tool.setuptools.package-data]
+booths = ["static/**/*"]
+
+[tool.ruff]
+line-length = 120  # el formateador respeta esto; E501 se omite por los textos largos
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["E501", "S101", "B008", "RUF001", "RUF002", "RUF003", "S608"]  # S608: el SQL solo interpola constantes propias
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S603", "S105", "S106", "S104"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

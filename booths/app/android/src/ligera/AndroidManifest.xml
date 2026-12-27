@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versión ligera: sin accesibilidad ni acceso a notificaciones, para teléfonos donde Play Protect no deja instalar la completa. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service android:name=".MediaAccess" tools:node="remove" />
+        <service android:name=".Hands" tools:node="remove" />
+    </application>
+</manifest>

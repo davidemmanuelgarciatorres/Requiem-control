@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#060D18</color>
+    <style name="Theme.Booths" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Theme.Unlock" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+    <string name="hands_description">Permite que BOOTHS lea la pantalla, toque y escriba en las apps que tú marques dentro de BOOTHS, solo cuando se lo pides. Lo que lea de esas apps se envía a tu servidor y al modelo de IA que uses. No entra en apps de bancos, contraseñas ni ajustes.</string>
+</resources>
