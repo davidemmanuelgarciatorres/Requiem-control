@@ -119,7 +119,8 @@ export class Scene3D {
   }
 
   async load(lcdCanvas: HTMLCanvasElement) {
-    const buffer = await (await fetch(glbUrl)).arrayBuffer()
+    // El modelo viene dentro de la página. Se decodifica a mano porque algunos marcos prohíben fetch() de data:.
+    const buffer = glbUrl.startsWith('data:') ? Uint8Array.from(atob(glbUrl.slice(glbUrl.indexOf(',') + 1)), (c) => c.charCodeAt(0)).buffer : await (await fetch(glbUrl)).arrayBuffer()
     const gltf = await new GLTFLoader().parseAsync(buffer, '')
     const byId = new Map<string, THREE.Mesh[]>()
     gltf.scene.traverse((o) => {

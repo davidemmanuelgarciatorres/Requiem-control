@@ -16,7 +16,7 @@ Los pasos para hacerlas cuando lleguen están en [pruebas.md](pruebas.md).
 | Diseño electrónico | Reglas automáticas sobre `data/wiring.json` | 10 de 10 |
 | Óptica | Trazado de rayos | 0.75 píxeles de borrosidad en la orilla |
 | Modelo 3D | Cada STL revisado como sólido cerrado | 31 piezas, 13 imprimibles |
-| Simulador | Navegador Chromium, en computadora y en tamaño de teléfono (360 px), sin internet | 12 pruebas en cada tamaño |
+| Simulador | Navegador Chromium, en computadora y en tamaño de teléfono (360 px), sin internet | 13 pruebas en cada tamaño |
 | Panel de las gafas | La página real contra un servidor de prueba | PIN, configuración y prueba de micrófono |
 
 ## Fallas encontradas y corregidas

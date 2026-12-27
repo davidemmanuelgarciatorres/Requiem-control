@@ -28,6 +28,21 @@ test('abre sin errores, sin internet y sin desbordarse', async ({ page, context 
   expect(errors).toEqual([])
 })
 
+test('funciona publicado dentro de un marco sin red', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await page.route('http://eurelio.test/**', (r) => r.request().url().endsWith('/marco')
+    ? r.fulfill({ contentType: 'text/html', body: '<iframe src="/" sandbox="allow-scripts" style="width:100%;height:700px;border:0"></iframe>' })
+    : r.fulfill({ contentType: 'text/html', body: readFileSync(`${root}/simulador.html`), headers: { 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'" } }))
+  await page.goto('http://eurelio.test/marco')
+  const frame = page.frameLocator('iframe')
+  await expect(frame.locator('body[data-ready]')).toBeAttached({ timeout: 30_000 })
+  await frame.locator('nav').getByRole('link', { name: 'Materiales' }).click()
+  await expect(frame.locator('#materials')).toContainText('no se pueden descargar')
+  expect(errors).toEqual([])
+})
+
 test('cada pieza tiene ficha con los datos pedidos', async ({ page }) => {
   await open(page)
   const parts = data('components').piezas
