@@ -27,6 +27,8 @@ Los pasos para hacerlas cuando lleguen están en [pruebas.md](pruebas.md).
 - El reconocimiento de voz se comía palabras («tomar foto» → «toma o»; «qué medicamento debo tomar» → «medicamento
   tomar»). Ahora los comandos se vuelven a oír con vocabulario reducido y el filtro médico reconoce la frase incompleta.
 - El puente cerraba la conexión antes de leer los datos y el cliente no alcanzaba a ver «Token incorrecto».
+- En un equipo sin tarjeta gráfica el simulador se ponía lento. Ahora baja la calidad por sí solo cuando los cuadros tardan
+  demasiado.
 
 ## Lo que sigue sin saberse
 

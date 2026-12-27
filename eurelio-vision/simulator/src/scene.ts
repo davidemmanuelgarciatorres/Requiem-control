@@ -77,6 +77,10 @@ export class Scene3D {
   private dirty = true
   private lastTime = 0
   private visible = true
+  private quality = 0
+  private slow = 0
+  private drew = false
+  private shadowKey = ''
 
   constructor(private canvas: HTMLCanvasElement, private overlay: SVGSVGElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, stencil: true, powerPreference: 'high-performance' })
@@ -84,6 +88,7 @@ export class Scene3D {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 0.92
     this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.autoUpdate = false // solo cuando se mueve una pieza, no al girar la cámara
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture
@@ -272,20 +277,23 @@ export class Scene3D {
 
   invalidate() { this.dirty = true }
 
-  private resize() {
+  private resize(keepView = false) {
     const { clientWidth: w, clientHeight: h } = this.canvas.parentElement!
     if (!w || !h) return
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.overlay.setAttribute('viewBox', `0 0 ${w} ${h}`)
-    if (this.step === null && !this.selected) this.jump(this.view)
+    if (!keepView && this.step === null && !this.selected) this.jump(this.view)
     this.invalidate()
   }
 
   private frame = (time: number) => {
     requestAnimationFrame(this.frame)
-    const dt = Math.min(0.05, (time - this.lastTime) / 1000)
+    const gap = time - this.lastTime
+    const dt = Math.min(0.05, gap / 1000)
+    if (this.drew && document.visibilityState === 'visible') this.adapt(gap)
+    this.drew = false
     this.lastTime = time
     if (!this.visible || !this.canvas.clientWidth) return
     if (this.fly) {
@@ -318,9 +326,22 @@ export class Scene3D {
     if (this.controls.update()) this.dirty = true
     if (!this.dirty) return
     this.dirty = false
+    this.drew = true
     this.apply()
     this.renderer.render(this.scene, this.camera)
     this.annotate()
+  }
+
+  /** Si varios cuadros seguidos tardan demasiado, baja la resolución y luego quita las sombras. */
+  private adapt(gap: number) {
+    this.slow = gap > 60 ? this.slow + 1 : Math.max(0, this.slow - 1)
+    if (this.slow < 6 || this.quality === 2) return
+    this.slow = 0
+    this.quality++
+    this.renderer.setPixelRatio(this.quality === 1 ? Math.min(devicePixelRatio, 1) : 0.7)
+    if (this.quality === 2) this.key.castShadow = false
+    this.canvas.dataset.quality = String(this.quality)
+    this.resize(true)
   }
 
   private apply() {
@@ -351,6 +372,9 @@ export class Scene3D {
         mat.emissiveIntensity = n.id === this.hover && n.id !== this.selected ? 0.25 : 0
       }
     }
+    let key = ''
+    for (const n of this.nodes.values()) key += `${n.group.visible ? n.group.position.toArray().map((v) => v.toFixed(3)) : ''}${n.meshes.map((m) => +m.castShadow)}`
+    if (key !== this.shadowKey) { this.shadowKey = key; this.renderer.shadowMap.needsUpdate = true }
   }
 
   private project(v: THREE.Vector3) {

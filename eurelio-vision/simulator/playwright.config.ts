@@ -3,7 +3,8 @@ import { defineConfig } from '@playwright/test'
 // Dibuja WebGL por software: las pruebas corren también en servidores sin tarjeta gráfica.
 export default defineConfig({
   testDir: 'tests',
-  timeout: 45_000,
+  timeout: 120_000, // holgado: sin tarjeta gráfica el 3D va lento y los tiempos de captura son reales
+  expect: { timeout: 15_000 },
   workers: 2,
   fullyParallel: true,
   reporter: 'list',
