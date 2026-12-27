@@ -1,0 +1,44 @@
+{
+  "titulo": "Eurelio Vision V1 · conexiones",
+  "componentes": [
+    {"id": "usb", "pieza": "cable_usb", "nombre": "Computadora o cargador", "detalle": "USB-C, 5 V", "pines": [
+      {"id": "5V", "tipo": "fuente", "v": 5.0}, {"id": "GND", "tipo": "tierra"}, {"id": "D+", "tipo": "usb"}, {"id": "D-", "tipo": "usb"}]},
+    {"id": "mcu", "pieza": "xiao", "nombre": "XIAO ESP32-S3 Sense", "detalle": "Lógica de 3.3 V", "pines": [
+      {"id": "USB 5V", "tipo": "entrada_energia", "v": 5.0}, {"id": "USB D+", "tipo": "usb"}, {"id": "USB D-", "tipo": "usb"},
+      {"id": "3V3", "tipo": "fuente", "v": 3.3}, {"id": "GND", "tipo": "tierra"},
+      {"id": "D0", "gpio": 1, "tipo": "gpio"}, {"id": "D1", "gpio": 2, "tipo": "gpio"}, {"id": "D3", "gpio": 4, "tipo": "gpio"},
+      {"id": "D4", "gpio": 5, "tipo": "gpio"}, {"id": "D5", "gpio": 6, "tipo": "gpio"}, {"id": "D7", "gpio": 44, "tipo": "gpio"},
+      {"id": "CAM", "gpio": [10, 11, 12, 13, 14, 15, 16, 17, 18, 38, 39, 40, 47, 48], "tipo": "interno"},
+      {"id": "PDM", "gpio": [41, 42], "tipo": "interno"}]},
+    {"id": "cam", "pieza": "camara", "nombre": "Cámara", "detalle": "OV3660 u OV2640", "pines": [{"id": "DVP", "tipo": "interno"}]},
+    {"id": "mic", "pieza": "microfono", "nombre": "Micrófono", "detalle": "PDM digital", "pines": [{"id": "PDM", "tipo": "interno"}]},
+    {"id": "oled", "pieza": "oled", "nombre": "OLED 0.49″", "detalle": "SSD1306, 0x3C", "pines": [
+      {"id": "VCC", "tipo": "consumo", "v_min": 3.0, "v_max": 3.6, "ma": 15}, {"id": "GND", "tipo": "tierra"}, {"id": "SDA", "tipo": "i2c", "v_max": 3.6}, {"id": "SCL", "tipo": "i2c", "v_max": 3.6}]},
+    {"id": "r1", "pieza": "led", "nombre": "R1", "detalle": "330 Ω", "ohm": 330, "pines": [{"id": "1", "tipo": "pasivo"}, {"id": "2", "tipo": "pasivo"}]},
+    {"id": "led", "pieza": "led", "nombre": "LED de captura", "detalle": "Rojo, 3 mm", "vf": 2.0, "pines": [{"id": "A", "tipo": "pasivo"}, {"id": "K", "tipo": "tierra"}]},
+    {"id": "sa", "pieza": "boton_a", "nombre": "Botón A", "detalle": "Sí / siguiente", "pines": [{"id": "1", "tipo": "contacto"}, {"id": "2", "tipo": "tierra"}]},
+    {"id": "sb", "pieza": "boton_b", "nombre": "Botón B", "detalle": "No / cerrar", "pines": [{"id": "1", "tipo": "contacto"}, {"id": "2", "tipo": "tierra"}]},
+    {"id": "sp", "pieza": "interruptor", "nombre": "Privacidad", "detalle": "Abierto = privado", "pines": [{"id": "NO", "tipo": "contacto"}, {"id": "COM", "tipo": "tierra"}]}
+  ],
+  "redes": [
+    {"id": "VBUS", "nombre": "5 V USB", "clase": "5v", "nodos": ["usb.5V", "mcu.USB 5V"], "nota": "Única entrada de energía. No conectar nada a las almohadillas de batería."},
+    {"id": "USB_DP", "nombre": "USB D+", "clase": "usb", "nodos": ["usb.D+", "mcu.USB D+"], "nota": "Programación y monitor serie."},
+    {"id": "USB_DM", "nombre": "USB D−", "clase": "usb", "nodos": ["usb.D-", "mcu.USB D-"], "nota": "Programación y monitor serie."},
+    {"id": "3V3", "nombre": "3.3 V", "clase": "3v3", "nodos": ["mcu.3V3", "oled.VCC"], "nota": "Salida del regulador de la placa. No usar 5 V: las líneas I²C del módulo suelen ir a VCC."},
+    {"id": "GND", "nombre": "Tierra", "clase": "gnd", "nodos": ["usb.GND", "mcu.GND", "oled.GND", "led.K", "sa.2", "sb.2", "sp.COM"], "nota": "Tierra común de todo el circuito."},
+    {"id": "SDA", "nombre": "I²C datos", "clase": "i2c", "nodos": ["mcu.D4", "oled.SDA"], "constante": "PIN_SDA", "nota": "400 kHz. El módulo debe traer resistencias pull-up; medir de 2 a 10 kΩ entre SDA y VCC."},
+    {"id": "SCL", "nombre": "I²C reloj", "clase": "i2c", "nodos": ["mcu.D5", "oled.SCL"], "constante": "PIN_SCL", "nota": "400 kHz. Misma comprobación de pull-up que SDA."},
+    {"id": "BTN_A", "nombre": "Botón A", "clase": "io", "nodos": ["mcu.D0", "sa.1"], "constante": "PIN_BTN_A", "nota": "Entrada con pull-up interno; pulsado = 0 V."},
+    {"id": "BTN_B", "nombre": "Botón B", "clase": "io", "nodos": ["mcu.D1", "sb.1"], "constante": "PIN_BTN_B", "nota": "Entrada con pull-up interno; pulsado = 0 V."},
+    {"id": "PRIV", "nombre": "Privacidad", "clase": "io", "nodos": ["mcu.D7", "sp.NO"], "constante": "PIN_PRIVACY", "nota": "A prueba de fallas: si el hilo se rompe, el pull-up lo lee como privado."},
+    {"id": "REC", "nombre": "LED (salida)", "clase": "io", "nodos": ["mcu.D3", "r1.1"], "constante": "PIN_LED", "nota": "Encendido mientras se captura."},
+    {"id": "REC_LED", "nombre": "LED (tras R1)", "clase": "io", "nodos": ["r1.2", "led.A"], "nota": "3.9 mA con 330 Ω."},
+    {"id": "DVP", "nombre": "Bus de cámara", "clase": "int", "nodos": ["mcu.CAM", "cam.DVP"], "nota": "Ya conectado dentro de la placa Sense: no se suelda nada."},
+    {"id": "PDM", "nombre": "Micrófono PDM", "clase": "int", "nodos": ["mcu.PDM", "mic.PDM"], "nota": "Ya conectado dentro de la placa Sense: GPIO42 reloj, GPIO41 datos."}
+  ],
+  "reservados": {
+    "gpio3": "D2 (GPIO3) se deja libre: es un pin de arranque del ESP32-S3.",
+    "gpio43": "D6 (GPIO43) se deja libre: transmite mensajes del arranque y no debe unirse a tierra.",
+    "microsd": "GPIO7, 8, 9 y 21 se dejan libres: los usa la ranura microSD de la placa Sense."
+  }
+}

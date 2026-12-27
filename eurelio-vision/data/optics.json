@@ -1,0 +1,124 @@
+{
+  "aviso": "Valores calculados con una lente nominal. No son mediciones.",
+  "focal_mm": 45.0,
+  "diametro_lente_mm": 25.0,
+  "radio_curvatura_mm": 43.2,
+  "espesor_centro_mm": 5.5,
+  "pantalla_a_plano_principal_mm": 41.86,
+  "pantalla_x_mm": 61.98,
+  "espejo_z_mm": 26.5,
+  "imagen_virtual_al_ojo_mm": 643,
+  "aumento": 14.3,
+  "campo_visual_h_grados": 15.2,
+  "campo_visual_v_grados": 7.6,
+  "pixeles_por_grado": 4.2,
+  "altura_letra_grados": 1.67,
+  "relieve_ocular_mm": 43.1,
+  "caja_ocular_h_mm": 13.5,
+  "caja_ocular_v_mm": 19.3,
+  "espejo": {
+    "derecha_del_panel_la_ve": [
+      1,
+      0,
+      0
+    ],
+    "arriba_del_panel_lo_ve": [
+      0,
+      0,
+      1
+    ],
+    "horizontal": false,
+    "vertical": false,
+    "motivo": "Dos reflexiones a 45° no invierten la imagen si el OLED va girado 90° (pines hacia el frente o atrás según el módulo). Si se monta al revés se corrige en el panel de configuración, sin desarmar."
+  },
+  "nitidez": [
+    {
+      "campo": 0.0,
+      "angulo_grados": 0.0,
+      "mancha_px_enfoque_fijo": 0.03,
+      "mancha_px_reenfocando": 0.02,
+      "rayos_que_pasan": "11/11"
+    },
+    {
+      "campo": 0.25,
+      "angulo_grados": 1.78,
+      "mancha_px_enfoque_fijo": 0.07,
+      "mancha_px_reenfocando": 0.03,
+      "rayos_que_pasan": "11/11"
+    },
+    {
+      "campo": 0.5,
+      "angulo_grados": 3.57,
+      "mancha_px_enfoque_fijo": 0.19,
+      "mancha_px_reenfocando": 0.05,
+      "rayos_que_pasan": "11/11"
+    },
+    {
+      "campo": 0.75,
+      "angulo_grados": 5.39,
+      "mancha_px_enfoque_fijo": 0.41,
+      "mancha_px_reenfocando": 0.08,
+      "rayos_que_pasan": "11/11"
+    },
+    {
+      "campo": 1.0,
+      "angulo_grados": 7.25,
+      "mancha_px_enfoque_fijo": 0.75,
+      "mancha_px_reenfocando": 0.11,
+      "rayos_que_pasan": "11/11"
+    }
+  ],
+  "enfoque": [
+    {
+      "ajuste_mm": -2.0,
+      "imagen_virtual_mm": 349
+    },
+    {
+      "ajuste_mm": -1.0,
+      "imagen_virtual_mm": 444
+    },
+    {
+      "ajuste_mm": 0.0,
+      "imagen_virtual_mm": 600
+    },
+    {
+      "ajuste_mm": 1.0,
+      "imagen_virtual_mm": 901
+    },
+    {
+      "ajuste_mm": 2.0,
+      "imagen_virtual_mm": 1732
+    }
+  ],
+  "descartado": {
+    "lente": "plano-convexa Ø20 f=30 mm",
+    "motivo": "El mismo trazado daba más de 8 px de borrosidad al 75 % del campo."
+  },
+  "puntos": {
+    "ojo": [
+      31.5,
+      -17.0,
+      0.0
+    ],
+    "combinador": [
+      31.5,
+      14.6,
+      0.0
+    ],
+    "lente": [
+      31.5,
+      14.6,
+      14.25
+    ],
+    "espejo": [
+      31.5,
+      14.6,
+      26.5
+    ],
+    "pantalla": [
+      61.98,
+      14.6,
+      26.5
+    ]
+  }
+}

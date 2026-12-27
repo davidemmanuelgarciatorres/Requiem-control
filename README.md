@@ -24,6 +24,7 @@ Plataforma SaaS de inteligencia de negocio y automatización de operaciones con 
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | Qué está implementado, probado, simulado o pendiente |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Estructura, modelo de datos y flujo de peticiones |
 | [SECURITY.md](SECURITY.md) | Autenticación, autorización, datos, secretos y salvaguardas |
+| [eurelio-vision/](eurelio-vision/README.md) | Proyecto aparte: Eurelio Vision, lentes inteligentes (prototipo V1, simulador 3D y firmware) |
 
 ## Diseño
 

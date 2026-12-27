@@ -1,0 +1,22 @@
+{
+  "pasos": [
+    {"id": "estructura", "titulo": "Estructura vacía", "texto": "Atornilla las patillas al armazón con dos tornillos M2. Deben abrir y cerrar sin juego.", "piezas": ["armazon", "patilla_izq", "patilla_der"], "vista": "tres-cuartos"},
+    {"id": "controlador", "titulo": "Controlador", "texto": "Coloca la caja en la esquina derecha y mete la XIAO con el USB-C hacia abajo. Suelda antes los hilos.", "piezas": ["caja_electronica", "xiao"], "vista": "electronica"},
+    {"id": "sensores", "titulo": "Cámara y micrófono", "texto": "Encaja la placa Sense, que trae la cámara y el micrófono. Conecta la antena y pégala en la patilla.", "piezas": ["placa_sense", "camara", "microfono", "antena"], "vista": "electronica"},
+    {"id": "pantalla", "titulo": "Pantalla", "texto": "Pega el OLED al carro y deslízalo dentro del visor, con el lado largo de la imagen en vertical.", "piezas": ["carcasa_optica", "oled", "carro_pantalla"], "vista": "optica"},
+    {"id": "optica", "titulo": "Sistema óptico", "texto": "Pega el espejo en su plano inclinado, asienta la lente con su aro y desliza el combinador en las ranuras a 45°.", "piezas": ["espejo", "lente", "aro_lente", "combinador"], "vista": "optica"},
+    {"id": "cableado", "titulo": "Controles y cableado", "texto": "Monta los controles en la patilla. Pasa cuatro hilos a la pantalla y cuatro a los botones, con holgura en la bisagra.", "piezas": ["base_controles", "placa_controles", "boton_a", "boton_b", "interruptor", "led", "cable_pantalla", "cable_controles"], "vista": "lateral-der"},
+    {"id": "energia", "titulo": "Alimentación USB", "texto": "Fija el cable con los clips antes de conectarlo. No hay batería: la energía llega de un cargador o batería externa comercial.", "piezas": ["cable_usb", "clip_usb"], "vista": "lateral-der"},
+    {"id": "cierre", "titulo": "Cierre de la carcasa", "texto": "Pon las tapas, desliza la tapa de la cámara en sus rieles y aprieta los tornillos.", "piezas": ["tapa_visor", "frente_electronica", "tapa_camara", "tapa_controles", "tornillos"], "vista": "tres-cuartos"},
+    {"id": "final", "titulo": "Resultado final", "texto": "Prototipo completo. Antes de ponértelo, haz todas las pruebas de mesa del manual.", "piezas": [], "vista": "heroe"}
+  ],
+  "explosion": {
+    "armazon": [0, 0, 0], "patilla_izq": [-26, -34, 0], "patilla_der": [30, -44, 0],
+    "carcasa_optica": [-6, 44, 34], "espejo": [-34, 44, 62], "lente": [-6, 44, -4], "aro_lente": [-6, 44, -18], "combinador": [-6, 62, -34],
+    "oled": [34, 44, 34], "carro_pantalla": [46, 44, 34], "tapa_visor": [60, 44, 34],
+    "caja_electronica": [44, 22, -16], "xiao": [44, 42, -16], "placa_sense": [44, 58, -16], "microfono": [44, 66, -16], "camara": [44, 72, -16], "led": [44, 80, -16], "frente_electronica": [44, 92, -16], "tapa_camara": [44, 106, -16],
+    "antena": [58, -30, 18],
+    "base_controles": [52, -44, 0], "placa_controles": [52, -44, 12], "boton_a": [52, -44, 22], "boton_b": [52, -44, 22], "interruptor": [52, -44, 22], "tapa_controles": [52, -44, 38],
+    "cable_pantalla": [44, 32, 20], "cable_controles": [58, -8, -14], "cable_usb": [44, -20, -40], "clip_usb": [40, -44, -18], "tornillos": [0, -22, 8]
+  }
+}

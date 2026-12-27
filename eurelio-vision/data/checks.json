@@ -1,0 +1,52 @@
+[
+ {
+  "nombre": "Cada pin está en una sola red",
+  "ok": true,
+  "detalle": "33 conexiones, 0 pines sueltos"
+ },
+ {
+  "nombre": "Ningún GPIO se repite",
+  "ok": true,
+  "detalle": "GPIO externos: 1, 2, 4, 5, 6, 44"
+ },
+ {
+  "nombre": "Sin pines de arranque, memoria ni microSD",
+  "ok": true,
+  "detalle": "GPIO0, 3, 43, 45, 46 y los de memoria quedan libres"
+ },
+ {
+  "nombre": "Tensión de cada alimentación dentro de rango",
+  "ok": true,
+  "detalle": "oled.VCC recibe 3.3 V (admite 3.0 a 3.6 V)"
+ },
+ {
+  "nombre": "Ninguna señal de 5 V llega a un GPIO",
+  "ok": true,
+  "detalle": "Todas las señales externas trabajan a 3.3 V"
+ },
+ {
+  "nombre": "Corriente del LED segura",
+  "ok": true,
+  "detalle": "3.9 mA"
+ },
+ {
+  "nombre": "Todas las tierras unidas",
+  "ok": true,
+  "detalle": "7 puntos"
+ },
+ {
+  "nombre": "Sin batería en el circuito",
+  "ok": true,
+  "detalle": "La única energía entra por USB-C"
+ },
+ {
+  "nombre": "Pico estimado menor que 500 mA de un puerto USB 2.0",
+  "ok": true,
+  "detalle": "347 (placa, dato de Seeed) + 12 (OLED, estimado) + 3 (LED) = 362 mA a 5 V"
+ },
+ {
+  "nombre": "El firmware usa estos mismos pines",
+  "ok": true,
+  "detalle": "PIN_SDA=5, PIN_SCL=6, PIN_BTN_A=1, PIN_BTN_B=2, PIN_PRIVACY=44, PIN_LED=4"
+ }
+]

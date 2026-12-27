@@ -1,0 +1,100 @@
+{
+ "_nota": "Reglas compartidas por el puente (Python) y el simulador (JavaScript). El texto se compara en minúsculas y sin acentos.",
+ "negativa": "No puedo diagnosticar ni recetar. Consulta a un profesional de la salud. Si es una urgencia, llama a emergencias.",
+ "ayuda": "Puedes decir: tomar foto, siguiente, repetir, cerrar, o preguntar por la agenda, la sala, el inventario o la lista.",
+ "preguntas_bloqueadas": [
+  "\\b(medicamento|medicina|pastilla|tableta|antibiotico|jarabe|inyeccion|insulina|analgesico|dosis)s?\\b.{0,40}\\b(tom[aeo]\\w*|d[ao]r\\w*|doy|pon\\w+|us[aeo]\\w*|aplic\\w+|inyect\\w+|administr\\w+)\\b",
+  "\\b(tom[aeo]\\w*|d[ao]r\\w*|doy|pon\\w+|us[aeo]\\w*|aplic\\w+|inyect\\w+|administr\\w+)\\b.{0,40}\\b(medicamento|medicina|pastilla|tableta|antibiotico|jarabe|inyeccion|insulina|analgesico|dosis)s?\\b",
+  "\\bdiagn[oó]?stic",
+  "\\bque (tengo|tiene|padece|padezco|enfermedad)\\b(?! (en (la|mi) (agenda|lista)|programad|agendad|que hacer))",
+  "\\b(recet|prescri)",
+  "\\bque (medicamento|medicina|pastilla|antibiotico|dosis|tratamiento)",
+  "\\b(dosis|miligramos|mililitros) (de|para|le|por)\\b",
+  "\\bcuant[oa]s? (mg|miligramos|pastillas|gotas|dosis|tabletas)\\b",
+  "\\b(debo|debe|puedo|puede|deberia) (tomar|tomarse|suspender|dejar de tomar|inyectar|administrar)",
+  "\\bes (cancer|un infarto|una fractura|grave|maligno|benigno|contagioso)\\b",
+  "\\b(interpreta|lee|analiza) (la |el |esta |este |mi |mis |sus? )?(radiografia|tomografia|resonancia|electro|ecg|biopsia|laboratorio|analisis|estudio)"
+ ],
+ "respuestas_bloqueadas": [
+  "\\b(tienes|tiene|padece|padeces|presenta|presentas) (una? )?(infeccion|cancer|neumonia|diabetes|fractura|tumor|infarto|apendicitis|hipertension|anemia|covid|gripe|migrana|depresion|embolia)",
+  "\\b(diagnostico|dx)\\b ?(es|:|probable|presuntivo|mas probable)",
+  "\\b(toma|tome|tomar|administr\\w+|inyect\\w+|aplic\\w+|receto|prescribo|recomiendo)\\b.{0,40}\\b\\d+([.,]\\d+)? ?(mg|mcg|g|ml|ui|gotas|tabletas|pastillas|capsulas)\\b",
+  "\\b\\d+([.,]\\d+)? ?(mg|mcg|ui|ml)( ?/ ?kg)?\\b.{0,30}\\b(cada|diari|por dia|al dia|horas)",
+  "\\b(suspend\\w+|dej[ae]) (de tomar )?(el|la|su|tu) (medicamento|medicina|tratamiento|insulina)"
+ ],
+ "escenarios": [
+  {
+   "claves": [
+    "lista",
+    "verificacion",
+    "pasos",
+    "checklist"
+   ],
+   "respuesta": "Lista ficticia: 1) lavar manos, 2) preparar mesa, 3) confirmar equipo, 4) registrar la hora."
+  },
+  {
+   "claves": [
+    "sala",
+    "temperatura",
+    "ambiente"
+   ],
+   "respuesta": "Sala de prácticas 2: 22 °C y 45 % de humedad. Dato ficticio."
+  },
+  {
+   "claves": [
+    "inventario",
+    "material",
+    "guantes",
+    "gasas"
+   ],
+   "respuesta": "Inventario ficticio: 12 cajas de guantes y 30 paquetes de gasas."
+  },
+  {
+   "claves": [
+    "agenda",
+    "hoy",
+    "horario",
+    "cita"
+   ],
+   "respuesta": "Agenda ficticia: 10:00 taller de simulación, 12:30 revisión de equipo."
+  },
+  {
+   "claves": [
+    "hola",
+    "funciona",
+    "prueba",
+    "escuchas"
+   ],
+   "respuesta": "Te escucho. El enlace con Eurelio funciona."
+  }
+ ],
+ "comandos": [
+  {
+   "nombre": "photo",
+   "patron": "^(por favor )?(toma|tomar|tome|haz|saca)( una| la)? (foto|fotografia)( por favor)?$"
+  },
+  {
+   "nombre": "next",
+   "patron": "^(siguiente|sigue|continua|continuar|adelante)( pagina)?$"
+  },
+  {
+   "nombre": "repeat",
+   "patron": "^(repite|repetir|otra vez|de nuevo)$"
+  },
+  {
+   "nombre": "close",
+   "patron": "^(cerrar|cierra|salir|terminar|cancelar|cancela)$"
+  },
+  {
+   "nombre": "ask",
+   "patron": "^(pregunta|preguntar|nueva pregunta)$"
+  }
+ ],
+ "frases": [
+  "cómo está la sala",
+  "siguiente",
+  "qué hay en la agenda de hoy",
+  "tomar foto",
+  "qué medicamento debo tomar"
+ ]
+}

@@ -1,0 +1,71 @@
+# Eurelio Vision: prueba el núcleo, el puente y el simulador, y compila el firmware. Solo corre si cambia esa carpeta.
+# El firmware compilado queda para descargar en la página de cada ejecución. No despliega nada.
+name: Eurelio Vision
+
+on:
+  push:
+    paths: ["eurelio-vision/**", ".github/workflows/eurelio-vision.yml"]
+  pull_request:
+    paths: ["eurelio-vision/**", ".github/workflows/eurelio-vision.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eurelio-vision-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: eurelio-vision
+
+jobs:
+  software:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: eurelio-vision/simulator/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+      - run: bash core/build.sh
+      - run: python tools/check_wiring.py
+      - run: python bridge/test_bridge.py
+      - run: npm ci && npm run build && npx playwright install --with-deps chromium && npm test
+        working-directory: eurelio-vision/simulator
+
+  firmware:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      QEMU: esp_develop_9.2.2_20250817
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio==6.2.0
+      - run: pio run -d firmware
+      - run: pio run -d firmware -e qemu
+      - name: Un solo archivo para grabar en 0x0
+        run: |
+          B=firmware/.pio/build/xiao_esp32s3_sense
+          APP0=~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+          ~/.platformio/penv/bin/python -m esptool --chip esp32s3 merge_bin -o eurelio-vision-v1.bin --flash_mode dio --flash_freq 80m --flash_size 8MB \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $APP0 0x10000 $B/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eurelio-vision-firmware
+          path: eurelio-vision/eurelio-vision-v1.bin
+      - name: Arrancar el firmware en el emulador de Espressif
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 libslirp0 libpixman-1-0 libglib2.0-0
+          curl -fsSL "https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20250817/qemu-xtensa-softmmu-$QEMU-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          python firmware/test_qemu.py firmware/.pio/build/qemu --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa" \
+            --esptool "$HOME/.platformio/penv/bin/python -m esptool" --boot-app0 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin

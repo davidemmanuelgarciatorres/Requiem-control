@@ -1,0 +1,6 @@
+core/build/
+simulator/dist/
+simulator/test-results/
+simulator/playwright-report/
+firmware/.pio/
+__pycache__/
