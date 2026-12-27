@@ -250,7 +250,9 @@ class LimitedProvider:
             now, today = d.get("now"), d["days"][0]
             parts = [f"{d['place']}."]
             if now:
-                parts.append(f"Ahora {now['temp_c']} grados, {now['sky']}.")
+                parts.append(
+                    f"Ahora {now['temp_c']} {'grado' if abs(now['temp_c'] or 0) == 1 else 'grados'}, {now['sky']}."
+                )
             parts.append(f"{'Hoy' if now else 'Ese día'}, {today['sky']}, de {today['min_c']} a {today['max_c']} grados, con "
                          f"{today['rain_chance'] or 0} % de probabilidad de lluvia.")  # fmt: skip
             if wet := d["likely_rain_hours"]:

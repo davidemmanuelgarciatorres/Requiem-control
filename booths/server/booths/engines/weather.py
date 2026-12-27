@@ -140,7 +140,7 @@ class Weather:
             if h[:10] == wanted and h >= str(now["time"])[:13] and (chance or 0) >= LIKELY
         ]
         out: Row = {
-            "place": ", ".join(filter(None, (_clean(spot.get(k)) for k in ("name", "admin1", "country")))),
+            "place": ", ".join(dict.fromkeys(filter(None, (_clean(spot.get(k)) for k in ("name", "admin1", "country"))))),
             "days": [d for d in days if not day or d["date"] == wanted],
             "likely_rain_hours": wet, "source": SOURCE,
         }  # fmt: skip

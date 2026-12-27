@@ -1,6 +1,6 @@
 # Estado de BOOTHS
 
-Actualizado: 26-12-2026. «Comprobado» significa que se ejecutó de verdad y se vio funcionar, no solo que compila.
+Actualizado: 27-12-2026. «Comprobado» significa que se ejecutó de verdad y se vio funcionar, no solo que compila.
 
 ## A. Terminado y comprobado
 
@@ -22,7 +22,7 @@ Actualizado: 26-12-2026. «Comprobado» significa que se ejecutó de verdad y se
 | Lo ya hablado vuelve cuando viene al caso, y propone qué recordar sin usarlo hasta que lo apruebas | Las pruebas del servidor, con respuestas de modelo escritas a mano. **Falta ver con Gemini de verdad si acierta en lo que propone y cuánto mejora el trato** |
 | Encuentra la plática que toca con frases cortas, como «ya me postulé a la beca» | Tres grupos de pláticas inventadas. Con el último, que no se usó para ajustarlo: 15 de 15, y antes 7 de 15. De 13 preguntas sin relación, una trajo algo que no venía al caso |
 | El clima: elegir la ciudad | Consultas reales a Open-Meteo con 50 ciudades de México y 11 de fuera |
-| El clima: temperatura y lluvia | Respuestas como las que documenta Open-Meteo. **El pronóstico real no se ha visto:** desde aquí contestó que esta conexión ya había gastado su límite del día |
+| El clima: temperatura y lluvia | Consultas reales a Open-Meteo de diez ciudades, y las pruebas del servidor para la lluvia por horas, los errores y el teléfono bloqueado |
 | Tu perfil: llega al modelo, no con el teléfono bloqueado, y no da permisos | Las pruebas del servidor y de la app |
 | Acierto del oído | Ocho voces sintéticas en silencio: 128 de 128 llamadas y ninguna falsa en 160 frases. Con ruido fuerte falló en torno a la mitad. Palabras muy parecidas al principio («busto», «buzón») pueden despertarlo |
 | APK de depuración | Se compila y pasa lint |

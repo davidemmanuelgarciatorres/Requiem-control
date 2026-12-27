@@ -74,8 +74,8 @@ def test_a_big_city_wins_over_a_village_with_its_name(core, web, sky):
         place("Querétaro", "Estado de Querétaro", "MX", "America/Mexico_City", 794_789)]}  # fmt: skip
     web[PLACES] = web.pop(PLACES)  # el caso general, al final: gana la primera dirección que coincide
     where = lambda text: asyncio.run(core.weather.forecast(text, "America/Mexico_City"))["place"]  # noqa: E731
-    assert (where("Monterrey"), where("Madrid")) == ("Monterrey, Nuevo León", "Madrid, Madrid")
-    assert where("querétaro") == "Querétaro, Querétaro"
+    assert (where("Monterrey"), where("Madrid")) == ("Monterrey, Nuevo León", "Madrid")
+    assert where("querétaro") == "Querétaro"
 
 
 def test_the_user_can_ask_for_another_place_and_day(chat, model, gemini, sky):
